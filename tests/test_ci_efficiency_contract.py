@@ -10,7 +10,9 @@ def test_ci_caches_reproducible_dependencies_without_skipping_validation() -> No
     assert "cache: pip" in CI
     assert "requirements-dev.txt" in CI
     assert "constraints-dev.txt" in CI
-    assert "python scripts/ci_checks.py" in CI
+    assert CI.count("python scripts/ci_checks.py") == 1
+    selection = CI.split("  selection:", 1)[1].split("  studio-validation:", 1)[0]
+    assert "python scripts/ci_checks.py" in selection
     assert "python -X faulthandler -m pytest -vv" in CI
 
     assert "cache: pip" in STUDIO_CI

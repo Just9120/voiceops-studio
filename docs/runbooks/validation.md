@@ -39,9 +39,23 @@ CI process budget полной Python suite —300s с diagnostic SIGABRT и har
 
 Обязательный итоговый check — `ci-required` workflow `CI`, источник GitHub Actions. Он всегда запускается и требует PASS всех применимых jobs: `checks`, а для Studio scope — reusable `studio-validation / studio` и `studio-validation / browser-e2e`; affected migrations/runtime-role/drill changes дополнительно требуют `release-rehearsal`. Selection failure, неизвестная комбинация outputs, failed/cancelled applicable job не становятся green aggregate. Required protection на main включает PR, strict up-to-date checks, admin enforcement, запрет force/delete; обязательное человеческое review не добавляется. Фактическое применение settings и readback — primary records текущей Goal, до них enforcement остаётся PENDING.
 
-`CI` запускается на любом PR, push main и вручную. `Studio PWA CI` вызывается из него как reusable workflow либо вручную, не дублирует PR/main trigger. `python scripts/ci_validation.py plan` освобождает от executable suites только известные Markdown-only изменения docs/README/AGENTS; lightweight `scripts/ci_checks.py` остаётся обязательным. Workflows, scripts, deploy, apps, tests и dependency inputs выбирают полный root плюс Studio. Root-only executable changes проверяются root suite. При unknown base/manual CI выполняются обе suite. Services, assertions, isolated PG migration/restore и browser checks сохранены.
+`CI` запускается на любом PR, push main и вручную. `Studio PWA CI` вызывается из него как reusable workflow. Ручной запуск в `CI` предлагает `profile=standard` (root и Studio) или `profile=studio` (Studio и browser). `python scripts/ci_validation.py plan` освобождает от executable suites только известные Markdown-only изменения docs/README/AGENTS; lightweight `scripts/ci_checks.py` остаётся обязательным. Workflows, scripts, deploy, apps, tests и dependency inputs выбирают полный root плюс Studio. Root-only executable changes проверяются root suite. При unknown base выполняются обе suite. Ручная проверка Studio не даёт подтверждения для reuse PR или допуска к поставке. Services, assertions, isolated PG migration/restore и browser checks сохранены.
 
-На PR default checkout проверяет текущий `refs/pull/<PR>/merge`. Successful aggregate сохраняет только bounded `identity.json` на7дней: checkout/tree/head/base/run/context identity, без executable artifacts, пользовательских данных и secrets. На push main secretless selection может переиспользовать полный successful same-repository PR run только для эквивалентного squash/rebase tree: merged PR связан с target SHA, base равна родителю target, server-side checkout commit имеет проверенные base/head parents и tree; совпадают workflow/script context, RUNNER_OS/ARCH и ImageOS/ImageVersion всех применимых suite hosts (не только aggregate runner) и source-bound aggregate. Forks, merge commits, docs-only proof, direct push, changed tree/base/context/runner image, неизвестная runner identity, expired/missing/ambiguous proof или недоступность API означают полный безопасный прогон. Ни cache hit, ни arbitrary PR artifact не разрешают deployment; после merge production image пересобирается из exact main и проверяется отдельно.
+### LocalCI на личном Windows-хосте
+
+Общий LocalCI опционален. Если среда доступна и для задания достаточно места, для `voiceops-studio/pr-preflight` подготовь test merge с первым родителем exact `main` и вторым родителем exact PR head. Проверь профиль через действующий общий launcher.
+
+~~~text
+python ci.py start --project voiceops-studio --profile pr-preflight --source <candidate-repo> --base <base-sha> --head <head-sha> --revision <test-merge-sha> --selector test-merge --check-profile
+~~~
+
+`MATCH` подтверждает совпадение привязки, входов и допущенных стадий. Для локального прогона повтори команду без `--check-profile` и зафиксируй результаты реально выполненных стадий. Если launcher вернул `BLOCKED`, зафиксируй причину и затронутые входы.
+
+При паузе, недоступности LocalCI или нехватке места в Windows или WSL укажи выбранный маршрут и причину в Validation Plan. До push на точном кандидате выполни отдельные обязательные проверки, включая `python scripts/ci_checks.py`, `git diff --check` и self-review применимого diff. До merge весь применимый PR-профиль с canonical selector должен пройти через GitHub Actions на актуальном test merge. Для обязательной стадии без допустимой среды зафиксируй открытый gate. `ci-required`, применимые review и защищённые проверки поставки сохраняются.
+
+На PR штатный checkout проверяет `refs/pull/<PR>/merge`. Успешный `ci-required` хранит небольшой `identity.json` в артефакте `ci-validation-identity-<run_attempt>` семь дней. Proof содержит checkout/tree/head/base, run и attempt, контекст workflow и отдельную фактическую среду каждой выбранной job. Селектор, aggregate и переносимые jobs, участвующие в reuse, используют явный образ `ubuntu-24.04`. FFmpeg/ffprobe, PostgreSQL, Redis и Chromium проверяются теми же jobs.
+
+На push main selection рассматривает последний доверенный PR run и его текущую попытку. Reuse допустим для того же squash/rebase tree при совпадении base/head, проверенных родителей merge checkout, контекста, списка обязательных jobs и OS/ARCH/ImageOS/ImageVersion каждого runner. Одного совпадения среды aggregate недостаточно. Более свежий незавершённый, отменённый или упавший run, изменившаяся попытка во время чтения, fork, merge commit, docs-only proof, direct push, расхождение или недоступность evidence означают обычный профиль проверок. Причина reuse указывает run и attempt. Production image независимо собирается из exact main и проверяется при поставке.
 
 CI concurrency отменяет только superseded PR runs. `cost-report` сохраняет elapsed до последнего завершённого job и sum completed runner seconds (включая retries; сам ещё работающий report job явно исключён). Окончательные значения считаются по всем job timestamps первичного run record. Исходный main1937658: root37430070244 —231runner seconds; Studio37430070238 —263+129=392; combined623runner seconds и263s elapsed, без очереди. До/после сравниваются фактические records, не обещанный budget. Included minutes UNSET; speculative reruns/длительное наблюдение не входят в обычный flow.
 
@@ -300,10 +314,10 @@ Snapshot: workflows на origin/main `3e65322e12ba3d1ac2bc9f3ec7ecc412a6e3090b`,
 
 | Workflow | Trigger / назначение | Production capability |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` — CI | PR/main/manual; PostgreSQL/Redis, Alembic, lightweight, full pytest | Нет |
-| `.github/workflows/studio-ci.yml` — Studio PWA CI | Reusable call из CI/manual; studio и authenticated browser-e2e | Нет |
+| `.github/workflows/ci.yml` — CI | PR/main; manual standard/Studio. PostgreSQL/Redis, Alembic, lightweight, pytest | Нет |
+| `.github/workflows/studio-ci.yml` — Studio PWA CI | Reusable call из CI; studio и authenticated browser-e2e | Нет |
 | `.github/workflows/dependency-audit.yml` — Dependency audit | Weekly/manual npm/Python advisory audit | Нет; не regular PR gate |
-| `.github/workflows/studio-platform-cd.yml` — Studio Platform CD | Path-filtered main/manual; web/API, gated migration, manual worker | Да |
+| `.github/workflows/studio-platform-cd.yml` — Studio Platform CD | После успешного CI exact main; сравнение с работающими версиями, web/API, gated migration, ручные операции | Да |
 | `.github/workflows/studio-migration-environment-probe.yml` | Manual main; no-op Environment reviewer probe | Только Environment gate; без checkout/secrets/SSH |
 | `.github/workflows/studio-edge-cd.yml` — Studio Edge CD | Manual exact main SHA; security-header release | Да, gated |
 | `.github/workflows/studio-processing-preflight.yml` | Manual expected SHA; processing readiness | Read-only SSH |

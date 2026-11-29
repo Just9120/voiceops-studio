@@ -6,6 +6,14 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      profile:
+        description: 'Run the hosted CI suite or only Studio and browser checks'
+        type: choice
+        options:
+          - standard
+          - studio
+        default: standard
 
 permissions:
   contents: read
@@ -18,7 +26,8 @@ concurrency:
 
 jobs:
   selection:
-    runs-on: ubuntu-latest
+    # Match the reusable suites' pinned runner family for image-aware reuse.
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       root: ${{ steps.plan.outputs.root }}
@@ -125,9 +134,6 @@ jobs:
           ffmpeg -version
           ffprobe -version
 
-      - name: Run lightweight CI checks
-        run: python scripts/ci_checks.py
-
       - name: Run pytest
         # >2000 tests include repeated real PG migration/restore operations.
         # 180s cut off the suite before completion on the slower observed runner;
@@ -140,7 +146,7 @@ jobs:
   release-rehearsal:
     needs: selection
     if: needs.selection.outputs.rehearsal == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
       runner: ${{ steps.runner.outputs.runner }}
@@ -174,12 +180,15 @@ jobs:
     name: ci-required
     if: always()
     needs: [selection, checks, studio-validation, release-rehearsal]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require all selected checks
         env:
           SELECTION: ${{ needs.selection.result }}
+          VALIDATION_MODE: ${{ needs.selection.outputs.mode }}
+          RUN_EVENT: ${{ github.event_name }}
+          MANUAL_PROFILE: ${{ inputs.profile }}
           ROOT_REQUIRED: ${{ needs.selection.outputs.root }}
           ROOT_RESULT: ${{ needs.checks.result }}
           STUDIO_REQUIRED: ${{ needs.selection.outputs.studio }}
@@ -188,7 +197,14 @@ jobs:
           REHEARSAL_RESULT: ${{ needs.release-rehearsal.result }}
         run: |
           test "$SELECTION" = success
-          case "$ROOT_REQUIRED:$STUDIO_REQUIRED" in true:true|true:false|false:false) ;; *) exit 1 ;; esac
+          case "$VALIDATION_MODE:$ROOT_REQUIRED:$STUDIO_REQUIRED" in
+            full:true:true|full:true:false|docs:false:false|reused:false:false) ;;
+            studio_manual:false:true)
+              test "$RUN_EVENT:$MANUAL_PROFILE" = workflow_dispatch:studio
+              test "$REHEARSAL_REQUIRED" = false
+              ;;
+            *) exit 1 ;;
+          esac
           case "$REHEARSAL_REQUIRED" in true|false) ;; *) exit 1 ;; esac
           if [ "$ROOT_REQUIRED" = true ]; then test "$ROOT_RESULT" = success; else test "$ROOT_RESULT" = skipped; fi
           if [ "$STUDIO_REQUIRED" = true ]; then test "$STUDIO_RESULT" = success; else test "$STUDIO_RESULT" = skipped; fi
@@ -207,7 +223,7 @@ jobs:
       - name: Retain bounded non-executable validation identity
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ci-validation-identity
+          name: ci-validation-identity-${{ github.run_attempt }}
           path: ${{ runner.temp }}/identity.json
           retention-days: 7
           if-no-files-found: error
