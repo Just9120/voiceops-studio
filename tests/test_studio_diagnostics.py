@@ -137,7 +137,11 @@ def test_google_picker_failure_event_accepts_only_safe_reason(db):
     assert rejected.accepted is False
 
 
-def test_audio_preparation_failure_event_accepts_owned_audio_job_only(db):
+@pytest.mark.parametrize(("error_code", "ffmpeg_details"), [
+    ("processing_failed", {"ffmpeg_exit_code": 1, "ffmpeg_failure_category": "invalid_arguments"}),
+    ("timeline_unavailable", {}),
+])
+def test_audio_preparation_failure_event_accepts_owned_audio_job_only(db, error_code, ffmpeg_details):
     from studio_api import models as m
     from studio_api.diagnostics import write_diagnostic_event
 
@@ -157,8 +161,7 @@ def test_audio_preparation_failure_event_accepts_owned_audio_job_only(db):
     db.execute(text("PRAGMA foreign_keys = ON"))
     assert db.execute(text("PRAGMA foreign_keys")).scalar() == 1
     Session = sessionmaker(bind=db.bind, expire_on_commit=False)
-    metadata = {"error_code": "processing_failed", "stage": "processing", "input_count": 3,
-                "ffmpeg_exit_code": 1, "ffmpeg_failure_category": "invalid_arguments"}
+    metadata = {"error_code": error_code, "stage": "processing", "input_count": 3, **ffmpeg_details}
 
     result = write_diagnostic_event(
         owner_user_id=u.id,

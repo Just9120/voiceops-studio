@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps/studio-api"))
-from studio_api.audio_preparation import AudioPreparationError, normalize_options, probe_media, run_processing
+from studio_api.audio_preparation import AudioPreparationError, build_ffmpeg_command, normalize_options, probe_media, run_processing
 from studio_api.audio_preparation_service import serialize_options
 from studio_api.audio_retained_frames import (RetainedTrack, RetainedRecipe, _retained_samples, _scan_selected,
     build_retained_recipe)
@@ -202,6 +202,35 @@ def test_real_concat_render_and_reload_regenerate_recorded_edits_without_running
     second = render_audio_result(db, job=job, root=tmp_path, paths=paths, probes=probes, settings=settings)
     assert second.recipe_json == first.recipe_json and second.timeline_json == first.timeline_json
     assert second.sha256_checksum == first.sha256_checksum
+
+
+def test_real_mkv_concat_renders_the_retained_samples_without_a_second_end_limit(tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg unavailable; real MKV rendering remains required in Linux CI")
+    sources = []
+    for index, frequency in enumerate((440, 660)):
+        source = tmp_path / f"input-{index}.mkv"
+        # AAC in Matroska has packet timestamps and a decoder sample clock.
+        # The live muxer also exercises the path without container duration.
+        signal = rf"aevalsrc=if(between(t\,0.4\,1.2)\,0\,0.3*sin(2*PI*{frequency}*t)):s=48000:d=1.73"
+        command = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", signal, "-c:a", "aac"]
+        if index == 0:
+            command.extend(["-live", "1"])
+        subprocess.run([*command, str(source)], capture_output=True, check=True, timeout=10)
+        sources.append(source)
+
+    opts = options(output_format="flac", mono_mode="mixdown")
+    probes = [probe_media(path) for path in sources]
+    recipe = build_retained_recipe(sources, probes, opts, serialize_options(opts))
+    assert all(len(track.kept) > 1 for track in recipe.tracks)
+    target = tmp_path / "joined.flac"
+    command = build_ffmpeg_command(sources, target, opts, probes, retained_recipe=recipe,
+        filter_script_path=tmp_path / "retained.ffgraph")
+    assert "-t" not in command
+    run_processing(command)
+    assert probe_media(target).duration_seconds == pytest.approx(
+        recipe.timeline().output_duration_seconds, abs=1 / 48000,
+    )
 
 
 def test_real_repeated_preparation_and_concat_keep_the_root_recording_clock(tmp_path):
