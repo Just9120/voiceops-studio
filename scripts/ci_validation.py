@@ -23,6 +23,12 @@ REPOSITORY = "Just9120/voiceops-studio"
 WORKFLOW = ".github/workflows/ci.yml"
 PROOF_NAME = "ci-validation-identity"
 CONTEXT_FILES = (WORKFLOW, ".github/workflows/studio-ci.yml", "scripts/ci_validation.py")
+SUITE_RUNNER_OUTPUTS = {
+    "checks": "ROOT_RUNNER_JSON",
+    "studio-validation / studio": "STUDIO_RUNNER_JSON",
+    "studio-validation / browser-e2e": "BROWSER_RUNNER_JSON",
+    "release-rehearsal": "REHEARSAL_RUNNER_JSON",
+}
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -87,7 +93,7 @@ class GitHub:
         raise ValueError("evidence pagination exceeds bound")
 
 
-def required_run(api: GitHub, run: dict, sha: str, event: str) -> bool:
+def required_run(api: GitHub, run: dict, sha: str, event: str, *, attempt: int | None = None) -> bool:
     if not (SHA.fullmatch(sha) and run.get("head_sha") == sha
             and run.get("event") == event and run.get("status") == "completed"
             and run.get("conclusion") == "success"
@@ -95,14 +101,16 @@ def required_run(api: GitHub, run: dict, sha: str, event: str) -> bool:
             and run.get("repository", {}).get("full_name") == REPOSITORY
             and run.get("head_repository", {}).get("full_name") == REPOSITORY):
         return False
-    jobs = list(api.pages(f"actions/runs/{int(run['id'])}/jobs?filter=latest", "jobs"))
+    run_path = f"actions/runs/{int(run['id'])}"
+    jobs_path = f"{run_path}/jobs?filter=latest" if attempt is None else f"{run_path}/attempts/{attempt}/jobs"
+    jobs = list(api.pages(jobs_path, "jobs"))
     gates = [job for job in jobs if job.get("name") == "ci-required"]
     return len(gates) == 1 and gates[0].get("conclusion") == "success"
 
 
-def read_proof(api: GitHub, run_id: int) -> dict:
+def read_proof(api: GitHub, run_id: int, attempt: int) -> dict:
     artifacts = list(api.pages(f"actions/runs/{run_id}/artifacts", "artifacts"))
-    proofs = [a for a in artifacts if a.get("name") == PROOF_NAME and not a.get("expired")]
+    proofs = [a for a in artifacts if a.get("name") == f"{PROOF_NAME}-{attempt}" and not a.get("expired")]
     if len(proofs) != 1 or proofs[0].get("size_in_bytes", 0) > 65_536:
         raise ValueError("missing or ambiguous validation proof")
     data = api.request(f"/repos/{REPOSITORY}/actions/artifacts/{int(proofs[0]['id'])}/zip", binary=True)
@@ -110,12 +118,16 @@ def read_proof(api: GitHub, run_id: int) -> dict:
         entries = archive.infolist()
         if len(entries) != 1 or entries[0].filename != "identity.json" or entries[0].file_size > 16_384:
             raise ValueError("invalid proof archive")
-        return json.loads(archive.read(entries[0]))
+        proof = json.loads(archive.read(entries[0]))
+        if not isinstance(proof, dict):
+            raise ValueError("invalid validation proof")
+        return proof
 
 
-def verify_reuse(api: GitHub, target: str) -> int | None:
+def verify_reuse(api: GitHub, target: str) -> tuple[int, int] | None:
     # A label such as ubuntu-latest is insufficient when the host image changes.
-    if not all(runner_context().values()):
+    current_runner = runner_context()
+    if not SHA.fullmatch(target) or not all(current_runner.values()):
         return None
     target_commit = api.request(f"/repos/{REPOSITORY}/git/commits/{target}")
     parents = target_commit.get("parents", [])
@@ -123,33 +135,52 @@ def verify_reuse(api: GitHub, target: str) -> int | None:
         return None
     base = parents[0]["sha"]
     tree = target_commit["tree"]["sha"]
-    prs = list(api.pages(f"commits/{target}/pulls"))
-    for pr in prs:
-        if not (pr.get("merged_at") and pr.get("merge_commit_sha") == target
-                and pr.get("base", {}).get("ref") == "main"
-                and pr.get("head", {}).get("repo", {}).get("full_name") == REPOSITORY):
-            continue
-        head = pr["head"]["sha"]
-        for run in api.pages(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}", "workflow_runs"):
-            if not required_run(api, run, head, "pull_request"):
-                continue
-            proof = read_proof(api, int(run["id"]))
-            if not (proof.get("schema") == 1 and proof.get("mode") == "full"
-                    and proof.get("run_id") == int(run["id"])
-                    and proof.get("repository") == REPOSITORY and proof.get("head") == head
-                    and proof.get("base") == base and proof.get("tree") == tree
-                    and proof.get("runner") == runner_context()
-                    and isinstance(proof.get("suite_runners"), list)
-                    and proof["suite_runners"]
-                    and all(value == runner_context() for value in proof["suite_runners"])
-                    and proof.get("context") == validation_context()
-                    and SHA.fullmatch(str(proof.get("checkout", "")))):
-                continue
-            checked = api.request(f"/repos/{REPOSITORY}/git/commits/{proof['checkout']}")
-            if (checked["tree"]["sha"] == tree
-                    and {p["sha"] for p in checked.get("parents", [])} == {base, head}):
-                return int(run["id"])
-    return None
+    if not SHA.fullmatch(base):
+        return None
+    prs = [pr for pr in api.pages(f"commits/{target}/pulls")
+           if pr.get("merged_at") and pr.get("merge_commit_sha") == target
+           and pr.get("base", {}).get("ref") == "main"
+           and pr.get("head", {}).get("repo", {}).get("full_name") == REPOSITORY]
+    if len(prs) != 1 or not SHA.fullmatch(str(prs[0]["head"].get("sha", ""))):
+        return None
+    head = prs[0]["head"]["sha"]
+    runs = list(api.pages(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}", "workflow_runs"))
+    if not runs:
+        return None
+    run_numbers = [run.get("run_number") for run in runs]
+    if any(type(number) is not int or number < 1 for number in run_numbers) or len(set(run_numbers)) != len(runs):
+        return None
+    # A newer incomplete or unsuccessful run invalidates the reuse decision.
+    latest = max(runs, key=lambda run: run["run_number"])
+    run_id = latest.get("id")
+    attempt = latest.get("run_attempt")
+    if (type(run_id) is not int or run_id < 1 or type(attempt) is not int or attempt < 1
+            or not required_run(api, latest, head, "pull_request", attempt=attempt)):
+        return None
+    proof = read_proof(api, run_id, attempt)
+    if not (proof.get("schema") == 2 and proof.get("mode") == "full"
+            and proof.get("run_id") == run_id and proof.get("run_attempt") == attempt
+            and proof.get("repository") == REPOSITORY and proof.get("head") == head
+            and proof.get("base") == base and proof.get("tree") == tree
+            and proof.get("runner") == current_runner
+            and proof.get("context") == validation_context()
+            and SHA.fullmatch(str(proof.get("checkout", "")))):
+        return None
+    checked = api.request(f"/repos/{REPOSITORY}/git/commits/{proof['checkout']}")
+    if checked["tree"]["sha"] != tree or {p["sha"] for p in checked.get("parents", [])} != {base, head}:
+        return None
+    # The selector and all reuse-eligible suites share an explicitly pinned
+    # runner label. Require each selected job's actual OS/arch/image identity.
+    # A rolling image change or incomplete evidence still forces a full run.
+    expected_jobs = required_runner_jobs(git("diff", "--name-only", base, target).splitlines())
+    if not expected_jobs or proof.get("suite_runners") != dict.fromkeys(expected_jobs, current_runner):
+        return None
+    # A re-run could have started while the proof was being downloaded.
+    observed = api.request(f"/repos/{REPOSITORY}/actions/runs/{run_id}")
+    if any(observed.get(field) != latest.get(field) for field in
+           ("id", "run_number", "run_attempt", "head_sha", "status", "conclusion")):
+        return None
+    return run_id, attempt
 
 
 def select(paths: list[str]) -> tuple[bool, bool]:
@@ -176,18 +207,38 @@ def requires_release_rehearsal(paths: list[str]) -> bool:
     } for path in paths)
 
 
+def required_runner_jobs(paths: list[str]) -> set[str]:
+    root, studio = select(paths)
+    if not root:
+        return set()
+    jobs = {"checks"}
+    if studio:
+        jobs.update({"studio-validation / studio", "studio-validation / browser-e2e"})
+        if requires_release_rehearsal(paths):
+            jobs.add("release-rehearsal")
+    return jobs
+
+
 def plan(api: GitHub, event: dict) -> None:
     mode, reason, reused = "full", "applicable suites", None
-    if os.environ["GITHUB_EVENT_NAME"] == "push":
+    event_name = os.environ["GITHUB_EVENT_NAME"]
+    if event_name == "push":
         try:
             reused = verify_reuse(api, os.environ["GITHUB_SHA"])
             if not reused:
                 reason = "full suites: equivalent successful PR/source/runner proof not established"
-        except (ValueError, KeyError, OSError, zipfile.BadZipFile):
+        except (ValueError, KeyError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
             reason = "reuse evidence unavailable: full validation"
-    if reused:
+    if event_name == "workflow_dispatch":
+        profile = (event.get("inputs") or {}).get("profile", "standard")
+        if profile not in {"standard", "studio"}:
+            raise ValueError("unsupported manual CI profile")
+        root, studio = profile == "standard", True
+        if profile == "studio":
+            mode, reason = "studio_manual", "manual Studio validation"
+    elif reused:
         root = studio = False
-        mode, reason = "reused", f"equivalent full PR validation run {reused}"
+        mode, reason = "reused", f"equivalent full PR validation run {reused[0]} attempt {reused[1]}"
     else:
         base = event.get("pull_request", {}).get("base", {}).get("sha") or event.get("before")
         if base and SHA.fullmatch(base) and base != "0" * 40:
@@ -198,7 +249,7 @@ def plan(api: GitHub, event: dict) -> None:
         else:
             root = studio = True
     rehearsal = False
-    if root and os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+    if root and event_name == "pull_request":
         base = event.get("pull_request", {}).get("base", {}).get("sha")
         if not base or not SHA.fullmatch(base):
             raise ValueError("release rehearsal base unavailable")
@@ -210,9 +261,10 @@ def plan(api: GitHub, event: dict) -> None:
 
 def proof(event: dict, mode: str) -> None:
     pr = event.get("pull_request", {})
-    runners = [json.loads(os.environ[key]) for key in ("ROOT_RUNNER_JSON", "STUDIO_RUNNER_JSON", "BROWSER_RUNNER_JSON", "REHEARSAL_RUNNER_JSON") if os.environ.get(key)]
-    data = dict(schema=1, mode=mode, repository=REPOSITORY,
-                run_id=int(os.environ["GITHUB_RUN_ID"]), checkout=git("rev-parse", "HEAD"),
+    runners = {job: json.loads(os.environ[key]) for job, key in SUITE_RUNNER_OUTPUTS.items() if os.environ.get(key)}
+    data = dict(schema=2, mode=mode, repository=REPOSITORY,
+                run_id=int(os.environ["GITHUB_RUN_ID"]), run_attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
+                checkout=git("rev-parse", "HEAD"),
                 tree=git("rev-parse", "HEAD^{tree}"), context=validation_context(),
                 runner=runner_context(),
                 suite_runners=runners,

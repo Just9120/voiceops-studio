@@ -42,9 +42,12 @@ jobs:
       migration_release: ${{ steps.detect.outputs.migration_release }}
       worker: ${{ steps.detect.outputs.worker }}
       web_reason: ${{ steps.detect.outputs.web_reason }}
+      web_base: ${{ steps.detect.outputs.web_base }}
       api_reason: ${{ steps.detect.outputs.api_reason }}
+      api_base: ${{ steps.detect.outputs.api_base }}
       migration_reason: ${{ steps.detect.outputs.migration_reason }}
       worker_reason: ${{ steps.detect.outputs.worker_reason }}
+      worker_base: ${{ steps.detect.outputs.worker_base }}
     steps:
       - name: Checkout for push detection
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,117 +69,48 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Read actual production revisions
+        id: runtime
+        if: github.event_name == 'workflow_run' && vars.STUDIO_PLATFORM_CD_ENABLED == 'true'
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            if [[ -z "${!name}" ]]; then
+              echo "required runtime readback input is missing: $name" >&2
+              exit 1
+            fi
+          done
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          revisions="$(timeout 25s ssh -T -i "$ssh_dir/key" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o ConnectTimeout=8 \
+            -- "$DEPLOY_USER@$DEPLOY_HOST" bash -s < scripts/read_studio_platform_revisions.sh)"
+          # Encode before publishing. The selector validates all records before use.
+          printf 'snapshot=%s\n' "$(printf '%s' "$revisions" | base64 -w0)" >> "$GITHUB_OUTPUT"
+
       - name: Detect selected components
         id: detect
         env:
-          EVENT_NAME: ${{ github.event_name }}
           COMPONENT: ${{ inputs.component }}
           MIGRATION_ENABLED: ${{ vars.STUDIO_MIGRATION_RELEASE_ENABLED }}
           CD_ENABLED: ${{ vars.STUDIO_PLATFORM_CD_ENABLED }}
+          EXPECTED_REVISION: ${{ steps.trust.outputs.revision }}
+          RUNTIME_SNAPSHOT: ${{ steps.runtime.outputs.snapshot }}
         shell: bash
         run: |
           set -euo pipefail
-
-          web=false
-          api=false
-          migration_release=false
-          worker=false
-          web_reason=not_selected
-          api_reason=not_selected
-          migration_reason=not_selected
-          worker_reason=not_selected
-
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            case "$COMPONENT" in
-              web) web=true; web_reason=manual_selection ;;
-              api) api=true; api_reason=manual_selection ;;
-              migration)
-                if [[ "$MIGRATION_ENABLED" == "true" ]]; then
-                  migration_release=true
-                  migration_reason=manual_selection_approval_required
-                  api_reason=migration_release_selected
-                else
-                  migration_reason=manual_migration_release_disabled
-                  api_reason=manual_migration_required
-                fi
-                ;;
-              worker) worker=true; worker_reason=manual_selection ;;
-              *) echo "unsupported component" >&2; exit 1 ;;
-            esac
-          elif [[ "$CD_ENABLED" == "true" ]]; then
-            web_reason=not_changed
-            api_reason=not_changed
-            migration_reason=not_changed
-            worker_reason=manual_only
-            before="$(git rev-parse HEAD^)"
-            after="$(git rev-parse HEAD)"
-            zero_sha="0000000000000000000000000000000000000000"
-
-            if [[ "$before" == "$zero_sha" ]]; then
-              changed_files="$(git diff-tree --no-commit-id --name-only -r "$after")"
-            else
-              changed_files="$(git diff --name-only "$before" "$after")"
-            fi
-
-            api_changed=false
-            api_migration_changed=false
-            worker_dependency_changed=false
-            while IFS= read -r path; do
-              [[ -n "$path" ]] || continue
-              case "$path" in
-                apps/studio/*)
-                  web=true
-                  ;;
-                apps/studio-api/alembic/*|apps/studio-api/alembic.ini)
-                  api_migration_changed=true
-                  worker_dependency_changed=true
-                  ;;
-                apps/studio-api/studio_api/worker.py|apps/studio-api/studio_api/worker_health.py)
-                  worker_dependency_changed=true
-                  ;;
-                apps/studio-api/*)
-                  api_changed=true
-                  worker_dependency_changed=true
-                  ;;
-              esac
-            done <<< "$changed_files"
-
-            if [[ "$web" == "true" ]]; then
-              web_reason=source_changed
-            fi
-
-            if [[ "$api_migration_changed" == "true" ]]; then
-              if [[ "$MIGRATION_ENABLED" == "true" ]]; then
-                migration_release=true
-                migration_reason=source_changed_approval_required
-                api_reason=migration_release_selected
-              else
-                api_reason=manual_migration_required
-                migration_reason=automatic_migration_release_disabled
-              fi
-            elif [[ "$api_changed" == "true" ]]; then
-              api=true
-              api_reason=source_changed
-            fi
-
-            if [[ "$worker_dependency_changed" == "true" ]]; then
-              worker_reason=manual_only_dependency_changed
-            fi
-          else
-            web_reason=automatic_cd_disabled
-            api_reason=automatic_cd_disabled
-            migration_reason=automatic_cd_disabled
-            worker_reason=automatic_cd_disabled
-          fi
-
-          echo "web=$web" >> "$GITHUB_OUTPUT"
-          echo "api=$api" >> "$GITHUB_OUTPUT"
-          echo "migration_release=$migration_release" >> "$GITHUB_OUTPUT"
-          echo "worker=$worker" >> "$GITHUB_OUTPUT"
-          echo "web_reason=$web_reason" >> "$GITHUB_OUTPUT"
-          echo "api_reason=$api_reason" >> "$GITHUB_OUTPUT"
-          echo "migration_reason=$migration_reason" >> "$GITHUB_OUTPUT"
-          echo "worker_reason=$worker_reason" >> "$GITHUB_OUTPUT"
+          export RUNTIME_REVISIONS="$(printf '%s' "$RUNTIME_SNAPSHOT" | base64 --decode)"
+          python -m scripts.studio_cd_selection --revision "$EXPECTED_REVISION"
 
   deploy-web:
     needs: detect-components
@@ -483,7 +417,14 @@ jobs:
       - deploy-api
       - release-api-migration
       - deploy-worker
-    if: always()
+    if: >-
+      always() &&
+      (needs.detect-components.result == 'failure' ||
+       needs.detect-components.result == 'cancelled' ||
+       needs.detect-components.outputs.web == 'true' ||
+       needs.detect-components.outputs.api == 'true' ||
+       needs.detect-components.outputs.migration_release == 'true' ||
+       needs.detect-components.outputs.worker == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -493,15 +434,18 @@ jobs:
           DETECT_RESULT: ${{ needs.detect-components.result }}
           WEB_SELECTED: ${{ needs.detect-components.outputs.web }}
           WEB_REASON: ${{ needs.detect-components.outputs.web_reason }}
+          WEB_BASE: ${{ needs.detect-components.outputs.web_base }}
           WEB_RESULT: ${{ needs.deploy-web.result }}
           API_SELECTED: ${{ needs.detect-components.outputs.api }}
           API_REASON: ${{ needs.detect-components.outputs.api_reason }}
+          API_BASE: ${{ needs.detect-components.outputs.api_base }}
           API_RESULT: ${{ needs.deploy-api.result }}
           MIGRATION_SELECTED: ${{ needs.detect-components.outputs.migration_release }}
           MIGRATION_REASON: ${{ needs.detect-components.outputs.migration_reason }}
           MIGRATION_RESULT: ${{ needs.release-api-migration.result }}
           WORKER_SELECTED: ${{ needs.detect-components.outputs.worker }}
           WORKER_REASON: ${{ needs.detect-components.outputs.worker_reason }}
+          WORKER_BASE: ${{ needs.detect-components.outputs.worker_base }}
           WORKER_RESULT: ${{ needs.deploy-worker.result }}
         run: |
           set -euo pipefail
@@ -522,6 +466,8 @@ jobs:
 
           {
             echo "## Studio platform deployment summary"
+            printf '\nRunning bases — Web: %s, API: %s, worker: %s\n' \
+              "${WEB_BASE:-unavailable}" "${API_BASE:-unavailable}" "${WORKER_BASE:-unavailable}"
             echo
             printf 'Component detection: `%s`\n\n' "$DETECT_RESULT"
             echo "| Component | Decision | Job result | Reason |"

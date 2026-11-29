@@ -743,14 +743,8 @@ def test_cd_migration_lane_is_disabled_by_default_and_environment_gated() -> Non
         "\n  deploy-worker:", 1
     )[0]
 
-    assert "migration_release=false" in detection
-    assert '"$MIGRATION_ENABLED" == "true"' in detection
     assert "MIGRATION_ENABLED: ${{ vars.STUDIO_MIGRATION_RELEASE_ENABLED }}" in detection
-    assert "migration_release=true" in detection
-    assert "source_changed_approval_required" in detection
-    assert "manual_selection_approval_required" in detection
-    assert "automatic_migration_release_disabled" in detection
-    assert "manual_migration_release_disabled" in detection
+    assert "scripts.studio_cd_selection" in detection
     assert "environment: studio-production-migration" in release_job
     assert "inputs.migration_target" in release_job
     assert "inputs.component == 'migration'" in release_job

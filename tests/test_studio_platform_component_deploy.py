@@ -503,7 +503,8 @@ def test_workflow_worker_is_manual_only_and_bundle_transported() -> None:
         "bash scripts/deploy_studio_platform_component_bundle_transport.sh worker"
         in workflow
     )
-    assert "worker=true" not in workflow.split('elif [[ "$CD_ENABLED" == "true" ]]', 1)[1].split('echo "web=$web"',1)[0]
+    worker_job = workflow.split("  deploy-worker:", 1)[1].split("  deployment-summary:", 1)[0]
+    assert "needs.detect-components.outputs.worker == 'true' && github.event_name == 'workflow_dispatch'" in worker_job
     assert "manage_studio_worker.sh drain" not in workflow
     assert "alembic upgrade" not in workflow
 
@@ -520,11 +521,9 @@ def test_workflow_summarizes_component_decisions_and_safe_skips() -> None:
             f"{component}_reason: "
             f"${{{{ steps.detect.outputs.{component}_reason }}}}"
         ) in workflow
-        assert (
-            f'echo "{component}_reason=${component}_reason" '
-            '>> "$GITHUB_OUTPUT"'
-        ) in detection
+        assert f"steps.detect.outputs.{component}_base" in detection
         assert f"needs.detect-components.outputs.{component}_reason" in summary
+        assert f"needs.detect-components.outputs.{component}_base" in summary
 
     assert "if: needs.detect-components.outputs.web == 'true'" in workflow
     assert (
@@ -537,18 +536,12 @@ def test_workflow_summarizes_component_decisions_and_safe_skips() -> None:
         "if: needs.detect-components.outputs.worker == 'true' && "
         "github.event_name == 'workflow_dispatch'"
     ) in workflow
-    assert "api_reason=manual_migration_required" in detection
-    assert "worker_reason=manual_only_dependency_changed" in detection
-    assert "worker_dependency_changed=false" in detection
-    for case_pattern in (
-        "apps/studio-api/alembic/*|apps/studio-api/alembic.ini)",
-        "apps/studio-api/studio_api/worker.py|apps/studio-api/studio_api/worker_health.py)",
-        "apps/studio-api/*)",
-    ):
-        case_body = detection.split(case_pattern, 1)[1].split(";;", 1)[0]
-        assert "worker_dependency_changed=true" in case_body
-    assert "automatic_cd_disabled" in detection
-    assert "if: always()" in summary
+    assert detection.index("ci_validation.py deploy-gate") < detection.index("Read actual production revisions")
+    assert detection.index("Read actual production revisions") < detection.index("scripts.studio_cd_selection")
+    assert "always() &&" in summary
+    assert "needs.detect-components.result == 'failure'" in summary
+    for selected in ("web", "api", "migration_release", "worker"):
+        assert f"needs.detect-components.outputs.{selected} == 'true'" in summary
     for job in (
         "detect-components",
         "deploy-web",

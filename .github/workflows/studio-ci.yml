@@ -7,7 +7,6 @@ on:
         value: ${{ jobs.studio.outputs.runner }}
       browser_runner:
         value: ${{ jobs.browser-e2e.outputs.runner }}
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,7 +19,7 @@ jobs:
   studio:
     outputs:
       runner: ${{ steps.runner.outputs.runner }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
@@ -191,7 +190,7 @@ jobs:
   browser-e2e:
     outputs:
       runner: ${{ steps.runner.outputs.runner }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:

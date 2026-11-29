@@ -29,25 +29,37 @@ def test_release_rehearsal_is_not_duplicated_for_docs_or_ui_only_changes(path):
 def known_runner_context(monkeypatch):
     for key, value in {"RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "ImageOS": "ubuntu24", "ImageVersion": "20261006.1"}.items():
         monkeypatch.setenv(key, value)
+    def git_diff(*args):
+        assert args == ("diff", "--name-only", BASE, TARGET)
+        return "colab.py"
+    monkeypatch.setattr(ci, "git", git_diff)
 
 
 class API:
     def __init__(self):
         self.run = dict(id=42, head_sha=HEAD, event="pull_request", status="completed", conclusion="success",
+                        run_number=15, run_attempt=1,
                         path=ci.WORKFLOW, repository={"full_name": ci.REPOSITORY},
                         head_repository={"full_name": ci.REPOSITORY}, head_branch="main")
+        self.run_list = None
+        self.observed = None
+        self.artifact = dict(id=9, name=f"{ci.PROOF_NAME}-1", expired=False, size_in_bytes=500)
+        self.job_queries = []
         self.job = dict(name="ci-required", conclusion="success")
         self.pr = dict(merged_at="2026-10-06", merge_commit_sha=TARGET,
                        base={"ref": "main"}, head={"sha": HEAD, "repo": {"full_name": ci.REPOSITORY}})
-        self.proof = dict(schema=1, mode="full", run_id=42, repository=ci.REPOSITORY,
-                          head=HEAD, base=BASE, tree=TREE, context=ci.validation_context(), runner=ci.runner_context(), suite_runners=[ci.runner_context()], checkout=CHECKOUT)
+        self.proof = dict(schema=2, mode="full", run_id=42, run_attempt=1, repository=ci.REPOSITORY,
+                          head=HEAD, base=BASE, tree=TREE, context=ci.validation_context(), runner=ci.runner_context(),
+                          suite_runners={"checks": ci.runner_context()}, checkout=CHECKOUT)
         self.checked = dict(tree={"sha": TREE}, parents=[{"sha": BASE}, {"sha": HEAD}])
 
     def pages(self, suffix, key=None):
         if suffix.startswith("commits/"): return iter([self.pr])
-        if suffix.endswith("artifacts"): return iter([dict(id=9, name=ci.PROOF_NAME, expired=False, size_in_bytes=500)])
-        if "/jobs?" in suffix: return iter([self.job])
-        return iter([self.run])
+        if suffix.endswith("artifacts"): return iter([self.artifact])
+        if key == "jobs":
+            self.job_queries.append(suffix)
+            return iter([self.job])
+        return iter([self.run] if self.run_list is None else self.run_list)
 
     def request(self, path, *, binary=False):
         if binary:
@@ -58,12 +70,40 @@ class API:
         if path.endswith(TARGET): return dict(tree={"sha": TREE}, parents=[{"sha": BASE}])
         if path.endswith(CHECKOUT): return self.checked
         if path.endswith("heads/main"): return {"object": {"sha": TARGET}}
-        if "actions/runs/" in path: return self.run
+        if "actions/runs/" in path: return self.run if self.observed is None else self.observed
         raise AssertionError(path)
 
 
 def test_equivalent_squash_reuses_full_pr_validation():
-    assert ci.verify_reuse(API(), TARGET) == 42
+    api = API()
+    assert ci.verify_reuse(api, TARGET) == (42, 1)
+    assert api.job_queries == ["actions/runs/42/attempts/1/jobs"]
+
+
+@pytest.mark.parametrize("status,conclusion", [("completed", "failure"), ("completed", "cancelled"), ("in_progress", None)])
+def test_newer_unverified_run_does_not_reuse_an_older_success(status, conclusion):
+    api = API()
+    api.run_list = [api.run, {**api.run, "id": 43, "run_number": 16, "status": status, "conclusion": conclusion}]
+    assert ci.verify_reuse(api, TARGET) is None
+    assert api.job_queries == []
+
+
+def test_proof_and_required_job_must_match_the_current_attempt():
+    api = API()
+    api.run["run_attempt"] = 2
+    with pytest.raises(ValueError, match="validation proof"):
+        ci.verify_reuse(api, TARGET)
+    api.artifact["name"] = f"{ci.PROOF_NAME}-2"
+    assert ci.verify_reuse(api, TARGET) is None
+    api.proof["run_attempt"] = 2
+    assert ci.verify_reuse(api, TARGET) == (42, 2)
+    assert set(api.job_queries) == {"actions/runs/42/attempts/2/jobs"}
+
+
+def test_reuse_rejects_a_run_changed_during_proof_verification():
+    api = API()
+    api.observed = {**api.run, "run_attempt": 2, "status": "in_progress", "conclusion": None}
+    assert ci.verify_reuse(api, TARGET) is None
 
 
 def test_changed_or_unknown_runner_image_requires_full_suite(monkeypatch):
@@ -75,14 +115,43 @@ def test_changed_or_unknown_runner_image_requires_full_suite(monkeypatch):
 
 
 def test_aggregate_host_cannot_substitute_for_actual_suite_hosts():
-    api = API(); api.proof["suite_runners"][0] = {**ci.runner_context(), "ImageVersion": "previous-image"}
+    api = API()
+    api.proof["suite_runners"]["checks"] = {**ci.runner_context(), "ImageVersion": "previous-image"}
     assert ci.verify_reuse(api, TARGET) is None
-    api.proof["suite_runners"] = []
+    api.proof["suite_runners"] = {}
     assert ci.verify_reuse(api, TARGET) is None
+
+
+def test_each_applicable_job_requires_its_own_compatible_runner_identity(monkeypatch):
+    monkeypatch.setattr(ci, "git", lambda *_: "apps/studio-api/alembic/versions/next.py")
+    api = API()
+    roles = ("checks", "studio-validation / studio", "studio-validation / browser-e2e", "release-rehearsal")
+    api.proof["suite_runners"] = {job: ci.runner_context() for job in roles}
+    assert ci.verify_reuse(api, TARGET) == (42, 1)
+    for job in roles:
+        api.proof["suite_runners"].pop(job)
+        assert ci.verify_reuse(api, TARGET) is None
+        api.proof["suite_runners"][job] = {**ci.runner_context(), "ImageOS": "ubuntu26"}
+        assert ci.verify_reuse(api, TARGET) is None
+        api.proof["suite_runners"][job] = ci.runner_context()
+    api.proof["suite_runners"]["unexpected"] = ci.runner_context()
+    assert ci.verify_reuse(api, TARGET) is None
+
+
+def test_reuse_eligible_job_families_use_the_same_explicit_linux_label():
+    paths = {
+        ci.WORKFLOW: ("selection", "checks", "release-rehearsal", "ci-required"),
+        ".github/workflows/studio-ci.yml": ("studio", "browser-e2e"),
+    }
+    for path, jobs in paths.items():
+        text = (ROOT / path).read_text(encoding="utf-8").split("jobs:\n", 1)[1]
+        stanzas = dict(re.findall(r"^  ([\w-]+):\n((?:.*\n)*?)(?=^  [\w-]+:\n|\Z)", text, re.MULTILINE))
+        for job in jobs:
+            assert re.findall(r"^    runs-on: (.*)$", stanzas[job], re.MULTILINE) == ["ubuntu-24.04"]
 
 
 @pytest.mark.parametrize("field,value", [("tree", "f" * 40), ("base", "f" * 40),
-    ("context", "obsolete"), ("head", "f" * 40), ("mode", "docs"), ("run_id", 43),
+    ("context", "obsolete"), ("head", "f" * 40), ("mode", "docs"), ("mode", "studio_manual"), ("run_id", 43),
     ("repository", "attacker/repository")])
 def test_reuse_rejects_different_source_context_or_identity(field, value):
     api = API(); api.proof[field] = value
@@ -112,6 +181,37 @@ def test_proof_cannot_claim_arbitrary_checkout_tree_or_parent():
     (["tests/test_model.py"], (True, True)), (["colab.py"], (True, False)), ([], (True, False))])
 def test_selection_exempts_only_known_prose(paths, expected):
     assert ci.select(paths) == expected
+
+
+@pytest.mark.parametrize("profile,expected_mode,expect_root", [
+    (None, "full", True),
+    ("standard", "full", True),
+    ("studio", "studio_manual", False),
+])
+def test_manual_ci_preserves_full_and_studio_profiles(monkeypatch, tmp_path, profile, expected_mode, expect_root):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    ci.plan(None, {"inputs": {"profile": profile}} if profile else {})
+    result = dict(line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines())
+    assert result == {
+        "root": str(expect_root).lower(), "studio": "true", "mode": expected_mode, "rehearsal": "false",
+    }
+
+
+def test_bad_manual_profile_is_rejected(monkeypatch):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    with pytest.raises(ValueError, match="unsupported manual CI profile"):
+        ci.plan(None, {"inputs": {"profile": "skip"}})
+
+
+def test_studio_profile_input_cannot_narrow_pull_request_checks(monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setattr(ci, "git", lambda *args: "apps/studio-api/alembic/versions/0048.py")
+    ci.plan(None, {"inputs": {"profile": "studio"}, "pull_request": {"base": {"sha": BASE}}})
+    assert (tmp_path / "output").read_text() == "root=true\nstudio=true\nmode=full\nrehearsal=true\n"
 
 
 def test_deployment_requires_exact_current_main_push_validation(monkeypatch, tmp_path):
@@ -168,6 +268,9 @@ def test_workflows_keep_required_aggregate_and_gate_before_secret_jobs():
     assert "name: ci-required" in workflow and "if: always()" in workflow
     assert 'test "$ROOT_RESULT" = success' in workflow
     assert 'test "$STUDIO_RESULT" = success' in workflow
+    assert 'test "$RUN_EVENT:$MANUAL_PROFILE" = workflow_dispatch:studio' in workflow
+    suite = (ROOT / ".github/workflows/studio-ci.yml").read_text(encoding="utf-8")
+    assert "  workflow_call:" in suite and "  workflow_dispatch:" not in suite
     cd = (ROOT / ".github/workflows/studio-platform-cd.yml").read_text(encoding="utf-8")
     assert "workflow_run:" in cd and "workflows: [CI]" in cd and "  push:" not in cd
     assert cd.index("ci_validation.py deploy-gate") < cd.index("secrets.DEPLOY_HOST")
