@@ -1717,6 +1717,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {
     await clear.click();
     await expect(keep).not.toBeChecked();
     await confirm.click();
+    await expect(clearTitle).toHaveCount(0);
     await expect(start).toBeFocused();
     expect(await page.evaluate(() => (window as Window & {syntheticCapture?: MediaStream}).syntheticCapture?.getAudioTracks()[0].readyState)).toBe('ended');
     expect(deletes).toEqual([...writes]);

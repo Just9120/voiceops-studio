@@ -67,7 +67,12 @@ type Props = {
   onScreenChange?: (screen: LiveScreenHeader | null) => void;
 };
 
-export type LiveScreenHeader = { projectId: string; title: string; description: string; focus: boolean };
+export type LiveScreenHeader = {
+  projectId: string;
+  title: string;
+  description: string;
+  focus: "none" | "heading" | "confirmation";
+};
 
 const LIVE_EXPORT_LABELS: Record<LiveExportFormat, { name: string; description: string }> = {
   docx: { name: "DOCX", description: "Документ с оформлением" },
@@ -343,7 +348,12 @@ export function LiveTranscriptionPanel({
 
   useEffect(() => {
     onScreenChange?.(active && liveScreenTitle
-      ? { projectId, title: liveScreenTitle, description: liveScreenDescription, focus: clearRequested || !running }
+      ? {
+        projectId,
+        title: liveScreenTitle,
+        description: liveScreenDescription,
+        focus: clearRequested ? "confirmation" : running ? "none" : "heading",
+      }
       : null);
   }, [active, clearRequested, liveScreenDescription, liveScreenTitle, onScreenChange, projectId, running]);
 

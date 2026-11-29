@@ -7071,7 +7071,7 @@ function ProjectsPage({
   const [liveScreenHeader, setLiveScreenHeader] = useState<LiveScreenHeader | null>(null);
   const [maintenanceScreenHeader, setMaintenanceScreenHeader] = useState<MaintenanceScreenHeader | null>(null);
   const transcriptionHeading = useRef<HTMLHeadingElement>(null);
-  const liveScreenWasFocused = useRef(false);
+  const previousLiveScreenFocus = useRef<LiveScreenHeader["focus"]>("none");
   const [liveTranscripts, setLiveTranscripts] = useState<
     Record<string, string[]>
   >({});
@@ -7568,13 +7568,15 @@ function ProjectsPage({
     if (maintenanceTitle || currentBatchReview?.title) transcriptionHeading.current?.focus();
   }, [maintenanceTitle, currentBatchReview?.title, currentBatchReview?.focusRequest]);
   const liveScreenTitle = currentLiveScreen?.title;
-  const liveScreenNeedsFocus = currentLiveScreen?.focus ?? false;
+  const liveScreenFocus = currentLiveScreen?.focus ?? "none";
   useEffect(() => {
-    if (active && transcriptionMode === "live" && (liveScreenNeedsFocus || liveScreenWasFocused.current)) {
-      transcriptionHeading.current?.focus();
-    }
-    liveScreenWasFocused.current = liveScreenNeedsFocus;
-  }, [active, liveScreenNeedsFocus, liveScreenTitle, transcriptionMode]);
+    const previous = previousLiveScreenFocus.current;
+    // The panel restores its action focus when a clear confirmation closes.
+    const needsHeading = liveScreenFocus === "confirmation" ||
+      (previous !== "confirmation" && (liveScreenFocus === "heading" || previous === "heading"));
+    if (active && transcriptionMode === "live" && needsHeading) transcriptionHeading.current?.focus();
+    previousLiveScreenFocus.current = active && transcriptionMode === "live" ? liveScreenFocus : "none";
+  }, [active, liveScreenFocus, liveScreenTitle, transcriptionMode]);
   return (
     <section className="page transcriptions-page" data-history-review={currentReview ? true : undefined} data-maintenance-screen={currentMaintenanceScreen ? true : undefined} data-batch-review={currentBatchReview ? true : undefined} data-live-screen={currentLiveScreen ? true : undefined}>
       <header className="workspace-heading">

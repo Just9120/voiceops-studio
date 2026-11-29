@@ -91,7 +91,7 @@ describe("LiveTranscriptionPanel", () => {
       controller.callbacks.onStatus("reconnecting");
       controller.callbacks.onCommitted("Этот интервал не удалось получить.", { id: "gap-1", start_seconds: 4, end_seconds: 9, gap: true });
     });
-    expect(onScreenChange).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Восстанавливаем соединение", focus: false }));
+    expect(onScreenChange).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Восстанавливаем соединение", focus: "none" }));
     expect(screen.getByText("Сбой соединения")).toBeVisible();
     expect(screen.getByText("Текст перед обрывом")).toBeVisible();
     expect(screen.getByText("0:04–0:09 · Пропуск")).toBeVisible();
