@@ -197,6 +197,17 @@ Apply the pinned Redis image in an approved maintenance window. Ordinary compone
 
 Here `compose` uses `deploy/studio/.env` and `deploy/studio/compose.platform.yml` from the trusted Studio deploy directory. Use the existing Docker host and Compose project throughout. Keep the PostgreSQL volume, CloudKeep schedule and sibling services intact.
 
+### Studio PostgreSQL major upgrade
+
+The PostgreSQL 19 service uses a new named volume mounted at `/var/lib/postgresql`. Keep the PostgreSQL 17 volume at its original path and retain the verified old image for rollback. Run a logical dump and restore. The Compose change must pass an isolated rehearsal and have a separate approved window before the database service is recreated. The PR rehearsal uses the pinned 17.10 source and the candidate Compose image on GitHub's Linux runner. It checks the current Alembic schema, both runtime roles, durable fixture data and the retained source before any writes reach production.
+
+1. Confirm the current physical cluster identity, schema, extensions, expected role grants, and a verified retained CloudKeep copy with the current Studio database ID. Stage only the pinned PostgreSQL 19 image and its empty target volume. Rehearse restoring and quarantining a retained copy without binding the production networks or mounting the live volume. Record the tested RPO and the boundary reached in the RTO measurement.
+2. In the approved window, stop all Studio API instances, drain the worker, and prove no incoming writes or CloudKeep execution against the source. Take a protected copy and a final custom-format dump from the stopped-write source. Restore into the new volume in isolation, verify schema and ownership, and apply the reviewed owner, migrator, API and worker role setup before granting access. Keep the current runtime pointed at the original cluster while preparing the restored one.
+3. Verify the PostgreSQL 19 cluster and the unchanged Alembic head before letting Studio accept writes. Update the selected Studio database in CloudKeep through its approved job-edit flow with the current revision. The new cluster has a new ID. Preserve the remaining database IDs, backup targets, schedule and existing archives. Verify a successful copy for the new Studio ID under the agreed maintenance scope.
+4. Check API and worker readiness and scoped application access on the new cluster. Before reopening writes, the original server and volume can be returned with the captured image, mount and database selection. After writes resume, reverting the old mount requires reconciling new writes first.
+
+The protected migration release uses `pg_restore --list` from the exact running PostgreSQL image and masks that image's declared PostgreSQL data volume with an isolated tmpfs. An unrecognised volume layout blocks the release before creating a backup.
+
 ## Backup and migration order
 
 ### Audio quality, progress and provider rollout — 0044
@@ -628,7 +639,7 @@ production restore, provider, Google or notification operation is performed.
 
 The quarantine statements in
 [recovery_quarantine.py](../../apps/studio-api/studio_api/recovery_quarantine.py)
-disable restored users, archive workspaces, revoke sessions/trusted devices/
+disable restored users, archive workspaces, revoke sessions/trusted devices/OBS import bindings/
 Google primary/maintenance and Yandex Disk grants/provider credentials, revoke Web Push subscriptions, disable restored notification preferences, suppress unsent notifications, and stop
 restored work and download slots with fenced leases. Text is retained encrypted
 for reconciliation. Apply them in one transaction **on the isolated restored

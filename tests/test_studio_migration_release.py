@@ -48,6 +48,7 @@ def run_release(
     *,
     release_safety: str = "additive",
     pg_restore_ok: bool = True,
+    postgres_data_mount: str = "/var/lib/postgresql/data",
     requested_target: str = "head",
     target_revision: str = NEW_REVISION,
     source_revision: str = OLD_REVISION,
@@ -290,7 +291,12 @@ if [[ "$1" == "compose" ]]; then
   esac
 elif [[ "$1 $2" == "image inspect" ]]; then
   [[ "$*" != *{RUNNING_API_IMAGE_ID!r}* ]] || exit 49
-  echo {IMAGE_ID!r}
+  if [[ "$*" == *".Config.Volumes"* ]]; then
+    [[ "${{@: -1}}" == {POSTGRES_IMAGE_ID!r} ]] || exit 49
+    printf '%b\\n' {postgres_data_mount!r}
+  else
+    echo {IMAGE_ID!r}
+  fi
 elif [[ "$1" == "exec" ]]; then
   [[ "$*" == "exec --user 10001:10001 --workdir /app --env PYTHONDONTWRITEBYTECODE=1 api-old alembic -c /app/alembic.ini heads" ]]
   [[ {str(running_api_probe_ok).lower()} == true ]] || exit 49
@@ -310,7 +316,7 @@ elif [[ "$1" == "run" ]]; then
     [[ "$*" == *"--cap-drop ALL"* ]]
     [[ "$*" == *"--security-opt no-new-privileges"* ]]
     [[ "$*" == *"--pids-limit 32"* ]]
-    [[ "$*" == *"--tmpfs /var/lib/postgresql/data:"* ]]
+    [[ "$*" == *"--tmpfs "{postgres_data_mount!r}":"* ]]
     [[ "$*" == *"dst=/tmp/studio-postgres.dump,readonly"* ]]
     [[ "$*" == *"--list /tmp/studio-postgres.dump"* ]]
     [[ {str(pg_restore_ok).lower()} == true ]]
@@ -730,10 +736,25 @@ def test_release_has_no_automatic_retry_downgrade_or_database_restore() -> None:
     assert "--pull never" in release
     assert "--network none" in release
     assert "--read-only" in release
-    assert "--tmpfs /var/lib/postgresql/data:" in release
+    assert '--tmpfs "$postgres_data_mount:rw,noexec,nosuid,nodev,size=65536"' in release
     assert "--list /tmp/studio-postgres.dump" in release
     assert "pg_restore --clean" not in release
     assert "pg_restore --create" not in release
+
+
+def test_release_masks_postgres_19_parent_volume_for_backup_probe(tmp_path: Path) -> None:
+    result, calls = run_release(tmp_path, postgres_data_mount="/var/lib/postgresql")
+    assert result.returncode == 0, result.stderr
+    check = next(call for call in calls if "--entrypoint pg_restore" in call)
+    assert "--tmpfs /var/lib/postgresql:" in check
+    assert "--tmpfs /var/lib/postgresql/data:" not in check
+
+
+def test_release_rejects_multiple_declared_postgres_volumes_before_backup(tmp_path: Path) -> None:
+    result, calls = run_release(tmp_path, postgres_data_mount="/var/lib/postgresql\n/var/lib/postgresql/data")
+    assert result.returncode != 0
+    assert "reason=postgres_volume_layout_unsupported" in result.stderr
+    assert not any(call.startswith(("backup", "restic ")) or "--entrypoint pg_restore" in call for call in calls)
 
 
 def test_cd_migration_lane_is_disabled_by_default_and_environment_gated() -> None:
