@@ -57,8 +57,27 @@ describe("transient audio download", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Отменить скачивание" })); });
     expect(screen.getByRole("status")).toHaveTextContent("Отменяем подготовку");
     await act(() => vi.advanceTimersByTimeAsync(2000));
-    expect(screen.getByRole("alert")).toHaveTextContent("Подготовка скачивания отменена");
+    expect(screen.getByRole("status")).toHaveTextContent("Подготовка скачивания отменена");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Подготовить файл для скачивания" })).toBeEnabled();
+  });
+
+  it("checks download status before making another mutation after a lost cancellation response", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/cancel")) throw new TypeError("network");
+      if (String(input).endsWith("/status")) return json({ state: "failed", percent: 0, reason: "cancellation_requested" });
+      return json({ state: "ready", percent: 100 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AudioResultDownload jobId="audio" csrf="csrf" onCsrf={vi.fn()} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Подготовить файл для скачивания" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Закрыть скачивание" })); });
+    expect(screen.getByRole("status")).toHaveTextContent("Отмена не подтверждена");
+    expect(screen.queryByRole("link", { name: "Скачать файл" })).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole("status")).toHaveTextContent("Подготовка скачивания отменена");
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/cancel"))).toHaveLength(1);
   });
 
   it("restores a pending download and closes a ready artifact to release other actions", async () => {

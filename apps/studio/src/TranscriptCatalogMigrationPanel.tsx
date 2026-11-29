@@ -938,6 +938,7 @@ function MaintenanceOperationCard({
     useState<TranscriptMaintenanceRun | null>(null);
   const [busy, setBusy] = useState<BusyState>(null);
   const [message, setMessage] = useState("");
+  const [progressUnconfirmed, setProgressUnconfirmed] = useState(false);
   const [requiresAccess, setRequiresAccess] = useState(false);
   const pickerActive = useRef(false);
   const ignoreInitialRestore = useRef(false);
@@ -997,6 +998,7 @@ function MaintenanceOperationCard({
       throw new Error("invalid maintenance run workflow");
     }
     setActiveRun(run);
+    setProgressUnconfirmed(false);
     setRequiresAccess(run.status === "failed" && ACCESS_RECONNECT_REASONS.has(run.error?.code ?? ""));
     if (run.status === "failed") {
       setMessage(maintenanceRunErrorMessage(run));
@@ -1065,9 +1067,7 @@ function MaintenanceOperationCard({
         }
       } catch {
         if (!cancelled) {
-          setMessage(
-            "Не удалось обновить прогресс. Повторяем проверку автоматически…",
-          );
+          setProgressUnconfirmed(true);
           timer = window.setTimeout(() => void poll(), 2_000);
         }
       }
@@ -1354,6 +1354,9 @@ function MaintenanceOperationCard({
         {!focused && reconnectControl}
         {activeRun && runInProgress && (
           <section className="maintenance-run-progress" aria-live="polite">
+            {progressUnconfirmed && <p className="notice">
+              Не удалось обновить прогресс. Повторяем проверку автоматически. Показан последний подтверждённый результат.
+            </p>}
             <div>
               <strong>{RUN_STAGE_LABELS[activeRun.current_stage]}</strong>
               <span>

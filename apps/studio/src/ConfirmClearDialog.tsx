@@ -7,6 +7,8 @@ export function ConfirmClearDialog({
   onConfirm,
   onCancel,
   confirmLabel = "Да",
+  pendingLabel = "Очищаем…",
+  inPage = false,
   cancelLabel = "Нет",
   secondaryConfirm,
   fallbackFocus,
@@ -18,6 +20,8 @@ export function ConfirmClearDialog({
   onConfirm: () => void;
   onCancel: () => void;
   confirmLabel?: string;
+  pendingLabel?: string;
+  inPage?: boolean;
   cancelLabel?: string;
   secondaryConfirm?: {label: string; onClick: () => void};
   fallbackFocus?: () => void;
@@ -50,7 +54,7 @@ export function ConfirmClearDialog({
       if (!pending) onCancel();
       return;
     }
-    if (event.key !== "Tab") return;
+    if (event.key !== "Tab" || inPage) return;
     const controls = Array.from(
       dialogRef.current?.querySelectorAll<HTMLElement>(
         'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
@@ -70,13 +74,21 @@ export function ConfirmClearDialog({
       first.focus();
     }
   };
-  return (
-    <div className="confirm-clear-backdrop" role="presentation">
+  const cancelButton = <button
+    ref={cancelRef}
+    type="button"
+    className="secondary"
+    disabled={pending}
+    onClick={onCancel}
+  >
+    {cancelLabel}
+  </button>;
+  const panel = (
       <section
         ref={dialogRef}
-        className="card confirm-clear-dialog"
+        className={inPage ? "card credential-confirmation" : "card confirm-clear-dialog"}
         role="dialog"
-        aria-modal="true"
+        aria-modal={inPage ? undefined : true}
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
         onKeyDown={handleKeyDown}
@@ -85,6 +97,7 @@ export function ConfirmClearDialog({
         <p id={descriptionId}>{description}</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
+          {inPage && cancelButton}
           <button
             type="button"
             className="danger"
@@ -92,20 +105,12 @@ export function ConfirmClearDialog({
             aria-busy={pending || undefined}
             onClick={onConfirm}
           >
-            {pending ? "Очищаем…" : confirmLabel}
+            {pending ? pendingLabel : confirmLabel}
           </button>
           {secondaryConfirm && <button type="button" className="danger" disabled={pending} onClick={secondaryConfirm.onClick}>{secondaryConfirm.label}</button>}
-          <button
-            ref={cancelRef}
-            type="button"
-            className="secondary"
-            disabled={pending}
-            onClick={onCancel}
-          >
-            {cancelLabel}
-          </button>
+          {!inPage && cancelButton}
         </div>
       </section>
-    </div>
   );
+  return inPage ? panel : <div className="confirm-clear-backdrop" role="presentation">{panel}</div>;
 }

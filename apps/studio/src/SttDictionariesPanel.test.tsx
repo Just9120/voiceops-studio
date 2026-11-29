@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SttDictionariesPanel } from "./SttDictionariesPanel";
@@ -129,10 +129,9 @@ describe("SttDictionariesPanel", () => {
     ).toBe(true);
 
     await user.click(screen.getByRole("button", { name: "Удалить" }));
+    const dialog = await screen.findByRole("dialog", { name: "Удалить словарь «Обновлённый словарь»?" });
+    await user.click(within(dialog).getByRole("button", { name: "Удалить" }));
     expect(await screen.findByText("Словари пока не созданы.")).toBeInTheDocument();
-    expect(window.confirm).toHaveBeenCalledWith(
-      "Удалить словарь «Обновлённый словарь»?",
-    );
     expect(
       vi.mocked(fetch).mock.calls.some(
         ([url, init]) =>

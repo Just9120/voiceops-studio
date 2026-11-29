@@ -134,6 +134,39 @@ async function fixtures(page: Page) {
 }
 
 for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
+  test(`Credential picker and destructive confirmation fit the workspace ${viewport.width}`, async ({page}, testInfo) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({colorScheme: viewport.width === 768 ? 'dark' : 'light'});
+    await fixtures(page);
+    let mutations = 0;
+    await page.route('**/api/credentials/**', route => {
+      if (route.request().method() !== 'GET') mutations += 1;
+      return route.fulfill({json:{ok:true}});
+    });
+    await page.goto('/settings/connections');
+    await page.getByRole('button', {name:'Добавить ключ', exact:true}).click();
+    const provider = page.getByRole('button', {name:'Провайдер', exact:true});
+    await provider.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('button', {name:'ElevenLabs', exact:true})).toHaveAttribute('aria-pressed','true');
+    await noHorizontalOverflow(page);
+    await page.screenshot({path:testInfo.outputPath('provider-picker.png')});
+    await page.getByRole('button', {name:'Т-Банк VoiceKit', exact:true}).click();
+    await expect(provider).toHaveText('Т-Банк VoiceKit');
+    await expect(page.getByLabel('API_KEY VoiceKit', {exact:true})).toBeVisible();
+    const actions = page.getByRole('button', {name:'Другие действия с ключом Тестовый ключ'});
+    await actions.click();
+    await page.getByRole('menuitem', {name:'Удалить навсегда'}).click();
+    const dialog = page.getByRole('dialog', {name:'Удалить ключ «Тестовый ключ» навсегда?'});
+    await expect(dialog.getByRole('button', {name:'Отмена'})).toBeFocused();
+    await noHorizontalOverflow(page);
+    await page.screenshot({path:testInfo.outputPath('credential-delete.png')});
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(actions).toBeFocused();
+    expect(mutations).toBe(0);
+  });
+
   test(`Recording actions and queued cancellation share the visible selection and confirmation ${viewport.width}`, async ({page}) => {
     await page.setViewportSize(viewport);
     await page.emulateMedia({colorScheme: viewport.width === 768 ? 'dark' : 'light'});
