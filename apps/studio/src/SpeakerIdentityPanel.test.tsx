@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TranscriptionJob } from "./jobModel";
@@ -119,7 +119,7 @@ describe("SpeakerIdentityPanel", () => {
     );
     await userEvent.selectOptions(screen.getByLabelText("Профиль"), profile.id);
     await userEvent.click(
-      screen.getByRole("button", { name: "Применить к документу" }),
+      screen.getByRole("button", { name: "Подтвердить разметку" }),
     );
 
     await waitFor(() => expect(onJobUpdated).toHaveBeenCalledOnce());
@@ -134,6 +134,10 @@ describe("SpeakerIdentityPanel", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "Имя и роль применены к Google Docs",
     );
+    await userEvent.click(screen.getByRole("button", { name: "Назад к документу" }));
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:speaker-sample");
+    expect(container.querySelector("audio")).toBeNull();
+    expect(screen.getByRole("button", { name: "Настроить имена спикеров" })).toHaveFocus();
   });
 
   it("creates, edits, and confirms deactivation of an owner profile", async () => {
@@ -176,6 +180,7 @@ describe("SpeakerIdentityPanel", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Настроить имена спикеров" }),
     );
+    await userEvent.click(screen.getByText("База имён и ролей", { selector: "summary" }));
     await screen.findByText("Анна");
 
     const createForm = screen.getByLabelText("Новый профиль спикера");
@@ -199,5 +204,30 @@ describe("SpeakerIdentityPanel", () => {
     expect(fetchMock.mock.calls.some(([url, init]) =>
       String(url).endsWith("/profile-2") && init?.method === "DELETE"
     )).toBe(true);
+  });
+
+  it("cancels a pending audio sample when the owner returns to the document", async () => {
+    let resolveSample!: (response: Response) => void;
+    const deferred = new Promise<Response>((resolve) => { resolveSample = resolve; });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/speaker-profiles")) return json({ profiles: [profile] });
+      if (String(input).endsWith("/sample")) return deferred;
+      throw new Error(`Unexpected request: ${input} ${init?.method}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = render(<SpeakerIdentityPanel job={job} csrf="csrf-safe" onCsrf={vi.fn()} onJobUpdated={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Настроить имена спикеров" }));
+    await screen.findByRole("option", { name: "Анна — Автор" });
+    await userEvent.click(screen.getByRole("button", { name: "Прослушать фрагмент" }));
+    const request = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/sample"));
+    expect(request?.[1]?.signal?.aborted).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Назад к документу" }));
+    expect(request?.[1]?.signal?.aborted).toBe(true);
+    await act(async () => {
+      resolveSample(new Response(new Blob(["audio"]), { headers: { "content-type": "audio/mpeg" } }));
+      await deferred;
+    });
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(container.querySelector("audio")).toBeNull();
   });
 });

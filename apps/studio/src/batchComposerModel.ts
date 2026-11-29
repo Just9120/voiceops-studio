@@ -477,6 +477,19 @@ export function parseBatchPreflightResponse(
   return value as BatchPreflightResponse;
 }
 
+export function batchPreflightMatchesRequest(preview: BatchPreflightResponse, request: BatchCreateRequest) {
+  return preview.provider === (request.provider ?? "elevenlabs")
+    && preview.operating_mode === (request.operating_mode ?? "standard")
+    && preview.language_mode === request.language
+    && preview.diarization_enabled === request.options.diarize
+    && preview.items.length === request.items.length
+    && preview.items.every((item, index) => {
+      const submitted = request.items[index];
+      return (item.media_clip?.start_seconds ?? 0) === (submitted.media_clip_start_seconds ?? 0)
+        && (item.media_clip?.end_seconds ?? null) === (submitted.media_clip_end_seconds ?? null);
+    });
+}
+
 function isPreflightItem(value: unknown, expectedPosition: number) {
   if (!isRecord(value) || !isRecord(value.source)) return false;
   if (

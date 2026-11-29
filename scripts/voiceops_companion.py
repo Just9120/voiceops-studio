@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
+import shutil
 import subprocess
 import sys
 import threading
@@ -137,6 +138,12 @@ class CompanionWindow:
         self.status = tk.StringVar(value="Обработчик остановлен.")
         self.label = tk.StringVar(value="Мой компьютер")
         self.auto = tk.BooleanVar(value=False)
+        self.import_directory = tk.StringVar()
+        self.download_directory = tk.StringVar()
+        self.download_disk = tk.StringVar()
+        self.download_amount = tk.StringVar()
+        self.download_repair = False
+        self.integrity_return_view = "import"
         self.view = "pairing"
         window.title("VoiceOps Companion")
         window.geometry("900x540")
@@ -201,7 +208,8 @@ class CompanionWindow:
         self.model_options = ttk.Frame(model, style="CompanionCard.TFrame")
         self.model_options.pack(fill="x")
         defaults = {(profile_id, profile.revision): profile for profile_id, profile in PROFILES.items()}
-        self.model_choices = tuple((defaults | RETAINED_PROFILES).items())
+        self.model_choices = tuple((profile_id, profile) for (profile_id, _), profile in
+                                   (defaults | RETAINED_PROFILES).items())
         self.model_choice = ttk.Combobox(self.model_options, state="readonly", values=self.model_labels())
         self.model_choice.current(0)
         self.model_choice.pack(fill="x", ipady=4)
@@ -215,13 +223,45 @@ class CompanionWindow:
         for button in (self.install_model, self.import_model, self.probe_button, self.remove_model_button):
             button.pack(anchor="w", pady=(6, 0))
 
+        model_import = ttk.LabelFrame(body, text="Файлы модели", padding=12, style="CompanionCard.TLabelframe")
+        ttk.Label(model_import, text="Папка", style="CompanionCard.TLabel").pack(anchor="w")
+        self.import_path_field = ttk.Entry(model_import, textvariable=self.import_directory, state="readonly")
+        self.import_path_field.pack(fill="x", pady=(6, 8), ipady=5)
+        self.import_browse_button = ttk.Button(model_import, text="Выбрать папку", command=self.choose_import_directory)
+        self.import_browse_button.pack(anchor="w", pady=(0, 8))
+        self.import_hint = ttk.Label(model_import,
+                                    text="Studio проверит версию и контрольные суммы файлов.",
+                                    style="CompanionCard.TLabel")
+        self.import_hint.pack(fill="x")
+
+        integrity = ttk.LabelFrame(body, text="Целостность", padding=12, style="CompanionCard.TLabelframe")
+        ttk.Label(integrity, text="Проверка контрольных сумм", style="CompanionCard.TLabel").pack(anchor="w")
+        self.integrity_progress = ttk.Progressbar(integrity, mode="indeterminate", style="Companion.Horizontal.TProgressbar")
+        self.integrity_progress.pack(fill="x", pady=8)
+
+        disk = ttk.LabelFrame(body, text="Выберите диск", padding=12, style="CompanionCard.TLabelframe")
+        self.disk_label = ttk.Label(disk, textvariable=self.download_disk, style="CompanionCard.TLabel")
+        self.disk_label.pack(fill="x")
+        self.download_path_field = ttk.Entry(disk, textvariable=self.download_directory, state="readonly")
+        self.download_path_field.pack(fill="x", pady=(6, 8), ipady=5)
+        self.download_browse_button = ttk.Button(disk, text="Выбрать диск или папку", command=self.choose_download_directory)
+        self.download_browse_button.pack(side="left")
+        self.download_import_button = ttk.Button(disk, text="Выбрать файлы", command=self.import_models)
+        self.download_import_button.pack(side="left", padx=(6, 0))
+
+        fetching = ttk.LabelFrame(body, text="Получение файлов", padding=12, style="CompanionCard.TLabelframe")
+        ttk.Label(fetching, textvariable=self.download_amount, style="CompanionCard.TLabel").pack(anchor="w")
+        self.download_progress = ttk.Progressbar(fetching, maximum=100, style="Companion.Horizontal.TProgressbar")
+        self.download_progress.pack(fill="x", pady=8)
+
         worker = ttk.LabelFrame(body, text="Состояние", padding=12, style="CompanionCard.TLabelframe")
         self.worker_model = ttk.Label(worker, style="CompanionCard.TLabel")
         self.worker_model.pack(fill="x")
         self.auto_button = ttk.Checkbutton(worker, text="Запускать при входе в Windows",
                                            variable=self.auto, command=self.toggle_autostart)
         self.auto_button.pack(anchor="w", pady=(6, 0))
-        self.step_panels = {"pairing": pairing, "models": model, "worker": worker}
+        self.step_panels = {"pairing": pairing, "models": model, "import": model_import, "integrity": integrity,
+                            "download": disk, "fetching": fetching, "worker": worker}
         self.status_label = ttk.Label(body, textvariable=self.status, wraplength=390)
         self.status_label.grid(row=3, column=0, sticky="ew", pady=(8, 0))
 
@@ -230,6 +270,8 @@ class CompanionWindow:
             length = max(1, event.width - 32)
             for widget in (self.step_intro, self.status_label, self.worker_model, self.connection_label):
                 widget.configure(wraplength=length)
+            self.import_hint.configure(wraplength=max(1, length - 24))
+            self.disk_label.configure(wraplength=max(1, length - 24))
 
         self.canvas.bind("<Configure>", resize_panels)
         ttk.Separator(window).grid(row=2, column=0, sticky="ew")
@@ -245,13 +287,18 @@ class CompanionWindow:
                                     command=lambda: self.show_step("worker"))
         self.start_button = ttk.Button(self.step_actions, text="Запустить", command=self.start,
                                        style="CompanionPrimary.TButton")
+        self.validate_import_button = ttk.Button(self.step_actions, text="Проверить файлы",
+                                                 command=self.validate_import, style="CompanionPrimary.TButton")
+        self.begin_download_button = ttk.Button(self.step_actions, text="Скачать", command=self.start_download,
+                                                 style="CompanionPrimary.TButton")
         self.back_button = ttk.Button(footer, text="Компьютер", command=self.previous_step)
         self.back_button.pack(side="left")
 
         window.bind("<MouseWheel>", self.scroll_window, add="+")
         for control in (self.label_field, self.import_connection, self.approve_button,
                         self.model_choice, self.import_model, self.install_model, self.probe_button,
-                        self.remove_model_button, self.auto_button):
+                        self.remove_model_button, self.auto_button, self.import_path_field, self.import_browse_button,
+                        self.download_path_field, self.download_browse_button, self.download_import_button):
             control.bind("<FocusIn>", self.reveal_control, add="+")
         restore_active = False
         try:
@@ -320,6 +367,8 @@ class CompanionWindow:
         style.map("TCheckbutton", background=[("active", colors["hover"])],
                   foreground=[("disabled", colors["muted"])])
         style.configure("Vertical.TScrollbar", troughcolor=colors["base"], background=colors["border"])
+        style.configure("Companion.Horizontal.TProgressbar", troughcolor=colors["hover"],
+                        background=colors["primary"], bordercolor=colors["hover"])
         self.canvas.configure(background=colors["base"])
         self.theme_menu.configure(background=colors["surface"], foreground=colors["text"],
                                   activebackground=colors["hover"], activeforeground=colors["text"])
@@ -371,9 +420,16 @@ class CompanionWindow:
 
     def show_step(self, step):
         self.view = step
+        selected = self.selected_model()
+        model_name = selected[1].name if selected else ""
         steps = {
             "pairing": ("Подключите компьютер", "Свяжите этот ПК с личным Studio.", self.pair_button),
             "models": ("Модели на этом ПК", "Выберите активную версию для новых заданий.", self.to_worker),
+            "import": ("Импорт модели", "Можно использовать имеющиеся файлы.", self.validate_import_button),
+            "integrity": ("Проверка файлов", model_name, None),
+            "download": ("Повторная загрузка" if self.download_repair else "Загрузка модели", model_name,
+                         self.begin_download_button),
+            "fetching": ("Повторная загрузка" if self.download_repair else "Загрузка модели", model_name, None),
             "worker": ("Локальный обработчик", "Назначенные задания выполняются на этом компьютере.", self.start_button),
         }
         title, subtitle, action = steps[step]
@@ -382,14 +438,22 @@ class CompanionWindow:
         for panel in self.step_panels.values():
             panel.grid_remove()
         self.step_panels[step].grid(row=2, column=0, sticky="ew")
-        for button in (self.pair_button, self.to_worker, self.start_button):
+        for button in (self.pair_button, self.to_worker, self.start_button,
+                       self.validate_import_button, self.begin_download_button):
             button.pack_forget()
-        action.pack()
+        if action is not None:
+            action.pack()
+        if step == "integrity":
+            self.integrity_progress.start(15)
+        else:
+            self.integrity_progress.stop()
         self.canvas.yview_moveto(0)
         self.enable_controls()
 
     def previous_step(self):
-        self.show_step({"worker": "models", "models": "pairing", "pairing": "models"}[self.view])
+        self.show_step({"worker": "models", "models": "pairing", "pairing": "models",
+                        "import": "models", "integrity": self.integrity_return_view,
+                        "download": "models", "fetching": "download"}[self.view])
 
     def enable_controls(self):
         busy = self.thread is not None
@@ -407,7 +471,9 @@ class CompanionWindow:
         else:
             self.approve_button.pack_forget()
         self.back_button.configure(
-            text={"worker": "Модели", "models": "Компьютер", "pairing": "К моделям"}[self.view],
+            text={"worker": "Модели", "models": "Компьютер", "pairing": "К моделям",
+                  "import": "К моделям", "integrity": "К моделям",
+                  "download": "К моделям", "fetching": "К моделям"}[self.view],
             state="normal" if self.identity and not busy else "disabled",
         )
         self.to_worker.configure(state="normal" if self.identity and not busy else "disabled")
@@ -417,6 +483,15 @@ class CompanionWindow:
         self.import_connection.configure(state="normal" if self.legacy and not self.identity and not busy else "disabled")
         self.approve_button.configure(state="normal" if self.approval_url else "disabled")
         self.import_model.configure(state="normal" if self.identity and not busy else "disabled")
+        self.import_browse_button.configure(state="normal" if self.identity and not busy else "disabled")
+        self.validate_import_button.configure(state="normal" if self.identity and self.import_directory.get() and not busy
+                                              else "disabled")
+        self.begin_download_button.configure(
+            text="Загрузить заново" if self.download_repair else "Скачать",
+            state="normal" if self.identity and self.download_directory.get() and not busy else "disabled",
+        )
+        self.download_browse_button.configure(state="disabled" if busy else "normal")
+        self.download_import_button.configure(state="disabled" if busy else "normal")
         self.install_model.configure(state="normal" if self.identity and not busy else "disabled")
         self.probe_button.configure(state="normal" if self.identity and not busy else "disabled")
         self.remove_model_button.configure(state="normal" if self.identity and not busy else "disabled")
@@ -476,12 +551,18 @@ class CompanionWindow:
                 self.show_step("models")
             elif kind == "inventory-disk":
                 self.inventory_disk = data
+            elif kind == "download-progress":
+                self.show_download_progress(*data)
+            elif kind == "download-verifying":
+                self.show_step("integrity")
             elif kind == "probe":
                 version, probe = data
                 self.probes[version] = probe
             elif kind in {"model-removed", "model-updated"}:
                 self.probes.pop(data, None)
                 self.refresh_model_labels()
+                if kind == "model-updated" and self.view in {"integrity", "fetching"}:
+                    self.show_step("models")
             elif kind == "install-request":
                 self.accept_install_request(data)
             elif kind == "show":
@@ -496,7 +577,12 @@ class CompanionWindow:
                 self.thread = None
                 self.approval_url = None
                 self.refresh_model_labels()
-                self.enable_controls()
+                if self.view == "integrity":
+                    self.show_step(self.integrity_return_view)
+                elif self.view == "fetching":
+                    self.show_step("download")
+                else:
+                    self.enable_controls()
         if self.exiting and self.thread is None:
             if self.tray:
                 self.tray.stop()
@@ -572,8 +658,12 @@ class CompanionWindow:
             return
         name = choice[1].name
         self.answered_install = request["id"]
-        if messagebox.askyesno("Запрос установки из Studio", f"Установить {name}? Вы сможете выбрать диск.", parent=self.window):
-            self.download_model(choice)
+        if messagebox.askyesno(
+            "Запрос установки из Studio",
+            f"Установить или восстановить {name}? Выберите диск. Повреждённый файл в папке выбранной версии будет заменён только после проверки новой копии.",
+            parent=self.window,
+        ):
+            self.download_model(choice, repair=True)
 
     def open_approval(self):
         if self.approval_url:
@@ -619,20 +709,42 @@ class CompanionWindow:
             raise Stopped("local_worker_interrupted")
 
     def import_models(self):
+        if not self.identity or not self.selected_model() or self.thread:
+            return
+        self.import_directory.set("")
+        self.status.set("")
+        self.show_step("import")
+
+    def choose_import_directory(self):
+        chosen = filedialog.askdirectory(title="Папка с весами выбранной модели",
+                                         initialdir=self.import_directory.get() or None, parent=self.window)
+        if not chosen:
+            return
+        directory = Path(chosen).resolve()
+        if not str(directory).isascii():
+            self.import_directory.set("")
+            self.status.set("Эта версия движка требует путь без кириллицы. Выберите папку с латинским названием.")
+            self.enable_controls()
+            return
+        self.import_directory.set(str(directory))
+        self.status.set("")
+        self.enable_controls()
+
+    def validate_import(self):
         identity = self.identity
         choice = self.selected_model()
-        chosen = filedialog.askdirectory(title="Папка с весами выбранной модели")
-        if not identity or not chosen or not choice:
-            return
-        if not str(Path(chosen).resolve()).isascii():
-            self.status.set("Эта версия движка требует путь без кириллицы. Выберите папку с латинским названием.")
+        chosen = self.import_directory.get()
+        if not identity or not chosen or not choice or self.thread:
             return
 
         def validate():
             self.save_model(identity, choice[1], Path(chosen))
             self.events.put(("status", "Модель проверена. Можно запустить обработчик."))
 
-        self.task(validate)
+        self.status.set("Проверяются файлы модели.")
+        self.integrity_return_view = "import"
+        self.show_step("integrity")
+        self.task(validate, cancelled="Проверка файлов остановлена. Можно выбрать другую папку.")
 
     def selected_model(self):
         index = self.model_choice.current()
@@ -693,19 +805,59 @@ class CompanionWindow:
         self.events.put(("inventory-disk", directory))
         self.events.put(("model-updated", (model, revision)))
 
-    def download_model(self, choice=None):
-        identity = self.identity
+    def download_model(self, choice=None, *, repair=False):
         choice = self.selected_model() if choice is None else choice
-        if not identity or not choice:
+        if not self.identity or not choice or self.thread:
             return
-        profile_id, candidate = choice
-        chosen = filedialog.askdirectory(title="Диск или папка для моделей VoiceOps Studio")
+        self.model_choice.current(self.model_choices.index(choice))
+        self.download_repair = repair
+        self.download_directory.set("")
+        size = sum(item.size for item in choice[1].files)
+        self.download_disk.set(f"Выберите папку для модели объёмом {size / 1_000_000:,.0f} МБ.".replace(",", " "))
+        self.status.set("")
+        self.show_step("download")
+
+    def choose_download_directory(self):
+        chosen = filedialog.askdirectory(title="Диск или папка для моделей VoiceOps Studio",
+                                         initialdir=self.download_directory.get() or None, parent=self.window)
         if not chosen:
             return
-        if not str(Path(chosen).resolve()).isascii():
+        self.download_directory.set("")
+        directory = Path(chosen).resolve()
+        if not str(directory).isascii():
             self.status.set("Эта версия движка требует путь без кириллицы. Выберите корень диска или папку с латинским названием.")
+            self.enable_controls()
             return
+        try:
+            free = shutil.disk_usage(directory).free
+        except OSError:
+            self.status.set("Не удалось проверить доступное место. Выберите другую папку.")
+            self.enable_controls()
+            return
+        capacity = f"{free / 1_000_000_000:.1f}".replace(".", ",")
+        self.download_disk.set(f"Диск {directory.drive} · доступно {capacity} ГБ")
+        self.download_directory.set(str(directory))
+        self.status.set("")
+        self.enable_controls()
+
+    def show_download_progress(self, done, total):
+        percent = done * 100 // total
+        readout = f"{done / 1_000_000:,.1f} из {total / 1_000_000:,.1f} МБ · {percent}%"
+        self.download_amount.set(readout.replace(",", " ").replace(".", ","))
+        self.download_progress.configure(value=percent)
+
+    def start_download(self):
+        identity, choice = self.identity, self.selected_model()
+        chosen = self.download_directory.get()
+        if not identity or not choice or not chosen or self.thread:
+            return
+        profile_id, candidate = choice
+        repair = self.download_repair
         self.inventory_disk = chosen
+        self.integrity_return_view = "download"
+        self.show_download_progress(0, sum(item.size for item in candidate.files))
+        self.status.set("Проверяем файлы перед загрузкой…" if repair else "")
+        self.show_step("fetching")
 
         def download():
             last_percent = None
@@ -715,11 +867,13 @@ class CompanionWindow:
                 percent = done * 100 // total
                 if percent != last_percent:
                     last_percent = percent
-                    self.events.put(("status", f"Загрузка модели: {done:,} / {total:,} байт ({percent}%)."))
+                    self.events.put(("download-progress", (done, total)))
 
-            directory = install_profile(profile_id, chosen, check=self.check_stop, progress=progress,
-                                        revision=candidate.revision)
-            self.save_model(identity, candidate, directory, managed_root=chosen)
+            with single_instance(self.legacy_path.parent):
+                directory = install_profile(profile_id, chosen, check=self.check_stop, progress=progress,
+                                            revision=candidate.revision, repair=repair)
+                self.events.put(("download-verifying", None))
+                self.save_model(identity, candidate, directory, managed_root=chosen)
             self.events.put(("status", "Модель скачана. Целостность файлов подтверждена."))
 
         self.task(download, cancelled="Загрузка приостановлена. Выберите ту же папку, чтобы продолжить.")

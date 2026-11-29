@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import type { RealtimeSegmentMetadata } from "./realtimeTranscript";
@@ -71,12 +71,40 @@ const response = (body: unknown, ok = true, status = 200) =>
   } as Response);
 
 async function confirmStoppedClear() {
-  await userEvent.click(screen.getByRole("button", { name: "Очистить" }));
-  await userEvent.click(within(screen.getByRole("dialog",{name:"Очистить текст Live-сессии?"})).getByRole("button",{name:"Очистить",exact:true}));
+  await userEvent.click(screen.getByRole("button", { name: /^Очистить(?: сессию)?$/ }));
+  expect(screen.getByRole("region", { name: "Очистка выбранной сессии" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Очистить сессию", exact: true }));
 }
 
 describe("LiveTranscriptionPanel", () => {
-  it("uses one three-action dialog to clear an active capture, continue and stop without another paid start", async () => {
+  it("shows connection recovery without replacing transcript controls or opening a second session", async () => {
+    const onScreenChange = vi.fn();
+    render(<LiveTranscriptionPanel projectId="project-safe" csrf="csrf" onCsrf={vi.fn()} onScreenChange={onScreenChange} active />);
+    const start = screen.getByRole("button", { name: "Начать", exact: true });
+    await waitFor(() => expect(start).toBeEnabled());
+    await userEvent.click(start);
+    const controller = controllerState.instances[0];
+    const stop = screen.getByRole("button", { name: "Остановить", exact: true });
+    stop.focus();
+    act(() => {
+      controller.callbacks.onCommitted("Текст перед обрывом");
+      controller.callbacks.onStatus("reconnecting");
+      controller.callbacks.onCommitted("Этот интервал не удалось получить.", { id: "gap-1", start_seconds: 4, end_seconds: 9, gap: true });
+    });
+    expect(onScreenChange).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Восстанавливаем соединение", focus: false }));
+    expect(screen.getByText("Сбой соединения")).toBeVisible();
+    expect(screen.getByText("Текст перед обрывом")).toBeVisible();
+    expect(screen.getByText("0:04–0:09 · Пропуск")).toBeVisible();
+    expect(stop).toHaveFocus();
+    expect(stop).toBeEnabled();
+    act(() => controller.callbacks.onStatus("connected"));
+    expect(screen.queryByText("Сбой соединения")).not.toBeInTheDocument();
+    expect(screen.getByText("0:04–0:09 · Пропуск")).toBeVisible();
+    expect(controller.start).toHaveBeenCalledOnce();
+    expect(controllerState.instances).toHaveLength(1);
+  });
+
+  it("uses an explicit keep-capture choice to clear, continue and stop without another start", async () => {
     const confirm = vi.spyOn(window,"confirm").mockReturnValue(true);
     confirm.mockClear();
     render(<LiveTranscriptionPanel projectId="project-safe" csrf="csrf" onCsrf={vi.fn()} active />);
@@ -88,32 +116,37 @@ describe("LiveTranscriptionPanel", () => {
     const clear = screen.getByRole("button",{name:"Очистить",exact:true});
     expect(clear).toBeEnabled();
     await userEvent.click(clear);
-    const dialog = screen.getByRole("dialog",{name:"Очистить текст Live-сессии?"});
-    expect(within(dialog).getAllByRole("button")).toHaveLength(3);
-    expect(within(dialog).getByRole("button",{name:"Отмена"})).toHaveFocus();
+    const review = () => screen.queryByRole("region", {name:"Очистка выбранной сессии"});
+    expect(review()).toBeVisible();
+    expect(screen.getByRole("button", {name:"Назад"})).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(clear).toHaveFocus();
+    expect(review()).not.toBeInTheDocument();
+    const newClear = screen.getByRole("button", {name:"Очистить", exact:true});
+    await waitFor(() => expect(newClear).toHaveFocus());
     expect(controller.clearTranscript).not.toHaveBeenCalled();
-    await userEvent.click(clear);
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Очистить и продолжить"}));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await userEvent.click(newClear);
+    const keepCapture = () => screen.getByRole("checkbox", {name:"Оставить захват открытым"});
+    expect(keepCapture()).not.toBeChecked();
+    await userEvent.click(keepCapture());
+    await userEvent.click(screen.getByRole("button", {name:"Очистить сессию", exact:true}));
+    await waitFor(() => expect(review()).not.toBeInTheDocument());
     expect(controller.clearTranscript).toHaveBeenCalledOnce();
     expect(controller.stop).not.toHaveBeenCalled();
     expect(controller.start).toHaveBeenCalledOnce();
     expect(screen.queryByText("до очистки")).not.toBeInTheDocument();
-    expect(screen.getByRole("button",{name:"Остановить",exact:true})).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("button",{name:"Остановить",exact:true})).toHaveFocus());
     act(() => controller.callbacks.onCommitted("после очистки"));
     await waitFor(() => {
       const writes = vi.mocked(fetch).mock.calls.filter(([url,init]) => String(url).includes("/realtime/drafts/") && init?.method === "PUT");
       expect(new Set(writes.map(([url]) => String(url).split("/").at(-1))).size).toBe(2);
     });
     await userEvent.click(screen.getByRole("button",{name:"Очистить",exact:true}));
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Остановить и очистить"}));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(keepCapture()).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", {name:"Очистить сессию", exact:true}));
+    await waitFor(() => expect(review()).not.toBeInTheDocument());
     expect(controller.stop).toHaveBeenCalledOnce();
     expect(controller.dispose).toHaveBeenCalledOnce();
-    expect(start).toHaveFocus();
+    await waitFor(() => expect(start).toHaveFocus());
     act(() => controller.callbacks.onCommitted("поздний текст остановленной записи"));
     expect(screen.queryByText("поздний текст остановленной записи")).not.toBeInTheDocument();
     expect(confirm).not.toHaveBeenCalled();
@@ -122,7 +155,9 @@ describe("LiveTranscriptionPanel", () => {
   it("does not announce readiness when no audio source is selected", async () => {
     render(<LiveTranscriptionPanel projectId="project" csrf="csrf" onCsrf={vi.fn()} active />);
     await waitFor(() => expect(screen.getByRole("button",{name:"Начать",exact:true})).toBeEnabled());
-    await userEvent.click(screen.getByLabelText("Звук вкладки или экрана"));
+    await userEvent.click(screen.getByRole("button", { name: "Захват" }));
+    await userEvent.click(screen.getByRole("button", { name: "Без источника" }));
+    await userEvent.click(screen.getByRole("button", { name: "Готово", exact: true }));
     expect(screen.getByRole("button",{name:"Начать",exact:true})).toBeDisabled();
     expect(screen.getByText("Выберите источник звука")).toBeInTheDocument();
     expect(screen.queryByText("Готово к запуску")).not.toBeInTheDocument();
@@ -273,12 +308,7 @@ describe("LiveTranscriptionPanel", () => {
     );
 
     expect(await screen.findByText("Realtime · v4")).toBeInTheDocument();
-    expect(
-      screen.getByRole("checkbox", { name: "Звук вкладки или экрана" }),
-    ).toBeChecked();
-    expect(
-      screen.getByRole("checkbox", { name: "Микрофон или аудиовход" }),
-    ).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Захват" })).toHaveTextContent("ЗахватЗвук вкладки");
     expect(screen.queryByLabelText("Устройство ввода")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Начать" })).toBeEnabled();
   });
@@ -304,7 +334,7 @@ describe("LiveTranscriptionPanel", () => {
     for (const controller of controllerState.instances) expect(controller.start).not.toHaveBeenCalled();
   });
 
-  it("uses provider capability metadata to hide disabled Live BYOK choices", async () => {
+  it("uses provider capability metadata to disable unavailable Live BYOK choices", async () => {
     render(
       <LiveTranscriptionPanel
         projectId="project-safe"
@@ -314,14 +344,10 @@ describe("LiveTranscriptionPanel", () => {
       />,
     );
 
-    expect(
-      await screen.findByRole("option", {
-        name: "Yandex SpeechKit — не включён",
-      }),
-    ).toBeDisabled();
-    expect(
-      screen.getByRole("option", { name: "ElevenLabs" }),
-    ).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Начать", exact: true })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Провайдер и язык" }));
+    expect(screen.getByRole("button", { name: "Yandex SpeechKit · Русский" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "ElevenLabs · Русский" })).toBeEnabled();
   });
 
   it("blocks Live start while the selected provider circuit is open", async () => {
@@ -388,9 +414,9 @@ describe("LiveTranscriptionPanel", () => {
       />,
     );
 
-    await userEvent.click(
-      screen.getByRole("checkbox", { name: "Микрофон или аудиовход" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Захват" }));
+    await userEvent.click(screen.getByRole("button", { name: "Звук вкладки и микрофон", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Готово", exact: true }));
 
     expect(
       screen.getByText(/Studio показывает уровни каждого источника/),
@@ -430,7 +456,9 @@ describe("LiveTranscriptionPanel", () => {
     );
     const start = await screen.findByRole("button", { name: "Начать" });
     await waitFor(() => expect(start).toBeEnabled());
-    await userEvent.selectOptions(screen.getByLabelText("Язык"), "en");
+    await userEvent.click(screen.getByRole("button", { name: "Провайдер и язык" }));
+    await userEvent.click(screen.getByRole("button", { name: "ElevenLabs · Английский", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Готово", exact: true }));
     await userEvent.click(start);
 
     await screen.findByText("Соединение установлено");
@@ -765,6 +793,8 @@ describe("LiveTranscriptionPanel", () => {
     expect(screen.getByText("Восстановленный фрагмент")).toBeInTheDocument();
     expect(screen.getByText("неподтверждённое продолжение")).toBeInTheDocument();
     expect(onSegmentsChange).toHaveBeenCalledWith(["Восстановленный фрагмент"]);
+    expect(screen.queryByRole("button", { name: "Начать" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "К настройкам Live" }));
     expect(screen.getByRole("button", { name: "Начать" })).toBeEnabled();
     await waitFor(() =>
       expect(
@@ -998,8 +1028,13 @@ describe("LiveTranscriptionPanel", () => {
 
     expect(screen.getByText("только неподтверждённый текст")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Копировать" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Скачать .txt" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Очистить" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Очистить сессию" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Экспортировать" }));
+    expect(screen.getByRole("button", { name: /^SRT/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^VTT/ })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: /^TXT/ }));
+    expect(screen.getByRole("button", { name: "Скачать файл" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "К тексту" }));
     await userEvent.click(screen.getByRole("button", { name: "Копировать" }));
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
       "[Неподтверждённый фрагмент]\nтолько неподтверждённый текст",
@@ -1550,15 +1585,10 @@ describe("LiveTranscriptionPanel", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Начать" })).toBeDisabled();
-    expect(
-      screen.getByRole("checkbox", { name: "Микрофон или аудиовход" }),
-    ).toBeDisabled();
-    expect(
-      screen.getByRole("checkbox", { name: "Микрофон или аудиовход" }),
-    ).not.toBeChecked();
-    expect(
-      screen.getByRole("checkbox", { name: "Звук вкладки или экрана" }),
-    ).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Захват" }));
+    expect(screen.getByRole("button", { name: "Микрофон", exact: true })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Звук вкладки", exact: true })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Без источника", pressed: true })).toBeInTheDocument();
   });
 
   it("disposes capture when the browser page is hidden", async () => {

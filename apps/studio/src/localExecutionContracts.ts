@@ -4,6 +4,7 @@ import { api, ApiError } from "./apiClient";
 export const LOCAL_MODEL = "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B";
 export const PARAKEET_MODEL = "parakeet-tdt-0.6b-v3.q8_0";
 export type LocalModelSelection = { model: string; revision: string };
+export type LocalTranscriptionSelection = LocalModelSelection & { deviceId: string };
 export function localModelName(model: string | null) {
   if (model === LOCAL_MODEL) return "Nemotron 3.5 Transcribe";
   if (model === PARAKEET_MODEL) return "Parakeet TDT 0.6B v3";

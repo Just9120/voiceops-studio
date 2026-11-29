@@ -118,7 +118,7 @@ describe("JobCard", () => {
 
     expect(props.onOpen).toHaveBeenCalledWith("job-1");
     expect(props.onCheckReconciliation).toHaveBeenCalledWith("job-1");
-    expect(props.onRetry).toHaveBeenCalledWith("job-1");
+    expect(props.onRetry).toHaveBeenCalledWith("job-1", expect.any(HTMLButtonElement));
   });
 
   it("renders independent detail and output loading failures", () => {

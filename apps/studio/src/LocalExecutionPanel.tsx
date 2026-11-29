@@ -2,14 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { mutateWithCsrfRetry } from "./apiClient";
 import { ActionMenu } from "./ActionMenu";
 import { ConfirmClearDialog } from "./ConfirmClearDialog";
-import { CompanionRelease } from "./CompanionRelease";
+import { CompanionDownloadLink, CompanionRelease, type CompanionInstaller } from "./CompanionRelease";
 import { LocalDeviceEnrollment } from "./LocalDeviceEnrollment";
 import { LocalModelCatalog } from "./LocalModelCatalog";
 import { ObsImportBindings } from "./ObsImportBindings";
 import { runBoundedRequest } from "./jobMutationRequest";
-import { localDeviceStatus, localExecutionFailure, parseLocalDevice, useLocalExecutionDevices, type LocalExecutionDevice } from "./localExecutionContracts";
+import { localDeviceStatus, localExecutionFailure, parseLocalDevice, useLocalExecutionDevices, type LocalExecutionDevice, type LocalTranscriptionSelection } from "./localExecutionContracts";
 
-export function LocalExecutionPanel({ csrf, onCsrf }: { csrf: string; onCsrf: (value: string) => void }) {
+type DeviceScreen = { kind: "device"; id: string } | { kind: "installer"; release: CompanionInstaller; requested: boolean };
+
+export function LocalExecutionPanel({ csrf, onCsrf, onBack, onUseModel }: {
+  csrf: string; onCsrf: (value: string) => void; onBack?: () => void;
+  onUseModel?: (selection: LocalTranscriptionSelection) => void;
+}) {
   const enrollmentId = /^#local-enrollment=([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(window.location.hash)?.[1];
   const devices = useLocalExecutionDevices();
   const [label, setLabel] = useState("");
@@ -19,9 +24,22 @@ export function LocalExecutionPanel({ csrf, onCsrf }: { csrf: string; onCsrf: (v
   const [attempt, setAttempt] = useState<{ label: string; creation_key: string } | null>(null);
   const [confirm, setConfirm] = useState<{ row: LocalExecutionDevice; action: "rotate" | "revoke" } | null>(null);
   const [confirmError, setConfirmError] = useState("");
+  const [screen, setScreen] = useState<DeviceScreen | null>(null);
+  const [modelTitle, setModelTitle] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const visitedScreen = useRef(false);
   const busy = useRef(false);
   const alive = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    if (modelTitle) {
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
+      heading.current?.focus({ preventScroll: true });
+    } else if (screen || visitedScreen.current) {
+      heading.current?.focus();
+    }
+    visitedScreen.current = Boolean(screen);
+  }, [modelTitle, screen]);
 
   async function apply(action: "pair" | "rotate" | "revoke", row?: LocalExecutionDevice) {
     if (busy.current) return;
@@ -56,12 +74,16 @@ export function LocalExecutionPanel({ csrf, onCsrf }: { csrf: string; onCsrf: (v
       busy.current = false; if (alive.current) setPending(false);
     }
   }
-  return <article className="card" aria-labelledby="local-execution-title">
-    <h3 id="local-execution-title">Локальные модели на Windows</h3>
+  const computerList = <article className={modelTitle ? "companion-model-content" : "card"} aria-labelledby="local-execution-title">
+    <h3 id="local-execution-title" hidden={Boolean(modelTitle)}>Локальные модели на Windows</h3>
+    <div hidden={Boolean(modelTitle)}>
     {enrollmentId && <LocalDeviceEnrollment key={enrollmentId} requestId={enrollmentId} csrf={csrf} onCsrf={onCsrf} />}
-    <CompanionRelease />
+    <CompanionRelease onRequestDownload={onBack ? (release) => setScreen({ kind: "installer", release, requested: true }) : undefined} />
     <ObsImportBindings csrf={csrf} onCsrf={onCsrf} />
-    <LocalModelCatalog devices={devices.items} csrf={csrf} onCsrf={onCsrf} />
+    </div>
+    <LocalModelCatalog devices={devices.items} csrf={csrf} onCsrf={onCsrf} onUseModel={onUseModel}
+      onModelScreenChange={onBack ? setModelTitle : undefined} />
+    <div hidden={Boolean(modelTitle)}>
     <p>Распознавание выполняется на выбранном Windows-компьютере. Обработчик должен быть запущен; Studio сохраняет результат и создаёт документ. Автоматического перехода на облачный сервис нет.</p>
     <p className="muted">Поддерживаются русский и английский языки. Nemotron обрабатывает записи или фрагменты до 60 минут, Parakeet — до 24 минут. Скорость зависит от компьютера.</p>
     <details><summary>Ручная настройка существующего обработчика</summary>
@@ -79,7 +101,12 @@ export function LocalExecutionPanel({ csrf, onCsrf }: { csrf: string; onCsrf: (v
     <div className="actions"><button type="button" disabled={devices.loading || pending} onClick={() => void devices.refresh()}>{devices.loading ? "Обновляем компьютеры…" : "Обновить компьютеры"}</button></div>
     {!devices.loading && !devices.error && devices.items.length === 0 && <p>Компьютеры ещё не подключены.</p>}
     <ul className="local-device-list">{devices.items.map(row => <li key={row.id} className="split">
-      <div><strong>{row.label}</strong><p>{localDeviceStatus(row)}</p>{row.last_seen_at && <small className="muted">На связи: {new Date(row.last_seen_at).toLocaleString("ru-RU")}</small>}</div>
+      <div>
+        {onBack && localDeviceStatus(row) === "Компьютер не на связи"
+          ? <button type="button" className="text-link" aria-label={`Открыть состояние компьютера ${row.label}`} onClick={() => setScreen({ kind: "device", id: row.id })}>{row.label}</button>
+          : <strong>{row.label}</strong>}
+        <p>{localDeviceStatus(row)}</p>{row.last_seen_at && <small className="muted">На связи: {new Date(row.last_seen_at).toLocaleString("ru-RU")}</small>}
+      </div>
       <ActionMenu label={`Действия компьютера ${row.label}`} disabled={pending} items={[
         { id: "rotate", label: "Заменить ключ", onSelect: () => { setConfirmError(""); setConfirm({ row, action: "rotate" }); } },
         { id: "revoke", label: "Отозвать доступ", danger: true, onSelect: () => { setConfirmError(""); setConfirm({ row, action: "revoke" }); } },
@@ -100,5 +127,49 @@ export function LocalExecutionPanel({ csrf, onCsrf }: { csrf: string; onCsrf: (v
       description="Старый ключ перестанет работать. Незавершённое распознавание этого компьютера будет остановлено; принятые результаты и документы сохранятся. Для продолжения потребуется новый ключ и явный повтор задачи."
       confirmLabel={confirm.action === "revoke" ? "Отозвать доступ" : "Заменить ключ"} cancelLabel="Отмена" pending={pending} error={confirmError}
       onConfirm={() => void apply(confirm.action, confirm.row)} onCancel={() => setConfirm(null)} />}
+    </div>
   </article>;
+
+  if (!onBack) return computerList;
+
+  const selectedDevice = screen?.kind === "device" ? devices.items.find(row => row.id === screen.id) : undefined;
+  const screenTitle = screen?.kind === "installer"
+    ? screen.requested ? "Скачивание установщика" : "Сведения об установщике"
+    : screen?.kind === "device" ? selectedDevice?.label ?? "Компьютер" : modelTitle ?? "Windows Companion";
+  return <section className="settings-landing companion-workspace">
+    <header className="workspace-heading">
+      <h1 className="page-title" tabIndex={-1} ref={heading}>{screenTitle}</h1>
+      {screen?.kind === "installer" ? <p>Файл для Windows x64</p>
+        : screen?.kind === "device" ? selectedDevice?.last_seen_at
+          ? <p>Последняя связь <time dateTime={selectedDevice.last_seen_at}>{new Date(selectedDevice.last_seen_at).toLocaleString("ru-RU")}</time></p>
+          : <p>Связь с компьютером ещё не подтверждена.</p>
+        : modelTitle ? <p>Проверьте модель, версию и место на диске.</p>
+        : <p>Подключайте компьютеры и проверяйте доступность локальных моделей.</p>}
+    </header>
+    <div className={modelTitle ? "companion-model-content" : undefined} hidden={screen !== null}>{computerList}</div>
+    {screen?.kind === "device" && <section className="card companion-focused-card">
+      <h2>{selectedDevice ? localDeviceStatus(selectedDevice) : "Компьютер больше не в списке"}</h2>
+      {selectedDevice && localDeviceStatus(selectedDevice) === "Компьютер не на связи" &&
+        <p>Откройте Windows Companion на этом компьютере и проверьте его состояние в списке.</p>}
+      {devices.error && <p role="alert" className="error">{devices.error}</p>}
+    </section>}
+    {screen?.kind === "installer" && <section className="card companion-focused-card">
+      <h2>Информация о файле</h2>
+      <dl className="companion-file-details">
+        <div><dt>Версия</dt><dd>{screen.release.version}</dd></div>
+        <div><dt>Размер</dt><dd>{Math.ceil(screen.release.bytes / 1048576)} МиБ</dd></div>
+        <div><dt>SHA-256</dt><dd><code>{screen.release.sha256}</code></dd></div>
+      </dl>
+      <p className="notice"><strong>Установщик без цифровой подписи</strong><br />Сверьте SHA-256 скачанного файла перед запуском.</p>
+      {screen.requested && <p role="status">Скачивание запрошено. Проверьте список загрузок браузера.</p>}
+    </section>}
+    {!modelTitle && <footer className="workspace-action-bar">
+      {screen ? <button type="button" className={screen.kind === "device" ? "primary" : "secondary"}
+        onClick={() => { setScreen(null); if (screen.kind === "device") void devices.refresh(); }}>К списку компьютеров</button>
+        : <button type="button" onClick={onBack}>К настройкам</button>}
+      {screen?.kind === "installer" && (screen.requested
+        ? <button type="button" className="primary" onClick={() => setScreen({ ...screen, requested: false })}>К сведениям о файле</button>
+        : <CompanionDownloadLink release={screen.release} onRequest={() => setScreen({ ...screen, requested: true })} />)}
+    </footer>}
+  </section>;
 }

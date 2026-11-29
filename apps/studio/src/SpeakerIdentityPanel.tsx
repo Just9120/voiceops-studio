@@ -16,11 +16,13 @@ export function SpeakerIdentityPanel({
   csrf,
   onCsrf,
   onJobUpdated,
+  onViewChange,
 }: {
   job: TranscriptionJob;
   csrf: string;
   onCsrf: (csrf: string) => void;
   onJobUpdated: () => void | Promise<void>;
+  onViewChange?: (open: boolean) => void;
 }) {
   const speakers = job.speaker_identities ?? EMPTY_SPEAKERS;
   const [open, setOpen] = useState(false);
@@ -35,6 +37,7 @@ export function SpeakerIdentityPanel({
   const [editName, setEditName] = useState("");
   const [editRole, setEditRole] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [activeSpeakerId, setActiveSpeakerId] = useState("");
   const [selectedProfiles, setSelectedProfiles] = useState<Record<string, string>>(
     () => Object.fromEntries(
       speakers
@@ -42,8 +45,14 @@ export function SpeakerIdentityPanel({
         .map((speaker) => [speaker.id, speaker.profile?.id ?? ""]),
     ),
   );
-  const [sampleUrls, setSampleUrls] = useState<Record<string, string>>({});
-  const sampleUrlsRef = useRef(sampleUrls);
+  const [sample, setSample] = useState<{ speakerId: string; url: string } | null>(null);
+  const sampleRequest = useRef<AbortController | null>(null);
+  const sampleUrl = useRef<string | null>(null);
+  const launchButton = useRef<HTMLButtonElement>(null);
+  const editorHeading = useRef<HTMLHeadingElement>(null);
+  const restoreFocus = useRef(false);
+  const speaker = speakers.find((item) => item.id === activeSpeakerId) ?? speakers[0];
+  const selectedProfile = speaker ? profiles.find((profile) => profile.id === selectedProfiles[speaker.id]) : undefined;
 
   useEffect(() => {
     if (!open) return;
@@ -51,9 +60,9 @@ export function SpeakerIdentityPanel({
     setLoading(true);
     setError("");
     requestSpeakerProfiles(controller.signal)
-      .then((rows) => setProfiles(rows))
+      .then((rows) => { if (!controller.signal.aborted) setProfiles(rows); })
       .catch((caught) => {
-        if (!(caught instanceof DOMException && caught.name === "AbortError")) {
+        if (!controller.signal.aborted && !(caught instanceof DOMException && caught.name === "AbortError")) {
           setError("Не удалось загрузить базу спикеров.");
         }
       })
@@ -63,13 +72,38 @@ export function SpeakerIdentityPanel({
     return () => controller.abort();
   }, [open]);
 
-  sampleUrlsRef.current = sampleUrls;
+  useEffect(() => {
+    if (open) editorHeading.current?.focus();
+    else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      launchButton.current?.focus();
+    }
+  }, [open]);
   useEffect(() => () => {
-    for (const url of Object.values(sampleUrlsRef.current)) URL.revokeObjectURL(url);
+    sampleRequest.current?.abort();
+    if (sampleUrl.current) URL.revokeObjectURL(sampleUrl.current);
   }, []);
 
-  if (job.status !== "completed" || !job.diarization_enabled || speakers.length === 0) {
+  if (job.status !== "completed" || !job.diarization_enabled || !speaker) {
     return null;
+  }
+
+  function clearSample() {
+    sampleRequest.current?.abort();
+    sampleRequest.current = null;
+    if (sampleUrl.current) URL.revokeObjectURL(sampleUrl.current);
+    sampleUrl.current = null;
+    setSample(null);
+    setPending((value) => value.startsWith("sample:") ? "" : value);
+  }
+
+  function closeEditor() {
+    clearSample();
+    setError("");
+    setMessage("");
+    restoreFocus.current = true;
+    setOpen(false);
+    onViewChange?.(false);
   }
 
   async function reloadProfiles() {
@@ -143,31 +177,37 @@ export function SpeakerIdentityPanel({
 
   async function loadSample(speakerId: string) {
     if (pending) return;
+    clearSample();
+    const controller = new AbortController();
+    sampleRequest.current = controller;
     setPending(`sample:${speakerId}`); setError(""); setMessage("");
     try {
       const response = await apiResponse(
         `/jobs/${job.id}/speakers/${speakerId}/sample`,
-        { cache: "no-store" },
+        { cache: "no-store", signal: controller.signal },
       );
       const contentType = response.headers.get("content-type") ?? "";
       const blob = await response.blob();
       if (!contentType.startsWith("audio/") || blob.size <= 0 || blob.size > 2_097_152) {
         throw new Error("invalid_speaker_sample");
       }
+      if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
-      setSampleUrls((current) => {
-        if (current[speakerId]) URL.revokeObjectURL(current[speakerId]);
-        return { ...current, [speakerId]: url };
-      });
+      sampleUrl.current = url;
+      setSample({ speakerId, url });
       setMessage("Фрагмент готов к прослушиванию и не сохраняется в профиле.");
     } catch (caught) {
+      if (controller.signal.aborted) return;
       setError(
         caught instanceof ApiError && caught.status === 410
           ? "Исходный файл уже удалён, поэтому фрагмент недоступен."
           : "Не удалось загрузить фрагмент голоса.",
       );
     } finally {
-      setPending("");
+      if (sampleRequest.current === controller) {
+        sampleRequest.current = null;
+        setPending("");
+      }
     }
   }
 
@@ -195,81 +235,113 @@ export function SpeakerIdentityPanel({
   }
 
   return (
-    <section className="speaker-identity-panel" aria-label={`Идентификация спикеров ${job.id}`}>
-      <h3 className="job-detail-subheading">Идентификация спикеров</h3>
+    <section className="speaker-identity-panel" aria-label="Имена и роли спикеров" data-editing={open || undefined}>
       {!open ? (
-        <button type="button" className="secondary" onClick={() => setOpen(true)}>
+        <button ref={launchButton} type="button" className="secondary" onClick={() => {
+          setOpen(true);
+          onViewChange?.(true);
+        }}>
           Настроить имена спикеров
         </button>
       ) : (
         <>
-          <p className="muted">
-            Идентификация выполняется только вручную. Голосовые фрагменты не
-            сохраняются в профилях.
-          </p>
+          <div className="card speaker-markup">
+            <h3 ref={editorHeading} tabIndex={-1}>Разметка</h3>
+            <p className="muted">Свяжите метку спикера с именем вручную.</p>
+            {speakers.length > 1 && (
+              <label>
+                Спикер
+                <select value={speaker.id} disabled={Boolean(pending && !pending.startsWith("sample:"))} onChange={(event) => {
+                  clearSample();
+                  setError("");
+                  setMessage("");
+                  setActiveSpeakerId(event.target.value);
+                }}>
+                  {speakers.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select>
+              </label>
+            )}
+            <div className="speaker-markup-label">
+              <strong>{speaker.label}</strong>
+              <span className="muted">{speaker.profile ? `${speaker.profile.display_name} — ${speaker.profile.role}` : "Имя не назначено"}</span>
+            </div>
+            <label>
+              Профиль
+              <select value={selectedProfile?.id ?? ""} disabled={loading || Boolean(pending)}
+                onChange={(event) => setSelectedProfiles((current) => ({ ...current, [speaker.id]: event.target.value }))}>
+                <option value="">Выберите имя и роль</option>
+                {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.display_name} — {profile.role}</option>)}
+              </select>
+            </label>
+            {selectedProfile && (
+              <dl className="speaker-markup-profile">
+                <dt>Имя</dt>
+                <dd>{selectedProfile.display_name}</dd>
+                <dt>Роль</dt>
+                <dd>{selectedProfile.role}</dd>
+              </dl>
+            )}
+            {speaker.sample_available ? (
+              <button type="button" className="secondary" disabled={Boolean(pending)} onClick={() => void loadSample(speaker.id)}>
+                Прослушать фрагмент
+              </button>
+            ) : (
+              <p className="muted">Фрагмент записи недоступен.</p>
+            )}
+            {sample?.speakerId === speaker.id && <audio controls autoPlay preload="none" src={sample.url}>Ваш браузер не поддерживает аудио.</audio>}
+          </div>
           {loading && <p role="status">Загрузка базы спикеров…</p>}
-          <form onSubmit={createProfile} className="form-grid" aria-label="Новый профиль спикера">
-            <label>
-              Имя
-              <input value={name} maxLength={160} required onChange={(event) => setName(event.target.value)} />
-            </label>
-            <label>
-              Роль
-              <input value={role} maxLength={120} required onChange={(event) => setRole(event.target.value)} />
-            </label>
-            <button type="submit" disabled={Boolean(pending)}>Добавить профиль</button>
-          </form>
+          <details className="speaker-profile-management">
+            <summary>База имён и ролей</summary>
+            <form onSubmit={createProfile} className="form-grid" aria-label="Новый профиль спикера">
+              <label>
+                Имя
+                <input value={name} maxLength={160} required onChange={(event) => setName(event.target.value)} />
+              </label>
+              <label>
+                Роль
+                <input value={role} maxLength={120} required onChange={(event) => setRole(event.target.value)} />
+              </label>
+              <button type="submit" disabled={Boolean(pending)}>Добавить профиль</button>
+            </form>
 
-          {profiles.length > 0 && <h6>База имён и ролей</h6>}
-          {profiles.map((profile) => (
-            <article className="source-card" key={profile.id}>
-              {editingId === profile.id ? (
-                <>
-                  <label>Имя<input value={editName} maxLength={160} onChange={(event) => setEditName(event.target.value)} /></label>
-                  <label>Роль<input value={editRole} maxLength={120} onChange={(event) => setEditRole(event.target.value)} /></label>
-                  <div className="resource-actions">
-                    <button type="button" disabled={Boolean(pending)} onClick={() => void saveProfile(profile.id)}>Сохранить</button>
-                    <button type="button" className="secondary" onClick={() => setEditingId(null)}>Отмена</button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <b>{profile.display_name}</b><span>{profile.role}</span>
-                  <div className="resource-actions">
-                    <button type="button" className="secondary" onClick={() => { setEditingId(profile.id); setEditName(profile.display_name); setEditRole(profile.role); }}>Изменить</button>
-                    {confirmDeleteId === profile.id ? (
-                      <><span>Удалить профиль?</span><button type="button" onClick={() => void deactivateProfile(profile.id)}>Да</button><button type="button" className="secondary" onClick={() => setConfirmDeleteId(null)}>Нет</button></>
-                    ) : (
-                      <button type="button" className="secondary" onClick={() => setConfirmDeleteId(profile.id)}>Удалить</button>
-                    )}
-                  </div>
-                </>
-              )}
-            </article>
-          ))}
-
-          <h6>Спикеры в транскрибации</h6>
-          {speakers.map((speaker) => (
-            <article className="source-card" key={speaker.id}>
-              <b>{speaker.label}</b>
-              <span>{speaker.profile ? `${speaker.profile.display_name} — ${speaker.profile.role}` : "Имя не назначено"}</span>
-              <div className="resource-actions">
-                <button type="button" className="secondary" disabled={!speaker.sample_available || Boolean(pending)} onClick={() => void loadSample(speaker.id)}>Прослушать фрагмент</button>
-                <label>
-                  Профиль
-                  <select value={selectedProfiles[speaker.id] ?? ""} onChange={(event) => setSelectedProfiles((current) => ({ ...current, [speaker.id]: event.target.value }))}>
-                    <option value="">Выберите имя и роль</option>
-                    {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.display_name} — {profile.role}</option>)}
-                  </select>
-                </label>
-                <button type="button" disabled={!selectedProfiles[speaker.id] || Boolean(pending)} onClick={() => void assignProfile(speaker.id)}>Применить к документу</button>
-              </div>
-              {sampleUrls[speaker.id] && <audio controls autoPlay preload="none" src={sampleUrls[speaker.id]}>Ваш браузер не поддерживает аудио.</audio>}
-            </article>
-          ))}
+            {profiles.map((profile) => (
+              <article className="source-card" key={profile.id}>
+                {editingId === profile.id ? (
+                  <>
+                    <label>Имя<input value={editName} maxLength={160} onChange={(event) => setEditName(event.target.value)} /></label>
+                    <label>Роль<input value={editRole} maxLength={120} onChange={(event) => setEditRole(event.target.value)} /></label>
+                    <div className="resource-actions">
+                      <button type="button" disabled={Boolean(pending)} onClick={() => void saveProfile(profile.id)}>Сохранить</button>
+                      <button type="button" className="secondary" onClick={() => setEditingId(null)}>Отмена</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <b>{profile.display_name}</b><span>{profile.role}</span>
+                    <div className="resource-actions">
+                      <button type="button" className="secondary" onClick={() => { setEditingId(profile.id); setEditName(profile.display_name); setEditRole(profile.role); }}>Изменить</button>
+                      {confirmDeleteId === profile.id ? (
+                        <><span>Удалить профиль?</span><button type="button" onClick={() => void deactivateProfile(profile.id)}>Да</button><button type="button" className="secondary" onClick={() => setConfirmDeleteId(null)}>Нет</button></>
+                      ) : (
+                        <button type="button" className="secondary" onClick={() => setConfirmDeleteId(profile.id)}>Удалить</button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </article>
+            ))}
+          </details>
           {message && <p className="notice" role="status">{message}</p>}
           {error && <p className="error" role="alert">{error}</p>}
-          <button type="button" className="secondary" onClick={() => setOpen(false)}>Свернуть</button>
+          <footer className="speaker-markup-actions">
+            <button type="button" className="secondary" disabled={Boolean(pending && !pending.startsWith("sample:"))} onClick={closeEditor}>
+              Назад к документу
+            </button>
+            <button type="button" className="primary" disabled={!selectedProfile || Boolean(pending)} onClick={() => void assignProfile(speaker.id)}>
+              Подтвердить разметку
+            </button>
+          </footer>
         </>
       )}
     </section>

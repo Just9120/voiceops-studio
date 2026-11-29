@@ -106,6 +106,56 @@ def test_repeated_corrupt_downloads_leave_a_fresh_retry(tmp_path, monkeypatch):
     assert calls == [None, None, None]
 
 
+@pytest.mark.parametrize("damaged", [b"short", b"x" * 12])
+def test_confirmed_repair_preserves_original_until_the_replacement_is_verified(tmp_path, monkeypatch, damaged):
+    good = b"good-fixture"
+    profile_id = "synthetic"
+    revision = "c" * 40
+    specs = tuple(ModelFile(name, len(good), hashlib.sha256(good).hexdigest()) for name in ("damaged.gguf", "healthy.gguf"))
+    monkeypatch.setitem(models.PROFILES, profile_id, ModelProfile("Synthetic", "nvidia/test", revision, specs))
+    directory = tmp_path / "VoiceOpsModels" / profile_id / revision
+    directory.mkdir(parents=True)
+    existing = directory / specs[0].name
+    existing.write_bytes(damaged)
+    healthy = directory / specs[1].name
+    healthy.write_bytes(good)
+    partial = existing.with_suffix(".gguf.part")
+    partial.write_bytes(good[:4])
+    healthy_identity = healthy.stat().st_mtime_ns
+    calls = []
+
+    class Reply(io.BytesIO):
+        def geturl(self):
+            return "https://cas-bridge.xethub.hf.co/confirmed-fixture"
+
+    class Opener:
+        def open(self, request, *, timeout):
+            assert request.full_url.endswith(f"/resolve/{revision}/{existing.name}")
+            assert existing.read_bytes() == damaged
+            calls.append(request.get_header("Range"))
+            if len(calls) == 1:
+                reply = Reply(b"?" * (len(good) - 4))
+                reply.status = 206
+                reply.headers = {"Content-Length": str(len(good) - 4), "Content-Range": f"bytes 4-{len(good) - 1}/{len(good)}"}
+            else:
+                reply = Reply(good)
+                reply.status = 200
+                reply.headers = {"Content-Length": str(len(good))}
+            return reply
+
+    monkeypatch.setattr(models, "build_opener", lambda _redirect: Opener())
+    progress = []
+    options = dict(check=lambda: None, progress=lambda *values: progress.append(values), repair=True)
+    with pytest.raises(WorkerError, match="local_model_file_invalid"):
+        models.install_profile(profile_id, tmp_path, **options)
+    assert existing.read_bytes() == damaged and not partial.exists()
+    assert models.install_profile(profile_id, tmp_path, **options) == directory
+    assert existing.read_bytes() == good
+    assert healthy.stat().st_mtime_ns == healthy_identity
+    assert progress[-1] == (2 * len(good), 2 * len(good))
+    assert calls == ["bytes=4-", None]
+
+
 @pytest.mark.parametrize("url", ["http://huggingface.co/test", "https://evil.example/test",
                                  "https://huggingface.co@evil.example/test", "https://huggingface.co:444/test"])
 def test_model_download_rejects_untrusted_redirects(url):

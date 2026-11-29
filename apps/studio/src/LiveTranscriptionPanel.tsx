@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, mutateWithCsrfRetry } from "./apiClient";
 import { RealtimeSessionHistory } from "./RealtimeSessionHistory";
-import { ConfirmClearDialog } from "./ConfirmClearDialog";
+import { SelectionField } from "./SelectionField";
+import { formatMediaTimestamp } from "./formatters";
 import {
   requestCredentialCollection,
   type Credential,
@@ -63,7 +64,22 @@ type Props = {
   initialSegments?: string[];
   onSegmentsChange?: (segments: string[]) => void;
   onOpenBatch?: () => void;
+  onScreenChange?: (screen: LiveScreenHeader | null) => void;
 };
+
+export type LiveScreenHeader = { projectId: string; title: string; description: string; focus: boolean };
+
+const LIVE_EXPORT_LABELS: Record<LiveExportFormat, { name: string; description: string }> = {
+  docx: { name: "DOCX", description: "Документ с оформлением" },
+  txt: { name: "TXT", description: "Текстовый файл" },
+  md: { name: "Markdown", description: "Текст с разметкой" },
+  srt: { name: "SRT", description: "Субтитры SubRip" },
+  vtt: { name: "VTT", description: "Субтитры WebVTT" },
+};
+const LIVE_EXPORT_GROUPS = [
+  { title: "Текст", formats: ["docx", "txt", "md"] },
+  { title: "Субтитры", formats: ["srt", "vtt"] },
+] as const;
 
 const STATUS_LABELS: Omit<Record<RealtimeSessionStatus, string>, "connecting"> = {
   ready: "Готово к запуску",
@@ -150,6 +166,7 @@ export function LiveTranscriptionPanel({
   initialSegments = [],
   onSegmentsChange,
   onOpenBatch,
+  onScreenChange,
 }: Props) {
   const [credentials, setCredentials] = useState<Credential[]>([]);
   const [provider, setProvider] = useState<"elevenlabs" | "yandex">(
@@ -166,13 +183,12 @@ export function LiveTranscriptionPanel({
   const [providerCatalogState, setProviderCatalogState] = useState<
     "loading" | "ready" | "error"
   >("loading");
-  const [displayAudio, setDisplayAudio] = useState(() =>
-    Boolean(navigator.mediaDevices?.getDisplayMedia),
-  );
-  const [microphone, setMicrophone] = useState(() =>
-    !navigator.mediaDevices?.getDisplayMedia &&
-    Boolean(navigator.mediaDevices?.getUserMedia),
-  );
+  const [captureMode, setCaptureMode] = useState(() => {
+    if (typeof navigator.mediaDevices?.getDisplayMedia === "function") return "tab";
+    return typeof navigator.mediaDevices?.getUserMedia === "function" ? "microphone" : "";
+  });
+  const displayAudio = captureMode.startsWith("tab") || captureMode.startsWith("window");
+  const microphone = captureMode.endsWith("microphone");
   const [microphoneDeviceId, setMicrophoneDeviceId] = useState("");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [language, setLanguage] =
@@ -183,6 +199,7 @@ export function LiveTranscriptionPanel({
     ...initialSegments,
   ]);
   const [error, setError] = useState("");
+  const [sourceError, setSourceError] = useState("");
   const [exportNotice, setExportNotice] = useState("");
   const [inputLevel, setInputLevel] = useState(0);
   const [displayInputLevel, setDisplayInputLevel] = useState(0);
@@ -190,6 +207,12 @@ export function LiveTranscriptionPanel({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [exportFormat, setExportFormat] = useState<LiveExportFormat>("txt");
   const [exportSession, setExportSession] = useState("");
+  const [savedSessionOpen, setSavedSessionOpen] = useState(false);
+  const [exportFlow, setExportFlow] = useState<{
+    input: LiveExportInput;
+    file?: { format: LiveExportFormat; name: string; blob: Blob };
+  } | null>(null);
+  const [exportFlowError, setExportFlowError] = useState("");
   const [segmentMetadata, setSegmentMetadata] = useState<(RealtimeSegmentMetadata | null)[]>(initialSegments.map(() => null));
   const [followTranscript, setFollowTranscript] = useState(true);
   const [recoveryCandidate, setRecoveryCandidate] =
@@ -209,10 +232,14 @@ export function LiveTranscriptionPanel({
   const [historyVersion, setHistoryVersion] = useState(0);
   const [preparingStart, setPreparingStart] = useState(false);
   const [clearRequested, setClearRequested] = useState(false);
+  const [keepCaptureOpen, setKeepCaptureOpen] = useState(false);
   const [clearPending, setClearPending] = useState(false);
   const [clearBoundaryPending, setClearBoundaryPending] = useState(false);
   const startButtonRef = useRef<HTMLButtonElement>(null);
   const stopButtonRef = useRef<HTMLButtonElement>(null);
+  const clearBackRef = useRef<HTMLButtonElement>(null);
+  const clearTriggerRef = useRef<HTMLButtonElement>(null);
+  const clearReturnFocus = useRef<"trigger" | "start" | "stop" | null>(null);
   const startingRef = useRef(false);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -281,15 +308,70 @@ export function LiveTranscriptionPanel({
     (credential) => credential.provider === provider,
   );
   const transcript = useMemo(() => segments.join("\n"), [segments]);
-  const exportSessions = liveExportSessions(segmentMetadata);
+  const exportSessions = useMemo(() => liveExportSessions(segmentMetadata), [segmentMetadata]);
   const selectedExportSession = exportSessions.includes(exportSession) ? exportSession : "";
-  const selectedExportInput = liveExportSelection({ segments, metadata: segmentMetadata, partial }, selectedExportSession);
+  const selectedExportInput = useMemo(() =>
+    liveExportSelection({ segments, metadata: segmentMetadata, partial }, selectedExportSession),
+  [segments, segmentMetadata, partial, selectedExportSession]);
+  const selectedExportTimingBlocker = useMemo(() => timedExportUnavailable(selectedExportInput), [selectedExportInput]);
   const actionableDraftText = useMemo(
     () => realtimeTranscriptText(segments, partial),
     [segments, partial],
   );
+  const exportTimingBlocker = exportFlow ? timedExportUnavailable(exportFlow.input) : null;
+  const recoveringConnection = status === "reconnecting";
+  const statusText = status === "connecting" ? `Подключаемся к ${providerName}` : STATUS_LABELS[status];
+  const sourceUnavailable = Boolean(sourceError) && !running;
+  const liveScreenTitle = clearRequested ? "Очистить выбранную сессию?"
+    : exportFlow?.file ? `Файл ${LIVE_EXPORT_LABELS[exportFlow.file.format].name} подготовлен`
+    : exportFlow ? "Экспорт Live-текста"
+    : savedSessionOpen ? "Сохранённая Live-сессия"
+    : sourceUnavailable ? "Источник недоступен"
+    : recoveringConnection ? "Восстанавливаем соединение"
+    : running ? "Live-транскрибация" : null;
+  const liveScreenDescription = clearRequested ? "Остальные сессии и скачанные файлы сохранятся."
+    : exportFlow?.file ? LIVE_EXPORT_LABELS[exportFlow.file.format].description
+    : exportFlow ? (exportTimingBlocker ?? "Подтверждённые таймкоды есть.")
+    : recoveringConnection ? "Сессия продолжается. Подтверждённый текст доступен."
+    : sourceUnavailable ? "Проверьте разрешение браузера или выберите другой источник."
+    : running ? (displayAudio && microphone ? "Микрофон и звук вкладки или экрана."
+      : microphone ? "Микрофон или аудиовход." : "Звук вкладки или экрана.")
+    : "Текст хранится в Studio до ручной очистки.";
+  const focusedLiveView = savedSessionOpen || exportFlow !== null || sourceUnavailable || clearRequested;
   csrfRef.current = csrf;
   onCsrfRef.current = onCsrf;
+
+  useEffect(() => {
+    onScreenChange?.(active && liveScreenTitle
+      ? { projectId, title: liveScreenTitle, description: liveScreenDescription, focus: clearRequested || !running }
+      : null);
+  }, [active, clearRequested, liveScreenDescription, liveScreenTitle, onScreenChange, projectId, running]);
+
+  useEffect(() => {
+    if (clearRequested) {
+      if (!onScreenChange) clearBackRef.current?.focus();
+      return;
+    }
+    const target = clearReturnFocus.current;
+    if (target && active) {
+      clearReturnFocus.current = null;
+      const element = target === "trigger" ? clearTriggerRef : target === "stop" ? stopButtonRef : startButtonRef;
+      const frame = requestAnimationFrame(() => element.current?.focus());
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [active, clearRequested, onScreenChange]);
+
+  useEffect(() => {
+    if (!active || !clearRequested || clearPending) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setClearRequested(false);
+      setError("");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, clearPending, clearRequested]);
 
   useEffect(() => {
     const name = realtimeCaptionChannel(overlayId);
@@ -749,10 +831,14 @@ export function LiveTranscriptionPanel({
     onSegmentsChange?.([]);
     setRecoveryCandidate(null);
     setDraftStatus("idle");
+    setSourceError("");
+    setSavedSessionOpen(false);
+    setExportFlow(null);
+    setExportSession("");
     publishCaption([], "");
   }
 
-  async function openSavedSession(candidate: RealtimeDraft) {
+  async function openSavedSession(candidate: RealtimeDraft, studioCopyConfirmed: boolean) {
     if (running || startingRef.current || draftDeletePendingRef.current || !activeRef.current) return;
     const generation = captureEpochRef.current;
     if (draftRef.current?.client_session_id !== candidate.client_session_id && realtimeTranscriptText(segmentsRef.current, partialRef.current)) {
@@ -772,7 +858,9 @@ export function LiveTranscriptionPanel({
     partialRef.current = candidate.partial;
     setSegments(segmentsRef.current); setSegmentMetadata(segmentMetadataRef.current); setPartial(candidate.partial);
     onSegmentsChange?.(segmentsRef.current);
-    setExportNotice("Сохранённая сессия открыта. Новая запись будет храниться отдельно.");
+    setError("");
+    setExportNotice(studioCopyConfirmed ? "" : "Открыта локальная копия. Эта версия текста в Studio пока не подтверждена.");
+    setSavedSessionOpen(true);
   }
 
   async function start() {
@@ -852,7 +940,11 @@ export function LiveTranscriptionPanel({
           publishCaption(next, partialRef.current);
           if (update.inserted && !metadata?.gap) deliverCommittedCaption(text);
         },
-        onError: (message) => { if (captureEpoch === captureEpochRef.current) setError(message); },
+        onError: (message, kind) => {
+          if (captureEpoch !== captureEpochRef.current) return;
+          if (kind === "source") setSourceError(message);
+          else setError(message);
+        },
         onClearBoundaryPending: (pending) => { if (captureEpoch === captureEpochRef.current) setClearBoundaryPending(pending); },
         onInputLevel: (level) => { if (captureEpoch === captureEpochRef.current) setInputLevel(level); },
         onSourceLevel: (kind, level) => {
@@ -890,6 +982,7 @@ export function LiveTranscriptionPanel({
     controllerRef.current = controller;
     await controller.start({
       displayAudio,
+      preferredDisplaySurface: displayAudio ? (captureMode.startsWith("window") ? "window" : "browser") : undefined,
       microphone,
       microphoneDeviceId: microphoneDeviceId || undefined,
     });
@@ -901,6 +994,22 @@ export function LiveTranscriptionPanel({
 
   function stop() {
     controllerRef.current?.stop();
+  }
+
+  function openCaptionWindow() {
+    const popup = window.open(
+      "/realtime-overlay?" + new URLSearchParams({ project: projectId }) + "#" + overlayId,
+      "studio-realtime-overlay-" + overlayId,
+      "popup,width=1280,height=720",
+    );
+    setOverlayError(!popup);
+  }
+
+  function openClearScreen() {
+    clearReturnFocus.current = "trigger";
+    setKeepCaptureOpen(false);
+    setError("");
+    setClearRequested(true);
   }
 
   async function copyTranscript() {
@@ -916,38 +1025,59 @@ export function LiveTranscriptionPanel({
 
   function downloadTextFile(text: string) {
     if (!text) return;
-    const url = URL.createObjectURL(
-      new Blob([text], { type: "text/plain;charset=utf-8" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = transcriptFilename();
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    downloadExportFile(new Blob([text], { type: "text/plain;charset=utf-8" }), transcriptFilename());
     setExportNotice("Текст сохранён в файл .txt.");
   }
 
-  function downloadTranscript() {
-    downloadFormattedTranscript(liveExportSelection({
+  function currentExportInput() {
+    return liveExportSelection({
       segments: segmentsRef.current,
       metadata: segmentMetadataRef.current,
       partial: partialRef.current,
       ...(sessionStartedAtRef.current !== null ? { startedAt: new Date(sessionStartedAtRef.current).toISOString() } : {}),
-    }, selectedExportSession));
+    }, selectedExportSession);
+  }
+
+  function downloadTranscript() {
+    downloadFormattedTranscript(currentExportInput());
   }
 
   function downloadFormattedTranscript(input: LiveExportInput, format = exportFormat) {
     try {
       const result = exportLiveTranscript(input, format);
-      const url = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = transcriptFilename(format);
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      downloadExportFile(new Blob([result.bytes], { type: result.mime }), transcriptFilename(format));
       setExportNotice(`Текст сохранён в файл .${format}.`);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Не удалось сохранить файл. Текст остаётся доступен.");
+    }
+  }
+
+  function downloadExportFile(blob: Blob, name: string) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  function openExportFlow() {
+    if (!actionableDraftText || running || preparingStart || clearPending) return;
+    setExportFlowError("");
+    setExportFlow({ input: currentExportInput() });
+  }
+
+  function prepareExportFile(format: LiveExportFormat) {
+    if (!exportFlow) return;
+    setExportFlowError("");
+    try {
+      const result = exportLiveTranscript(exportFlow.input, format);
+      setExportFlow({
+        input: exportFlow.input,
+        file: { format, name: transcriptFilename(format), blob: new Blob([result.bytes], { type: result.mime }) },
+      });
+    } catch (failure) {
+      setExportFlowError(failure instanceof Error ? failure.message : "Не удалось подготовить файл. Текст остаётся доступен.");
     }
   }
 
@@ -1087,6 +1217,7 @@ export function LiveTranscriptionPanel({
         return;
       }
       draftRef.current = reconciled;
+      setSavedSessionOpen(true);
       setRecoveryCandidate(null);
       setDraftStatus("saving");
       void persistDraft(reconciled);
@@ -1106,6 +1237,7 @@ export function LiveTranscriptionPanel({
     setPartial(candidate.partial);
     onSegmentsChange?.(candidateSegments);
     setRecoveryCandidate(null);
+    setSavedSessionOpen(true);
     setDraftStatus("saving");
     void persistDraft(candidate);
     setExportNotice("Незавершённый Live-черновик восстановлен.");
@@ -1123,6 +1255,7 @@ export function LiveTranscriptionPanel({
 
   async function clearTranscript(stopCapture: boolean) {
     if (!actionableDraftText || clearPending) return;
+    setError("");
     setClearPending(true);
     if (stopCapture) {
       captureEpochRef.current += 1;
@@ -1142,6 +1275,7 @@ export function LiveTranscriptionPanel({
       setExportNotice(stopCapture ? "Запись остановлена, текст этой сессии очищен." : continuing
         ? "Текст очищен. Запись продолжается; новые реплики сохраняются отдельно от очищенного текста."
         : "Текст этой сессии очищен.");
+      clearReturnFocus.current = continuing ? "stop" : "start";
       setClearRequested(false);
     } finally { setClearPending(false); }
   }
@@ -1168,11 +1302,67 @@ export function LiveTranscriptionPanel({
       ? "Сигнал есть"
       : "Тишина или очень тихий сигнал"
     : "Измерение начнётся после запуска";
+  const audioMonitor = (
+    <div className="live-input-level">
+      <div className="split">
+        <b>Входной сигнал</b>
+        <span>{inputSignalLabel} · {inputPercent}%</span>
+      </div>
+      <meter
+        aria-label="Уровень входного аудио"
+        min="0"
+        max="100"
+        value={inputPercent}
+      />
+      <small>
+        Рассчитывается только в браузере и не сохраняется.
+      </small>
+      {displayAudio && microphone && (
+        <div
+          className="live-source-levels"
+          aria-label="Уровни источников смешанного аудио"
+        >
+          <label>
+            Звук вкладки · {displayInputPercent}%
+            <meter
+              aria-label="Уровень звука вкладки"
+              min="0"
+              max="100"
+              value={displayInputPercent}
+            />
+          </label>
+          <label>
+            Микрофон · {microphoneInputPercent}%
+            <meter
+              aria-label="Уровень микрофона"
+              min="0"
+              max="100"
+              value={microphoneInputPercent}
+            />
+          </label>
+          <small>
+            Во время речи Studio автоматически приглушает звук вкладки.
+            Если шкала микрофона остаётся на нуле, браузер или устройство
+            не передаёт сигнал микрофона в смешанный поток.
+          </small>
+        </div>
+      )}
+    </div>
+  );
+  const exportSessionChoice = exportSessions.length > 0 && (exportSessions.length > 1 || segmentMetadata.some((item) => !item?.session_id)) && (
+    <label>Текст для скачивания
+      <select aria-label="Сессия скачивания Live" value={selectedExportSession} onChange={(event) => setExportSession(event.target.value)}>
+        <option value="">Весь сохранённый текст</option>
+        {exportSessions.map((id, index) => <option key={id} value={id}>Сессия {index + 1}: подтверждённый текст</option>)}
+      </select>
+    </label>
+  );
   return (
     <section
       className="live-transcription"
       aria-label="Live-транскрибация"
     >
+      <div className="live-workspace-content" hidden={focusedLiveView || running}>
       <header className="live-intro">
         <div>
           <h2>Live-транскрибация</h2>
@@ -1182,11 +1372,9 @@ export function LiveTranscriptionPanel({
             до ручной очистки; звук не сохраняется.
           </p>
         </div>
-        <span className={`live-status live-status-${status === "ready" && startDisabled ? "not-ready" : status}`} role="status">
-          {status === "connecting"
-            ? `Подключаемся к ${providerName}`
-            : status === "ready" && startDisabled ? startReadinessLabel : STATUS_LABELS[status]}
-        </span>
+        {!running && <span className={`live-status live-status-${status === "ready" && startDisabled ? "not-ready" : status}`} role="status">
+          {status === "ready" && startDisabled ? startReadinessLabel : statusText}
+        </span>}
       </header>
 
       {recoveryState === "loading" && (
@@ -1252,40 +1440,19 @@ export function LiveTranscriptionPanel({
         <div className="live-config-grid">
         <section className="live-config-card">
           <h3>Источники звука</h3>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              aria-label="Звук вкладки или экрана"
-              checked={displayAudio}
-              disabled={running || !displayAudioSupported}
-              onChange={(event) => setDisplayAudio(event.target.checked)}
-            />
-            <span>
-              <b>Звук вкладки или экрана</b>
-              <small>
-                {displayAudioSupported
-                  ? "В окне Chrome выберите источник и включите передачу аудио."
-                  : "Этот браузер не поддерживает захват звука вкладки или экрана."}
-              </small>
-            </span>
-          </label>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              aria-label="Микрофон или аудиовход"
-              checked={microphone}
-              disabled={running || !microphoneSupported}
-              onChange={(event) => setMicrophone(event.target.checked)}
-            />
-            <span>
-              <b>Микрофон или аудиовход</b>
-              <small>
-                {microphoneSupported
-                  ? "Можно смешать с системным звуком."
-                  : "Этот браузер не поддерживает захват микрофона."}
-              </small>
-            </span>
-          </label>
+          <SelectionField label="Захват" value={captureMode} disabled={running || preparingStart}
+            options={[
+              { value: "microphone", label: "Микрофон", disabled: !microphoneSupported },
+              { value: "tab", label: "Звук вкладки", disabled: !displayAudioSupported },
+              { value: "window", label: "Звук окна или экрана", disabled: !displayAudioSupported },
+              { value: "tab-microphone", label: "Звук вкладки и микрофон", disabled: !displayAudioSupported || !microphoneSupported },
+              { value: "window-microphone", label: "Звук окна или экрана и микрофон", disabled: !displayAudioSupported || !microphoneSupported },
+              { value: "", label: "Без источника" },
+            ]}
+            onChange={setCaptureMode} />
+          {displayAudioSupported && displayAudio && <p className="muted">В диалоге браузера выберите источник и включите передачу звука.</p>}
+          {!displayAudioSupported && <p className="muted">Этот браузер не поддерживает захват звука вкладки или экрана.</p>}
+          {!microphoneSupported && <p className="muted">Этот браузер не поддерживает захват микрофона.</p>}
           {microphone && (
             <label>
               Устройство ввода
@@ -1308,51 +1475,7 @@ export function LiveTranscriptionPanel({
           {!sourceReady && (
             <p className="error">Выберите хотя бы один источник аудио.</p>
           )}
-          <div className="live-input-level">
-            <div className="split">
-              <b>Входной сигнал</b>
-              <span>{inputSignalLabel} · {inputPercent}%</span>
-            </div>
-            <meter
-              aria-label="Уровень входного аудио"
-              min="0"
-              max="100"
-              value={inputPercent}
-            />
-            <small>
-              Рассчитывается только в браузере и не сохраняется.
-            </small>
-            {displayAudio && microphone && (
-              <div
-                className="live-source-levels"
-                aria-label="Уровни источников смешанного аудио"
-              >
-                <label>
-                  Звук вкладки · {displayInputPercent}%
-                  <meter
-                    aria-label="Уровень звука вкладки"
-                    min="0"
-                    max="100"
-                    value={displayInputPercent}
-                  />
-                </label>
-                <label>
-                  Микрофон · {microphoneInputPercent}%
-                  <meter
-                    aria-label="Уровень микрофона"
-                    min="0"
-                    max="100"
-                    value={microphoneInputPercent}
-                  />
-                </label>
-                <small>
-                  Во время речи Studio автоматически приглушает звук вкладки.
-                  Если шкала микрофона остаётся на нуле, браузер или устройство
-                  не передаёт сигнал микрофона в смешанный поток.
-                </small>
-              </div>
-            )}
-          </div>
+          {!running && audioMonitor}
         </section>
 
         <section
@@ -1364,46 +1487,24 @@ export function LiveTranscriptionPanel({
           }
         >
           <h3>Распознавание</h3>
-          <label>
-            Провайдер
-            <select
-              aria-label="Провайдер Live-транскрибации"
-              value={provider}
-              disabled={running}
-              onChange={(event) =>
-                setProvider(event.target.value as "elevenlabs" | "yandex")
-              }
-            >
-              <option
-                value="elevenlabs"
-                disabled={
-                  providerCatalogState === "ready" &&
-                  providerCatalog.find(
-                    (candidate) => candidate.provider === "elevenlabs",
-                  )?.byok_enabled !== true
-                }
-              >
-                ElevenLabs
-              </option>
-              <option
-                value="yandex"
-                disabled={
-                  providerCatalogState === "ready" &&
-                  providerCatalog.find(
-                    (candidate) => candidate.provider === "yandex",
-                  )?.byok_enabled !== true
-                }
-              >
-                Yandex SpeechKit
-                {providerCatalogState === "ready" &&
-                providerCatalog.find(
-                  (candidate) => candidate.provider === "yandex",
-                )?.byok_enabled !== true
-                  ? " — не включён"
-                  : ""}
-              </option>
-            </select>
-          </label>
+          <SelectionField label="Провайдер и язык" title="Распознавание" value={provider + ":" + language}
+            disabled={running || preparingStart}
+            options={([
+              ["elevenlabs", "ElevenLabs"], ["yandex", "Yandex SpeechKit"],
+            ] as const).flatMap(([kind, name]) => {
+              const disabled = providerCatalogState === "ready"
+                && providerCatalog.find((candidate) => candidate.provider === kind)?.byok_enabled !== true;
+              return [
+                { value: kind + ":ru", label: name + " · Русский", disabled },
+                { value: kind + ":en", label: name + " · Английский", disabled },
+                { value: kind + ":detect", label: name + " · Определить автоматически", disabled },
+              ];
+            })}
+            onChange={(value) => {
+              const [nextProvider, nextLanguage] = value.split(":") as [typeof provider, TranscriptionLanguageMode];
+              setProvider(nextProvider);
+              setLanguage(nextLanguage);
+            }} />
           {providerCatalogState === "error" && (
             <p className="muted" role="status">
               Не удалось обновить доступность провайдеров. Studio проверит её
@@ -1449,20 +1550,6 @@ export function LiveTranscriptionPanel({
               </button>
             </div>
           )}
-          <label>
-            Язык
-            <select
-              value={language}
-              disabled={running}
-              onChange={(event) =>
-                setLanguage(event.target.value as TranscriptionLanguageMode)
-              }
-            >
-              <option value="ru">Русский</option>
-              <option value="en">Английский</option>
-              <option value="detect">Определить автоматически</option>
-            </select>
-          </label>
           <details className="technical-details">
             <summary>Технические параметры</summary>
             <p className="muted">
@@ -1483,7 +1570,6 @@ export function LiveTranscriptionPanel({
           />
         </aside>
       </div>
-
       <details className="live-config-card realtime-consumers" onToggle={(event) => setConsumersOpen(event.currentTarget.open)}>
         <summary>Субтитры и внешние получатели</summary>
         <p className="muted">
@@ -1493,20 +1579,12 @@ export function LiveTranscriptionPanel({
         <div className="actions">
           <button
             type="button"
-            onClick={() => {
-              const popup = window.open(
-                "/realtime-overlay?" + new URLSearchParams({ project: projectId }) + "#" + overlayId,
-                "studio-realtime-overlay-" + overlayId,
-                "popup,width=1280,height=720",
-              );
-              setOverlayError(!popup);
-            }}
+            onClick={openCaptionWindow}
           >
             Открыть окно субтитров
           </button>
         </div>
         <p className="muted">В OBS добавьте «Захват окна» и выберите открытое окно Studio.</p>
-        {overlayError && <p role="status">Разрешите всплывающие окна для Studio и попробуйте снова.</p>}
         {active && consumersOpen && (
           <form
             className="realtime-consumer-endpoints"
@@ -1561,103 +1639,70 @@ export function LiveTranscriptionPanel({
           дополнительно уменьшают эхо, но не требуются для диагностики.
         </p>
       )}
+      </div>
+      {overlayError && !focusedLiveView && <p role="status">Разрешите всплывающие окна для Studio и попробуйте снова.</p>}
+      {recoveringConnection && !clearRequested && (
+        <div className="notice live-connection-notice" role="status">
+          <strong>Сбой соединения</strong>
+          <span>{STATUS_LABELS.reconnecting}. Участки, которые не удастся восстановить, будут отмечены в тексте.</span>
+        </div>
+      )}
       {error && !clearRequested && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      {exportNotice && (
+      {exportNotice && !clearRequested && (
         <p className="notice" role="status">
           {exportNotice}
         </p>
       )}
-      {draftStatus === "saving" && (
+      {draftStatus === "saving" && !clearRequested && (
         <p className="muted" role="status">Сохраняем временный Live-черновик…</p>
       )}
-      {draftStatus === "saved" && (
+      {draftStatus === "saved" && !clearRequested && !running && (
         <p className="muted" role="status">
           Live-текст сохранён локально и в Studio до ручной очистки.
         </p>
       )}
-      {draftStatus === "degraded" && (
+      {draftStatus === "degraded" && !clearRequested && (
         <p className="error" role="alert">
           Не все копии Live-черновика подтверждены. Не закрывайте вкладку и
           скачайте текст при первой возможности.
         </p>
       )}
-      {clearBoundaryPending && <p className="notice" role="status">После очистки ждём разметку текущей реплики от провайдера. Studio покажет слова после границы очистки; для фразы без таймкодов граница не угадывается.</p>}
+      {clearBoundaryPending && !clearRequested && <p className="notice" role="status">После очистки ждём разметку текущей реплики от провайдера. Studio покажет слова после границы очистки; для фразы без таймкодов граница не угадывается.</p>}
 
-      <section className="live-transcript-card">
-        <header className="split">
+      {sourceUnavailable && !clearRequested && (
+        <section className="live-transcript-card live-source-failure" aria-labelledby="live-source-failure">
+          <h2 id="live-source-failure">Захват остановлен</h2>
+          <p className="error" role="alert">{sourceError}</p>
+        </section>
+      )}
+      {!exportFlow && !sourceUnavailable && !clearRequested && (
+      <section className={`live-transcript-card${savedSessionOpen ? " live-saved-transcript" : ""}${running ? " live-active-transcript" : ""}`}>
+        {savedSessionOpen ? (
+          <header>
+            <h2>Текст сессии</h2>
+            {draftRef.current?.updated_at && <p className="muted"><time dateTime={draftRef.current.updated_at}>{new Date(draftRef.current.updated_at).toLocaleString("ru-RU")}</time></p>}
+          </header>
+        ) : <header className="split">
           <div>
-            <h3>Текст Live-транскрибации</h3>
-            <p className="muted">
+            <h2>{running ? "Текст в реальном времени" : "Текст Live-транскрибации"}</h2>
+            {running && !recoveringConnection && <p className="live-capture-status" role="status">
+              {statusText}
+            </p>}
+            {!running && <p className="muted">
               Хранится до вашей ручной очистки. Не попадает в
               Google Docs, каталог, пакетную историю, аналитику или диагностику.
-            </p>
+            </p>}
             <p className="muted" aria-label="Статистика live-сессии">
               Сессия: {running || elapsedSeconds > 0 ? formatElapsed(elapsedSeconds) : actionableDraftText ? "сохранённый текст" : "не запущена"} · Фрагментов:{" "}
               {segments.length} · Символов: {transcript.length}
             </p>
           </div>
-          <div className="actions">
-            <label>
-              Формат скачивания
-              <select aria-label="Формат скачивания Live" value={exportFormat} onChange={(event) => setExportFormat(event.target.value as LiveExportFormat)}>
-                {LIVE_EXPORT_FORMATS.map((format) => <option key={format} value={format} disabled={(format === "srt" || format === "vtt") && Boolean(timedExportUnavailable(selectedExportInput))}>{format.toUpperCase()}</option>)}
-              </select>
-            </label>
-            {exportSessions.length > 0 && (exportSessions.length > 1 || segmentMetadata.some((item) => !item?.session_id)) && (
-              <label>Текст для скачивания
-                <select aria-label="Сессия скачивания Live" value={selectedExportSession} onChange={(event) => setExportSession(event.target.value)}>
-                  <option value="">Весь сохранённый текст</option>
-                  {exportSessions.map((id, index) => <option key={id} value={id}>Сессия {index + 1}: подтверждённый текст</option>)}
-                </select>
-              </label>
-            )}
-            <button
-              type="button"
-              aria-pressed={followTranscript}
-              onClick={() => setFollowTranscript((current) => !current)}
-            >
-              Автопрокрутка: {followTranscript ? "вкл" : "выкл"}
-            </button>
-            <button
-              type="button"
-              disabled={!actionableDraftText}
-              onClick={() => void copyTranscript()}
-            >
-              Копировать
-            </button>
-            <button
-              type="button"
-              disabled={!actionableDraftText || ((exportFormat === "srt" || exportFormat === "vtt") && Boolean(timedExportUnavailable(selectedExportInput)))}
-              onClick={downloadTranscript}
-            >
-              Скачать .{exportFormat}
-            </button>
-            <button
-              type="button"
-              disabled={
-                !actionableDraftText ||
-                preparingStart || clearPending || status === "stopping" ||
-                recoveryState === "loading"
-              }
-              onClick={() => {setError(""); setClearRequested(true);}}
-            >
-              Очистить
-            </button>
-          </div>
-        </header>
-        {selectedExportSession && <p className="muted">Скачивается подтверждённый текст выбранной сессии. Неподтверждённый фрагмент остаётся в выгрузке всего сохранённого текста.</p>}
-        {timedExportUnavailable(selectedExportInput) && (
-          <p className="muted" role="status">{timedExportUnavailable(selectedExportInput)}</p>
-        )}
+        </header>}
         <div className="live-text-panels">
-          <div className="live-partial" aria-live="polite">
-            <span>Предварительно</span>
-            <p>{partial || "Речь появится здесь до подтверждения фрагмента."}</p>
-          </div>
           <div className="live-confirmed-panel">
             <p className="live-confirmed-label">Подтверждённый текст</p>
             <div
@@ -1677,25 +1722,130 @@ export function LiveTranscriptionPanel({
                   Подтверждённых фрагментов пока нет.
                 </p>
               ) : (
-                segments.map((segment, index) => (
-                  <p key={segmentMetadata[index]?.id ?? `${index}-${segment.slice(0, 24)}`}>
-                    {segmentMetadata[index]?.speaker !== undefined && <strong>Спикер {segmentMetadata[index]!.speaker}: </strong>}
-                    {segment}
-                  </p>
-                ))
+                segments.map((segment, index) => {
+                  const metadata = segmentMetadata[index];
+                  const from = metadata?.start_seconds;
+                  const until = metadata?.end_seconds;
+                  const showTimestamp = from !== undefined && (savedSessionOpen || running || metadata?.gap);
+                  return (
+                    <p className={metadata?.gap ? "live-gap-segment" : undefined} key={metadata?.id ?? `${index}-${segment.slice(0, 24)}`}>
+                      {showTimestamp && <span className="live-segment-time">
+                        {formatMediaTimestamp(from)}{metadata?.gap && until !== undefined ? `–${formatMediaTimestamp(until)} · Пропуск` : ""}
+                        {metadata?.speaker !== undefined ? ` · Спикер ${metadata.speaker}` : ""}
+                      </span>}
+                      {from === undefined && metadata?.gap && <strong>Пропуск · </strong>}
+                      {!showTimestamp && metadata?.speaker !== undefined && <strong>Спикер {metadata.speaker}: </strong>}
+                      {segment}
+                    </p>
+                  );
+                })
               )}
             </div>
           </div>
+          {(!savedSessionOpen || partial) && (
+          <div className="live-partial" aria-live="polite">
+            <span>{savedSessionOpen ? "Неподтверждённый фрагмент" : "Предварительно"}</span>
+            <p>{partial || "Речь появится здесь до подтверждения фрагмента."}</p>
+          </div>
+          )}
         </div>
+        {!savedSessionOpen && (
+          <div className="actions">
+            <label>
+              Формат скачивания
+              <select aria-label="Формат скачивания Live" value={exportFormat} onChange={(event) => setExportFormat(event.target.value as LiveExportFormat)}>
+                {LIVE_EXPORT_FORMATS.map((format) => <option key={format} value={format} disabled={(format === "srt" || format === "vtt") && Boolean(selectedExportTimingBlocker)}>{format.toUpperCase()}</option>)}
+              </select>
+            </label>
+            {exportSessionChoice}
+            <button
+              type="button"
+              aria-pressed={followTranscript}
+              onClick={() => setFollowTranscript((current) => !current)}
+            >
+              Автопрокрутка: {followTranscript ? "вкл" : "выкл"}
+            </button>
+            <button
+              type="button"
+              disabled={!actionableDraftText}
+              onClick={() => void copyTranscript()}
+            >
+              Копировать
+            </button>
+            <button
+              type="button"
+              disabled={!actionableDraftText || ((exportFormat === "srt" || exportFormat === "vtt") && Boolean(selectedExportTimingBlocker))}
+              onClick={downloadTranscript}
+            >
+              Скачать .{exportFormat}
+            </button>
+            <button
+              type="button"
+              disabled={
+                !actionableDraftText ||
+                preparingStart || clearPending || status === "stopping" ||
+                recoveryState === "loading"
+              }
+              ref={clearTriggerRef}
+              onClick={openClearScreen}
+            >
+              Очистить
+            </button>
+          </div>
+        )}
+        {!savedSessionOpen && selectedExportSession && <p className="muted">Скачивается подтверждённый текст выбранной сессии. Неподтверждённый фрагмент остаётся в выгрузке всего сохранённого текста.</p>}
+        {!savedSessionOpen && selectedExportTimingBlocker && (
+          <p className="muted" role="status">{selectedExportTimingBlocker}</p>
+        )}
+        {running && audioMonitor}
+        {savedSessionOpen && <p className="live-timing-summary"><span>Подтверждённые таймкоды</span>{timedExportUnavailable({ segments, metadata: segmentMetadata, partial }) ?? "Есть"}</p>}
       </section>
-      {clearRequested && <ConfirmClearDialog title="Очистить текст Live-сессии?"
-        description={running ? "Очистим накопленный текст в этой вкладке и сохранённых копиях. Можно продолжить запись или остановить её. Другие сессии сохранятся." : "Очистим текст этой сессии в этой вкладке и сохранённых копиях. Другие сессии сохранятся."}
-        pending={clearPending} confirmLabel={running ? "Очистить и продолжить" : "Очистить"} cancelLabel="Отмена"
-        error={error}
-        secondaryConfirm={running ? {label:"Остановить и очистить", onClick:() => void clearTranscript(true)} : undefined}
-        onConfirm={() => void clearTranscript(false)} onCancel={() => setClearRequested(false)}
-        fallbackFocus={() => (controllerRef.current?.active ? stopButtonRef.current : startButtonRef.current)?.focus()} />}
+      )}
+      {exportFlow && (
+        <section className="live-transcript-card live-export-card" aria-labelledby="live-export-title">
+          <h2 id="live-export-title">{exportFlow.file ? "Файл экспорта" : "Форматы"}</h2>
+          {exportFlowError && <p className="error" role="alert">{exportFlowError}</p>}
+          {exportFlow.file ? (
+            <>
+              <p className="live-export-option"><strong>{exportFlow.file.name}</strong><small>{LIVE_EXPORT_LABELS[exportFlow.file.format].name}</small></p>
+              <p className="live-timing-summary"><span>Подтверждённые таймкоды</span>{exportTimingBlocker ?? "Есть"}</p>
+            </>
+          ) : LIVE_EXPORT_GROUPS.map((group) => (
+            <fieldset className="live-export-group" key={group.title}>
+              <legend>{group.title}</legend>
+              {group.formats.map((format) => (
+                <button type="button" className="live-export-option secondary" key={format}
+                  disabled={(format === "srt" || format === "vtt") && Boolean(exportTimingBlocker)}
+                  onClick={() => prepareExportFile(format)}>
+                  <strong>{LIVE_EXPORT_LABELS[format].name}</strong><small>{LIVE_EXPORT_LABELS[format].description}</small>
+                </button>
+              ))}
+              {group.title === "Субтитры" && exportTimingBlocker && <p className="muted">{exportTimingBlocker}</p>}
+            </fieldset>
+          ))}
+        </section>
+      )}
+      {clearRequested && (
+        <>
+          <section className="live-transcript-card live-clear-card" aria-labelledby="live-clear-title" aria-busy={clearPending}>
+            <h2 id="live-clear-title">Очистка выбранной сессии</h2>
+            <p className="notice">Удалится текст этой сессии в текущей вкладке и сохранённых копиях.</p>
+            {running && <label className="live-keep-capture">
+              <input type="checkbox" checked={keepCaptureOpen} disabled={clearPending} onChange={(event) => setKeepCaptureOpen(event.target.checked)} />
+              <span>Оставить захват открытым</span>
+            </label>}
+            {error && <p className="error" role="alert">{error}</p>}
+          </section>
+          <footer className="workspace-action-bar live-focused-actions">
+            <button type="button" className="secondary" ref={clearBackRef} disabled={clearPending} onClick={() => { setError(""); setClearRequested(false); }}>Назад</button>
+            <button type="button" className="danger" disabled={clearPending || !actionableDraftText} onClick={() => void clearTranscript(running && !keepCaptureOpen)}>
+              {clearPending ? "Очищаем…" : "Очистить сессию"}
+            </button>
+          </footer>
+        </>
+      )}
 
+      <div className="live-workspace-content" hidden={focusedLiveView}>
       <details className="live-boundaries technical-details">
         <summary>Технические ограничения и восстановление</summary>
         <ul>
@@ -1721,14 +1871,45 @@ export function LiveTranscriptionPanel({
         </ul>
       </details>
       <footer className="workspace-action-bar live-actions">
-        {onOpenBatch && <button type="button" onClick={onOpenBatch}>Обычная транскрибация</button>}
-        <button className="primary" type="button" disabled={startDisabled} ref={startButtonRef} onClick={() => void start()}>
+        {running
+          ? <button type="button" onClick={openCaptionWindow}>Открыть окно субтитров</button>
+          : onOpenBatch && <button type="button" onClick={onOpenBatch}>Обычная транскрибация</button>}
+        <button className="primary" type="button" hidden={running} disabled={startDisabled} ref={startButtonRef} onClick={() => void start()}>
           Начать
         </button>
-        <button className="danger" ref={stopButtonRef} type="button" disabled={!running || clearPending} onClick={stop}>
+        <button className="danger" ref={stopButtonRef} type="button" hidden={!running} disabled={!running || clearPending} onClick={stop}>
           Остановить
         </button>
       </footer>
+      </div>
+      {savedSessionOpen && !exportFlow && !clearRequested && (
+        <footer className="workspace-action-bar live-focused-actions live-saved-actions">
+          <button type="button" className="secondary" onClick={() => { setSavedSessionOpen(false); setExportNotice(""); }}>К настройкам Live</button>
+          {exportSessionChoice}
+          <button type="button" className="secondary" disabled={!actionableDraftText} onClick={() => void copyTranscript()}>Копировать</button>
+          <button type="button" className="secondary" ref={clearTriggerRef} disabled={!actionableDraftText || clearPending || recoveryState === "loading"} onClick={openClearScreen}>Очистить сессию</button>
+          <button type="button" className="primary" disabled={!actionableDraftText || clearPending} onClick={openExportFlow}>Экспортировать</button>
+        </footer>
+      )}
+      {sourceUnavailable && !clearRequested && (
+        <footer className="workspace-action-bar live-focused-actions">
+          {actionableDraftText && <button type="button" className="secondary" onClick={() => {
+            setSourceError("");
+            setSavedSessionOpen(true);
+          }}>К сохранённому тексту</button>}
+          <button type="button" className="primary" onClick={() => setSourceError("")}>Выбрать источник</button>
+        </footer>
+      )}
+      {exportFlow && (
+        <footer className="workspace-action-bar live-focused-actions">
+          {exportFlow.file && <button type="button" className="secondary" onClick={() => { setExportFlow({ input: exportFlow.input }); setExportFlowError(""); }}>Выбрать другой формат</button>}
+          <button type="button" className="secondary" onClick={() => { setExportFlow(null); setExportFlowError(""); }}>К тексту</button>
+          {exportFlow.file && <button type="button" className="primary" onClick={() => {
+            const file = exportFlow.file;
+            if (file) downloadExportFile(file.blob, file.name);
+          }}>Скачать файл</button>}
+        </footer>
+      )}
     </section>
   );
 }

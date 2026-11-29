@@ -151,6 +151,32 @@ def test_companion_keeps_stop_visible_across_pairing_models_and_work(tmp_path, m
                 and x + widget.winfo_width() <= parent.winfo_width()
                 and y + widget.winfo_height() <= parent.winfo_height())
 
+    folder = tmp_path / "selected-model"
+    folder.mkdir()
+    monkeypatch.setattr("voiceops_companion.filedialog.askdirectory", lambda **_: str(folder))
+    checked = []
+    finished = threading.Event()
+    partially_downloaded = threading.Event()
+    finish_download = threading.Event()
+    downloads = []
+
+    def verify(ui, identity, candidate, chosen, *, managed_root=None):
+        checked.append(chosen)
+        assert finished.wait(timeout=4)
+        if len(checked) == 1:
+            raise WorkerError("local_model_file_invalid")
+        ui.events.put(("model-updated", (candidate.model, candidate.revision)))
+
+    def install(profile_id, selected_root, *, revision, repair, progress, check):
+        downloads.append((profile_id, selected_root, revision, repair))
+        progress(150_000_000, 600_000_000)
+        partially_downloaded.set()
+        assert finish_download.wait(timeout=4)
+        check()
+        return Path(selected_root)
+
+    monkeypatch.setattr(CompanionWindow, "save_model", verify)
+    monkeypatch.setattr("voiceops_companion.install_profile", install)
     sizes = ["440x375", "900x540"]
     window = tk.Tk()
     window.attributes("-alpha", 0.0)
@@ -182,6 +208,67 @@ def test_companion_keeps_stop_visible_across_pairing_models_and_work(tmp_path, m
             assert not companion.label_field.winfo_ismapped()
             assert visible_inside(companion.to_worker, window)
 
+        companion.import_model.invoke()
+        assert companion.view == "import"
+        assert companion.validate_import_button.instate(["disabled"])
+        companion.import_browse_button.invoke()
+        assert companion.import_directory.get() == str(folder.resolve())
+        assert not checked
+        for size in sizes:
+            window.geometry(size)
+            window.update()
+            assert visible_inside(companion.validate_import_button, window)
+            assert visible_inside(companion.stop_button, window)
+
+        companion.validate_import_button.invoke()
+        for size in sizes:
+            window.geometry(size)
+            window.update()
+            assert companion.view == "integrity"
+            assert companion.integrity_progress.winfo_ismapped()
+            assert str(companion.integrity_progress.cget("mode")) == "indeterminate"
+            assert visible_inside(companion.stop_button, window)
+            assert not companion.stop_button.instate(["disabled"])
+        finished.set()
+        companion.thread.join(timeout=4)
+        companion.pump()
+        assert companion.view == "import"
+        assert not companion.validate_import_button.instate(["disabled"])
+        assert companion.import_directory.get() == str(folder.resolve())
+        assert "SHA-256" in companion.status.get()
+        companion.validate_import_button.invoke()
+        companion.thread.join(timeout=4)
+        companion.pump()
+        assert companion.view == "models"
+        assert "Модель проверена" in companion.status.get()
+        assert checked == [folder.resolve(), folder.resolve()]
+
+        parakeet = next(choice for choice in companion.model_choices if choice[0] == "parakeet-tdt-v3-q8")
+        companion.download_model(parakeet, repair=True)
+        assert companion.view == "download"
+        assert companion.begin_download_button.instate(["disabled"])
+        companion.download_browse_button.invoke()
+        assert "доступно" in companion.download_disk.get()
+        assert not downloads
+        for size in sizes:
+            window.geometry(size)
+            window.update()
+            assert visible_inside(companion.begin_download_button, window)
+            assert visible_inside(companion.stop_button, window)
+        companion.begin_download_button.invoke()
+        assert partially_downloaded.wait(timeout=4)
+        companion.pump()
+        assert companion.view == "fetching"
+        assert companion.download_amount.get().endswith("· 25%")
+        assert float(companion.download_progress.cget("value")) == 25
+        assert visible_inside(companion.stop_button, window)
+        finish_download.set()
+        companion.thread.join(timeout=4)
+        companion.pump()
+        assert companion.view == "models"
+        assert "Целостность файлов подтверждена" in companion.status.get()
+        assert downloads == [("parakeet-tdt-v3-q8", str(folder.resolve()), parakeet[1].revision, True)]
+
         companion.to_worker.invoke()
         window.update()
         assert companion.view == "worker"
@@ -201,6 +288,8 @@ def test_companion_keeps_stop_visible_across_pairing_models_and_work(tmp_path, m
         companion.stop_button.invoke()
         assert companion.stop.is_set()
     finally:
+        finished.set()
+        finish_download.set()
         window.destroy()
 
 

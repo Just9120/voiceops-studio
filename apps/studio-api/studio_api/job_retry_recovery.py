@@ -381,6 +381,7 @@ def queue_retry(db, *, owner_user_id, job_id, now):
         if ready.reason == RetryReason.partial_provider_restart_available:
             delete_provider_part_checkpoints(db, job_id=job.id)
         suppress_obsolete_job_notification_intents(db, job_id=job.id, now=now)
+        job.history_hidden_at = None
         job.status=JobStatus.queued; job.finished_at=None; job.error_code=None; job.error_message=None; job.retry_not_before_at=None; job.automatic_retry_reason=None; job.terminal_dismissed_at=None; job.updated_at=now; invalidate_job_lease(job); db.flush()
         return RetryQueueResult(job=job, readiness=compute_explicit_retry_readiness(db, job, now=now), transitioned=True)
     return RetryQueueResult(job=job, readiness=ready, transitioned=False)
@@ -434,6 +435,7 @@ def schedule_automatic_retry_if_safe(db, *, job: TranscriptionJob, now: datetime
     job.retry_not_before_at = now + timedelta(seconds=delay)
     job.automatic_retry_reason = reason
     job.terminal_dismissed_at = None
+    job.history_hidden_at = None
     job.updated_at = now
     invalidate_job_lease(job)
     db.flush()

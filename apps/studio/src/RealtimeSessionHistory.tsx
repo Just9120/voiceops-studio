@@ -45,7 +45,7 @@ function merge(...groups: Summary[][]): Summary[] {
 
 export function RealtimeSessionHistory({ ownerUserId, projectId, disabled, currentDraft, refreshKey, onOpen }: {
   ownerUserId: string; projectId: string; disabled: boolean; currentDraft: RealtimeDraft | null;
-  refreshKey: number; onOpen: (draft: RealtimeDraft) => Promise<void>;
+  refreshKey: number; onOpen: (draft: RealtimeDraft, studioCopyConfirmed: boolean) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Summary[]>([]);
@@ -118,7 +118,7 @@ export function RealtimeSessionHistory({ ownerUserId, projectId, disabled, curre
       const selected = newestRealtimeDraft(local, server ?? null);
       if (!selected || selected.client_session_id !== id) throw new Error("live_session_unavailable");
       if (server === undefined) setNotice("Открыта локальная копия. Состояние копии Studio сейчас не подтверждено.");
-      await onOpen(selected);
+      await onOpen(selected, server?.client_session_id === id && server.revision === selected.revision);
     } catch {
       if (generation === epoch.current) setNotice("Не удалось открыть эту сессию. Текущий текст сохранён; повторите позже.");
     } finally { if (generation === epoch.current) setOpening(null); }

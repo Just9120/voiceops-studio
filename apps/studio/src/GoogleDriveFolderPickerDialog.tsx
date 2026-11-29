@@ -3,6 +3,7 @@ import {
   type KeyboardEvent,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -467,6 +468,7 @@ function GoogleDrivePickerDialog({
   const descriptionId = useId();
   const searchId = useId();
   const dialogRef = useRef<HTMLElement>(null);
+  const focusNewFolder = useRef(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const requestRef = useRef<AbortController | null>(null);
@@ -496,6 +498,15 @@ function GoogleDrivePickerDialog({
   >(null);
   const [error, setError] = useState("");
   const [searchError, setSearchError] = useState("");
+
+  useLayoutEffect(() => {
+    if (!focusNewFolder.current) return;
+    focusNewFolder.current = false;
+    const breadcrumb = dialogRef.current?.querySelector<HTMLElement>(".google-drive-folder-breadcrumbs");
+    if (!breadcrumb) return;
+    breadcrumb.scrollLeft = breadcrumb.scrollWidth;
+    breadcrumb.querySelector<HTMLElement>('[aria-current="page"]')?.focus({ preventScroll: true });
+  }, [path]);
 
   useEffect(() => {
     returnFocusRef.current = returnFocusTo ?? (
@@ -577,6 +588,7 @@ function GoogleDrivePickerDialog({
     requestRef.current = controller;
     const epoch = ++requestEpochRef.current;
     setCurrent(folder);
+    focusNewFolder.current = true;
     setPath(nextPath);
     setSearchInput("");
     setSearchTerm("");
@@ -585,9 +597,6 @@ function GoogleDrivePickerDialog({
     setBrowsePage(EMPTY_PAGE);
     setError("");
     setLoading(true);
-    window.requestAnimationFrame(() => {
-      dialogRef.current?.querySelector<HTMLButtonElement>(".google-drive-folder-breadcrumbs button:last-child")?.focus();
-    });
     void loadItemPage({
       parent: folder,
       mode,
@@ -911,18 +920,26 @@ function GoogleDrivePickerDialog({
         </header>
 
         <nav className="google-drive-folder-breadcrumbs" aria-label="Путь">
-          {path.map((folder, index) => (
-            <button
-              type="button"
-              key={`${folder.id}:${index}`}
-              className="secondary"
-              aria-current={index === path.length - 1 ? "page" : undefined}
-              disabled={index === path.length - 1 && !searchTerm}
-              onClick={() => visitFolder(folder, path.slice(0, index + 1))}
-            >
-              {folder.name}
-            </button>
-          ))}
+          {path.map((folder, index) => {
+            const isCurrent = index === path.length - 1;
+            const key = `${folder.id}:${index}`;
+            return isCurrent && !searchTerm ? (
+              <span key={key} className="google-drive-current-crumb" aria-current="page" tabIndex={-1} title={folder.name}>
+                {folder.name}
+              </span>
+            ) : (
+              <button
+                type="button"
+                key={key}
+                className="secondary"
+                aria-current={isCurrent ? "page" : undefined}
+                title={folder.name}
+                onClick={() => visitFolder(folder, path.slice(0, index + 1))}
+              >
+                <span>{folder.name}</span>
+              </button>
+            );
+          })}
         </nav>
 
         <div className="google-drive-picker-controls">

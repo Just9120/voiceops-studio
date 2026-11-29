@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, mutateWithCsrfRetry } from "./apiClient";
-import type { LocalExecutionDevice } from "./localExecutionContracts";
+import { ActionMenu } from "./ActionMenu";
+import { runBoundedRequest } from "./jobMutationRequest";
+import { localDeviceReady, PARAKEET_MODEL, type LocalExecutionDevice, type LocalTranscriptionSelection } from "./localExecutionContracts";
 
 type CatalogItem = {
   id: string; source_url: string; hub_revision: string | null; license: string | null;
@@ -51,8 +53,10 @@ function installedVersion(inventory: Inventory | null, studio: CatalogItem["stud
   return { model, revision, verified, probe: verified ? inventory.probes.find(item => item.model === model) ?? null : null };
 }
 
-export function LocalModelCatalog({ devices, csrf, onCsrf }: {
+export function LocalModelCatalog({ devices, csrf, onCsrf, onModelScreenChange, onUseModel }: {
   devices: LocalExecutionDevice[]; csrf: string; onCsrf: (value: string) => void;
+  onModelScreenChange?: (title: string | null) => void;
+  onUseModel?: (selection: LocalTranscriptionSelection) => void;
 }) {
   const [items, setItems] = useState<CatalogItem[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -70,7 +74,12 @@ export function LocalModelCatalog({ devices, csrf, onCsrf }: {
   const [installPending, setInstallPending] = useState(false);
   const [installStatus, setInstallStatus] = useState("");
   const [appliedQuery, setAppliedQuery] = useState<CatalogQuery | null>(null);
+  const [selectedModel, setSelectedModel] = useState<{ id: string; versions: boolean } | null>(null);
+  const selectedDevice = devices.find(row => row.id === device && row.revoked_at === null);
   const busy = useRef(false);
+  const installing = useRef(false);
+  const detailReturnFocus = useRef<HTMLElement | null>(null);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
   const parameters = new URLSearchParams({
     search: search.trim(), language, sort, supported: String(supported || speakers || timestamps || compatible),
   }).toString();
@@ -78,19 +87,46 @@ export function LocalModelCatalog({ devices, csrf, onCsrf }: {
     key: JSON.stringify([parameters, supported, speakers, timestamps, compatible]) };
   const queryChanged = appliedQuery !== null && appliedQuery.key !== draftQuery.key;
   async function requestInstall(profile: NonNullable<CatalogItem["studio"]>) {
-    if (!device || installPending) return;
+    if (!selectedDevice || installing.current) return;
+    installing.current = true;
     setInstallPending(true); setInstallStatus("");
     try {
-      await mutateWithCsrfRetry(`/local-execution/devices/${device}/model-install`, csrf, onCsrf, {
-        method: "POST", body: JSON.stringify({ model: profile.model, revision: profile.revision }),
-      });
+      const result = await runBoundedRequest(signal => mutateWithCsrfRetry<{ pending: boolean }>(
+        `/local-execution/devices/${selectedDevice.id}/model-install`, csrf, onCsrf,
+        { method: "POST", body: JSON.stringify({ model: profile.model, revision: profile.revision }), signal },
+      ));
+      if (result.status === "timed_out") {
+        setInstallStatus("Studio не получила ответ. Проверьте Companion перед повтором запроса.");
+        return;
+      }
+      if (result.value?.pending !== true) throw new Error("model_install_unconfirmed");
       setInstallStatus("Запрос передан. Откройте локальное приложение на выбранном ПК, подтвердите установку и укажите диск.");
     } catch {
       setInstallStatus("Установка не запрошена. Проверьте подключение компьютера и повторите.");
     } finally {
+      installing.current = false;
       setInstallPending(false);
     }
   }
+  function openModel(item: CatalogItem, versions = false) {
+    if (!item.studio) return;
+    detailReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSelectedModel({ id: item.id, versions });
+    onModelScreenChange?.(item.studio.name);
+  }
+  function closeModel() {
+    setSelectedModel(null);
+    onModelScreenChange?.(null);
+  }
+  useEffect(() => {
+    if (selectedModel) {
+      if (!onModelScreenChange) detailHeading.current?.focus();
+    } else {
+      const trigger = detailReturnFocus.current;
+      detailReturnFocus.current = null;
+      if (trigger?.isConnected) trigger.focus();
+    }
+  }, [selectedModel, onModelScreenChange]);
   useEffect(() => {
     if (!device) return;
     const controller = new AbortController();
@@ -128,10 +164,20 @@ export function LocalModelCatalog({ devices, csrf, onCsrf }: {
   const visible = items?.filter(item => (!appliedQuery?.supported || item.studio)
     && (!appliedQuery?.speakers || item.studio?.diarization) && (!appliedQuery?.timestamps || item.studio?.word_timestamps)
     && (!appliedQuery?.compatible || suitability(item, inventory).startsWith("Подходит")));
-  return <details className="local-model-catalog">
-    <summary>Каталог локальных речевых моделей</summary>
+  const detailsItem = selectedModel && items?.find(item => item.id === selectedModel.id);
+  const profile = detailsItem && detailsItem.studio;
+  const selectedVersion = profile ? installedVersion(inventory, profile) : undefined;
+  const knownVersions = profile && inventory?.model_versions?.filter(row => row.model === profile.model);
+  const readyVersion = profile && selectedDevice && selectedVersion?.verified &&
+    localDeviceReady(selectedDevice) && selectedDevice.model === profile.model &&
+    selectedDevice.model_revision === profile.revision;
+  return <details className="local-model-catalog" data-model-focused={Boolean(profile) || undefined}>
+    <summary hidden={Boolean(profile)}>Каталог локальных речевых моделей</summary>
+    <div hidden={Boolean(profile)}>
     <p>Поиск по всем моделям распознавания речи Hugging Face. Запуск в Studio доступен для поддерживаемых профилей.</p>
-    <label>Компьютер для подбора<select value={device} onChange={event => { setDevice(event.target.value); setInventory(null); }}>
+    <label>Компьютер для подбора<select value={device} disabled={installPending} onChange={event => {
+      setDevice(event.target.value); setInventory(null); setInstallStatus("");
+    }}>
       <option value="">Без подбора под ПК</option>
       {devices.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
     </select></label>
@@ -168,7 +214,16 @@ export function LocalModelCatalog({ devices, csrf, onCsrf }: {
       const installationLabel = !inventory ? "нет данных" : version?.verified ? "файлы проверены"
         : version ? "файлы обнаружены, проверка не подтверждена" : "не подтверждена";
       return <li key={item.id}>
-      <p><a href={item.source_url} target="_blank" rel="noreferrer">{item.studio?.name ?? item.id}</a></p>
+      {item.studio ? <div className="model-card-actions">
+        <button type="button" onClick={() => openModel(item)}>{item.studio.name}</button>
+        <ActionMenu label={`Действия модели: ${item.studio.name}`} title={item.studio.name} items={[
+          ...(selectedDevice && version && !version.verified ? [{
+            id: "restore", label: item.studio.model === PARAKEET_MODEL ? "Восстановить Parakeet" : "Восстановить модель",
+            disabled: installPending, onSelect: () => { if (item.studio) void requestInstall(item.studio); },
+          }] : []),
+          { id: "versions", label: "Управление версиями", onSelect: () => openModel(item, true) },
+        ]} />
+      </div> : <p><a href={item.source_url} target="_blank" rel="noreferrer">{item.id}</a></p>}
       <p>{item.studio ? "Есть профиль Studio" : "Запуск в Studio пока не поддерживается"}</p>
       {item.studio && <p>Совместимость: {suitability(item, inventory)}. Установка: {installationLabel}.</p>}
       {otherVersions.length > 0 && <p>Другие версии на ПК: {otherVersions.map(value =>
@@ -177,7 +232,7 @@ export function LocalModelCatalog({ devices, csrf, onCsrf }: {
         ? "Nemotron требует больше ресурсов и поддерживает разделение спикеров."
         : "Parakeet занимает меньше места. Этот профиль без разделения спикеров."}</p>}
       {probe && <p>Проба с холодным запуском: {probe.audio_seconds.toFixed(1)} с записи за {probe.elapsed_seconds.toFixed(1)} с.</p>}
-      {item.studio && device && !version?.verified && <button type="button"
+      {item.studio && selectedDevice && !version?.verified && <button type="button"
         disabled={installPending} onClick={() => { if (item.studio) void requestInstall(item.studio); }}>Установить на выбранном ПК</button>}
       <p>Языки {((item.studio?.languages ?? item.languages).join(", ")) || "не указаны"} · Лицензия {item.license ?? "не указана"}</p>
       <p>Доступ на Hugging Face: {item.access === "public" ? "открытый"
@@ -193,5 +248,44 @@ export function LocalModelCatalog({ devices, csrf, onCsrf }: {
     </li>;
     })}</ul>}
     {next && <button type="button" disabled={pending || queryChanged} onClick={() => void load(next)}>Показать ещё модели</button>}
+    </div>
+    {profile && selectedModel && <section className="model-profile-view" aria-label={profile.name}>
+      {!onModelScreenChange && <h3 tabIndex={-1} ref={detailHeading}>{profile.name}</h3>}
+      <section className="card model-profile-card" aria-label="Совместимость">
+        <h2>Совместимость</h2>
+        <dl className="companion-file-details">
+          <div><dt>Компьютер</dt><dd>{selectedDevice?.label ?? "Не выбран"}</dd></div>
+          <div><dt>Версия</dt><dd><code>{profile.revision.slice(0, 12)}</code> · {selectedVersion?.verified ? "Файлы проверены" : "Проверка файлов не подтверждена"}</dd></div>
+          <div><dt>Хранилище</dt><dd>{inventory?.disk_free_bytes == null ? "Нет данных о свободном месте" : `Доступно ${gib(inventory.disk_free_bytes)}`}</dd></div>
+          <div><dt>Метрики пробы</dt><dd>{selectedVersion?.probe
+            ? `${selectedVersion.probe.audio_seconds.toFixed(1)} с аудио за ${selectedVersion.probe.elapsed_seconds.toFixed(1)} с`
+            : "Проба скорости ещё не подтверждена"}</dd></div>
+        </dl>
+        <button type="button" aria-expanded={selectedModel.versions}
+          onClick={() => setSelectedModel({ id: selectedModel.id, versions: !selectedModel.versions })}>Управлять моделями</button>
+        {selectedModel.versions && <section className="model-profile-versions" aria-label="Управление версиями">
+          <h3>Версии на выбранном ПК</h3>
+          {knownVersions?.length ? <ul>{knownVersions.map(row => <li key={row.revision}>
+            <code>{row.revision.slice(0, 12)}</code> · {row.verified ? "Файлы проверены" : "Проверка файлов не подтверждена"}
+            {selectedDevice?.model === profile.model && selectedDevice.model_revision === row.revision ? " · Выбрана в Companion" : ""}
+          </li>)}</ul> : <p>{selectedVersion ? "Компьютер сообщил только о текущем профиле." : "Компьютер ещё не сообщил об установленных версиях этой модели."}</p>}
+          <p>Выбор активной версии и удаление выполняются в Companion на этом компьютере.</p>
+          <a href={detailsItem.source_url} target="_blank" rel="noopener noreferrer">Открыть модель на Hugging Face</a>
+          {selectedDevice && !selectedVersion?.verified && <button type="button" disabled={installPending}
+            onClick={() => void requestInstall(profile)}>{selectedVersion ? "Восстановить модель" : "Установить на выбранном ПК"}</button>}
+        </section>}
+        {installStatus && <p role="status">{installStatus}</p>}
+        {onUseModel && !readyVersion && <p className="muted">Выберите эту версию в Companion и дождитесь статуса «Готов к работе».</p>}
+      </section>
+      <footer className="workspace-action-bar">
+        <button type="button" onClick={closeModel}>К каталогу</button>
+        {onUseModel && <button type="button" className="primary" disabled={!readyVersion}
+          onClick={() => {
+            if (readyVersion && selectedDevice && localDeviceReady(selectedDevice)) {
+              onUseModel({ deviceId: selectedDevice.id, model: profile.model, revision: profile.revision });
+            }
+          }}>Использовать в транскрипции</button>}
+      </footer>
+    </section>}
   </details>;
 }

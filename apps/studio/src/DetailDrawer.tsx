@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { lockDocumentScroll } from "./documentScrollLock";
 
-export function DetailDrawer({ title, actions, children, onClose }: { title: string; actions?: ReactNode; children: ReactNode; onClose: () => void }) {
+export function DetailDrawer({ title, actions, children, onClose, layout }: { title: string; actions?: ReactNode; children: ReactNode; onClose: () => void; layout?: "speaker-markup" }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -20,7 +20,7 @@ export function DetailDrawer({ title, actions, children, onClose }: { title: str
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
   }, []);
-  return createPortal(<dialog ref={dialog} className="detail-drawer" aria-labelledby={titleId} data-studio-scroll-lock-allow
+  return createPortal(<dialog ref={dialog} className="detail-drawer" aria-labelledby={titleId} data-layout={layout} data-studio-scroll-lock-allow
     onCancel={(event) => { event.preventDefault(); onClose(); }}
     onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
     <header><h2 id={titleId}>{title}</h2><button type="button" onClick={onClose}>Закрыть детали</button></header>

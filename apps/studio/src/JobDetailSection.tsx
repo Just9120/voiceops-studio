@@ -27,7 +27,7 @@ export function JobDetailSection({
   job: TranscriptionJob;
   outputs: JobOutputsResponse | null;
   retry: JobRetryState | undefined;
-  onRetry: (jobId: string) => void | Promise<void>;
+  onRetry: (jobId: string, trigger: HTMLButtonElement) => void;
 }) {
   const unavailable = retryUnavailableLabel(retry?.data?.reason);
   const partialResume = isPartialProviderResume(retry?.data);
@@ -115,7 +115,7 @@ export function JobDetailSection({
               </section> : partialResume && <p className="muted">Точные интервалы старой задачи не сохранены. Продолжение использует подтверждённые готовые части.</p>}
               <button
                 type="button"
-                onClick={() => void onRetry(job.id)}
+                onClick={(event) => onRetry(job.id, event.currentTarget)}
                 disabled={retry.posting}
                 aria-busy={retry.posting}
               >
