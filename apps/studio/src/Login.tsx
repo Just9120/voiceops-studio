@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./apiClient";
 import { PublicInfoLinks } from "./PublicInfoLinks";
+import { StudioLoginShell } from "./StudioLoginShell";
 import {
   parseAuthenticatedLoginResponse,
   parseBootstrapStatusResponse,
@@ -155,7 +156,9 @@ export function Login({
           (reason === "second_factor_invalid" || detail === "Не удалось подтвердить вход")
         ) {
           setSecondFactorRequired(true);
-          setError("Неверный одноразовый или резервный код.");
+          setError(recoveryCode
+            ? "Резервный код не принят. Введите другой код."
+            : "Код не принят. Введите актуальный код из приложения.");
           return;
         }
         setRateLimited(failure instanceof ApiError && failure.status === 429);
@@ -176,36 +179,36 @@ export function Login({
 
   if (bootstrap === "checking")
     return (
-      <main className="auth">
-        <section className="card" role="status">
+      <StudioLoginShell>
+        <section className="card studio-login-card" role="status">
           Проверяем готовность входа…
         </section>
-      </main>
+      </StudioLoginShell>
     );
 
   if (bootstrap === "error")
     return (
-      <main className="auth">
-        <section className="card">
+      <StudioLoginShell>
+        <section className="card studio-login-card">
           <p className="error" role="alert">{error}</p>
           <button type="button" className="primary" onClick={checkBootstrap}>
             Повторить
           </button>
         </section>
-      </main>
+      </StudioLoginShell>
     );
 
   if (bootstrap === "required")
     return (
-      <main className="auth">
-        <section className="card">
+      <StudioLoginShell>
+        <section className="card studio-login-card">
           <h1>Требуется первичная настройка</h1>
           <p className="notice">
             Публичной формы администратора нет. Обратитесь к оператору, чтобы
             выполнить bootstrap-admin команду на сервере.
           </p>
         </section>
-      </main>
+      </StudioLoginShell>
     );
 
   const title = recoveryInfo ? "Восстановление доступа"
@@ -217,13 +220,7 @@ export function Login({
       : "Введите данные личного аккаунта.";
 
   return (
-    <main className="studio-login">
-      <header className="studio-login-top">
-        <img src="/icons/voiceops-brand.svg" width="32" height="32" alt="" />
-        <strong>VoiceOps Studio</strong>
-        <span className="app-personal-badge">Личный аккаунт</span>
-      </header>
-      <div className="studio-login-workspace">
+    <StudioLoginShell>
         <div className="workspace-heading">
           <h1 className="page-title">{title}</h1>
           <p>{intro}</p>
@@ -297,7 +294,6 @@ export function Login({
             )}
           </form>
         )}
-      </div>
-    </main>
+    </StudioLoginShell>
   );
 }

@@ -640,7 +640,11 @@ function GoogleDrivePickerDialog({
 
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const term = searchInput.trim().slice(0, 256);
+    search(searchInput);
+  };
+
+  const search = (value: string) => {
+    const term = value.trim().slice(0, 256);
     if (!term) {
       clearSearch();
       return;
@@ -1002,8 +1006,11 @@ function GoogleDrivePickerDialog({
             </p>
           )}
           {!searchTerm && error && <p role="alert">{error}</p>}
-          {searchTerm && searchError && <p role="alert">{searchError}</p>}
-          {!activeLoading && !hasVisibleItems && (
+          {searchTerm && searchError && <div className="notice">
+            <p role="alert">{searchError}</p>
+            <button type="button" onClick={() => search(searchTerm)}>Повторить поиск</button>
+          </div>}
+          {!activeLoading && !hasVisibleItems && !(searchTerm ? searchError : error) && (
             <p className="notice">
               {searchTerm
                 ? "Ничего не найдено. Проверьте начало названия."

@@ -441,6 +441,9 @@ export function DirectDriveUploadPanel({
           <strong>{current ? statusLabel(current) : "Состояние загрузки"}</strong>
           {current ? `: ${current.file.name}` : ""}
         </p>
+        {!busy && aggregate.completed > 0 && items.some((item) => item.status === "failed") && (
+          <p className="notice">Загрузка завершилась частично. Можно повторить загрузку файлов, сохранение которых не подтверждено.</p>
+        )}
         <progress
           aria-label="Общий прогресс прямой загрузки в Google Drive"
           max="100"

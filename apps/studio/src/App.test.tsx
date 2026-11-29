@@ -4869,25 +4869,22 @@ describe("Studio PWA", () => {
   });
 
   it("explains and confirms credential disable and permanent deletion", async () => {
-    const confirm = vi.mocked(window.confirm);
-    confirm.mockReturnValue(false);
     renderApp();
     await openSettingsSection("Подключения");
 
     expect(
       await screen.findByText(/Отключение запрещает использовать ключ/),
     ).toBeInTheDocument();
-    await clickCredentialAction("Отключить");
-    expect(confirm).toHaveBeenLastCalledWith(
-      "Отключить ключ «Primary STT»? Он станет недоступен для новых и выполняющихся задач, но история версий сохранится.",
-    );
+    await clickCredentialAction("Отключить", false);
+    const revokeDialog = await screen.findByRole("dialog", { name: "Отключить ключ «Primary STT»?" });
+    expect(revokeDialog).toHaveTextContent("История версий сохранится.");
     expect(
       (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.some(
         ([url]) => url === "/api/credentials/cred-active/revoke",
       ),
     ).toBe(false);
 
-    confirm.mockReturnValue(true);
+    await userEvent.click(within(revokeDialog).getByRole("button", { name: "Отмена" }));
     await clickCredentialAction("Отключить");
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
@@ -4896,11 +4893,9 @@ describe("Studio PWA", () => {
       ),
     );
 
-    confirm.mockReturnValue(false);
-    await clickCredentialAction("Удалить навсегда");
-    expect(confirm).toHaveBeenLastCalledWith(
-      "Удалить ключ «Primary STT» навсегда? Все сохранённые значения будут стёрты без возможности восстановления.",
-    );
+    await clickCredentialAction("Удалить навсегда", false);
+    const deleteDialog = await screen.findByRole("dialog", { name: "Удалить ключ «Primary STT» навсегда?" });
+    expect(deleteDialog).toHaveTextContent("Все сохранённые значения будут стёрты без возможности восстановления.");
     expect(
       (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.some(
         ([url, init]) =>
@@ -4908,8 +4903,7 @@ describe("Studio PWA", () => {
       ),
     ).toBe(false);
 
-    confirm.mockReturnValue(true);
-    await clickCredentialAction("Удалить навсегда");
+    await userEvent.click(within(deleteDialog).getByRole("button", { name: "Удалить навсегда" }));
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
         "/api/credentials/cred-active",
@@ -4935,7 +4929,9 @@ describe("Studio PWA", () => {
     renderApp();
     await openSettingsSection("Подключения");
     await userEvent.click(await screen.findByRole("button", { name: "Добавить ключ" }));
-    await userEvent.selectOptions(screen.getByLabelText("Провайдер"), provider);
+    await userEvent.click(screen.getByRole("button", { name: "Провайдер" }));
+    const providerLabel = { tbank: "Т-Банк VoiceKit", mistral: "Mistral Voxtral", gemini: "Google Gemini Transcribe" }[provider];
+    await userEvent.click(await screen.findByRole("button", { name: providerLabel, exact: true }));
     await userEvent.type(screen.getByPlaceholderText("Метка"), "Synthetic new provider");
     const secret = "synthetic-sensitive-value";
     if (provider === "tbank") await userEvent.type(screen.getByLabelText("API_KEY VoiceKit"), "synthetic-public-id");
@@ -11603,7 +11599,7 @@ describe("Studio PWA", () => {
     expect(
       screen.queryByRole("heading", { name: "Вход в VoiceOps Studio" }),
     ).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await userEvent.click(screen.getByRole("button", { name: "Повторить проверку" }));
     await waitForPlatformOverview();
   });
 
@@ -11672,7 +11668,7 @@ describe("Studio PWA", () => {
         screen.queryByRole("heading", { name: "Вход в VoiceOps Studio" }),
       ).not.toBeInTheDocument();
 
-      await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+      await userEvent.click(screen.getByRole("button", { name: "Повторить проверку" }));
       await waitFor(() => expect(csrfSignals).toHaveLength(1));
       expect(csrfSignals[0]).toBe(secondAttemptSessionSignal);
       expect(csrfSignals[0]?.aborted).toBe(true);
@@ -11680,7 +11676,7 @@ describe("Studio PWA", () => {
         "Не удалось проверить сессию",
       );
 
-      await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+      await userEvent.click(screen.getByRole("button", { name: "Повторить проверку" }));
       await waitForPlatformOverview();
       expect(sessionReads).toBe(3);
       expect(csrfReads).toBe(2);
@@ -11736,7 +11732,7 @@ describe("Studio PWA", () => {
       screen.queryByRole("heading", { name: "Вход в VoiceOps Studio" }),
     ).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await userEvent.click(screen.getByRole("button", { name: "Повторить проверку" }));
     await waitFor(() => expect(csrfReads).toBe(1));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Не удалось проверить сессию",
@@ -11745,7 +11741,7 @@ describe("Studio PWA", () => {
     expect(document.body.textContent).not.toContain("raw-csrf-secret");
     expect(document.body.textContent).not.toContain("other@example.com");
 
-    await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await userEvent.click(screen.getByRole("button", { name: "Повторить проверку" }));
     await waitForPlatformOverview();
     expect(sessionReads).toBe(3);
     expect(csrfReads).toBe(2);
@@ -16791,7 +16787,11 @@ describe("Settings DEBUG session controls", () => {
   });
 });
 
-async function clickCredentialAction(label: string) {
+async function clickCredentialAction(label: string, confirm = true) {
   await userEvent.click(await screen.findByRole("button", { name: "Другие действия с ключом Primary STT" }));
   await userEvent.click(screen.getByRole("menuitem", { name: label }));
+  if (confirm) {
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: label }));
+  }
 }

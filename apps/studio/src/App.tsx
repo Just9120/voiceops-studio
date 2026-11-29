@@ -14,6 +14,7 @@ import {
   FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   useState,
@@ -102,6 +103,8 @@ import {
 } from "./SourcesPanel";
 import { JobCard } from "./JobCard";
 import { Login } from "./Login";
+import { StudioLoginShell } from "./StudioLoginShell";
+import { ConfirmClearDialog } from "./ConfirmClearDialog";
 import { PasswordResetPanel } from "./PasswordResetPanel";
 import {
   parseAuthenticatedSessionResponse,
@@ -1427,13 +1430,6 @@ async function readAfterJobMutationTimeout<T>(
     return null;
   }
 }
-function safeConfirm(message: string) {
-  try {
-    return window.confirm(message) === true;
-  } catch {
-    return false;
-  }
-}
 function navigateTabList<T extends string>(
   event: ReactKeyboardEvent<HTMLButtonElement>,
   values: readonly T[],
@@ -1478,6 +1474,15 @@ type JobMutationNotice = {
   tone: "notice" | "error";
 };
 type CredentialMutationKind = "create" | "replace" | "revoke" | "delete";
+const credentialProviderOptions = ["elevenlabs", "yandex", "tbank", "mistral", "gemini", "openai"] as const;
+const credentialProviderLabels: Record<Credential["provider"], string> = {
+  elevenlabs: "ElevenLabs",
+  yandex: "Yandex SpeechKit",
+  tbank: "Т-Банк VoiceKit",
+  mistral: "Mistral Voxtral",
+  gemini: "Google Gemini Transcribe",
+  openai: "OpenAI — только хранение",
+};
 type CredentialMutationOperation = {
   kind: CredentialMutationKind;
   credentialId: string | null;
@@ -7585,9 +7590,12 @@ function ProjectsPage({
         </h1>
         <p>{currentReview?.description ?? currentMaintenanceScreen?.description ?? currentBatchReview?.description ?? currentLiveScreen?.description ?? section.intro}</p>
       </header>
-      {loading && <p role="status">Подготавливаем транскрибации…</p>}
+      {loading && <div className="card" role="status" aria-busy="true">
+        <p>Подготавливаем транскрибации…</p>
+      </div>}
       {error && (
-        <div className="error" role="alert">
+        <div className="card error" role="alert">
+          <h2>Не удалось открыть транскрибации</h2>
           <p>{error}</p>
           <button type="button" onClick={load}>
             Повторить
@@ -8410,6 +8418,14 @@ function SettingsPage({
   const [accentMessage, setAccentMessage] = useState("");
   const accentMutationPendingRef = useRef(false);
   const [createCredentialOpen, setCreateCredentialOpen] = useState(false);
+  const [credentialProviderPickerOpen, setCredentialProviderPickerOpen] = useState(false);
+  const [credentialConfirmation, setCredentialConfirmation] = useState<{
+    kind: "revoke" | "delete"; credential: Credential;
+  } | null>(null);
+  const addCredentialButton = useRef<HTMLButtonElement>(null);
+  const credentialProviderButton = useRef<HTMLButtonElement>(null);
+  const credentialActionTrigger = useRef<HTMLElement | null>(null);
+  const returnCredentialFocus = useRef<"provider" | "action" | null>(null);
   const [createCredentialProvider, setCreateCredentialProvider] =
     useState<Credential["provider"]>("elevenlabs");
   const [replacingCredentialId, setReplacingCredentialId] = useState<
@@ -9217,8 +9233,76 @@ function SettingsPage({
     credentialMutations.find(
       (operation) => operation.credentialId === credentialId,
     ) ?? null;
-  const credentialsUnavailable = credentialsLoading || Boolean(credentialsMessage);  return (
-    <section className="card wide settings-detail">
+  const credentialsUnavailable = credentialsLoading || Boolean(credentialsMessage);
+  const credentialScreenOpen = section === "connections" && (credentialProviderPickerOpen || credentialConfirmation !== null);
+  useLayoutEffect(() => {
+    if (credentialScreenOpen || returnCredentialFocus.current === null) return;
+    if (returnCredentialFocus.current === "provider") {
+      credentialProviderButton.current?.focus();
+    } else {
+      const trigger = credentialActionTrigger.current;
+      if (trigger?.isConnected && !trigger.matches(":disabled")) trigger.focus();
+      else addCredentialButton.current?.focus();
+    }
+    returnCredentialFocus.current = null;
+  }, [credentialScreenOpen]);
+  function closeCredentialProviderPicker() {
+    returnCredentialFocus.current = "provider";
+    setCredentialProviderPickerOpen(false);
+  }
+  function confirmCredentialAction(kind: "revoke" | "delete", credential: Credential) {
+    credentialActionTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setCredentialConfirmation({ kind, credential });
+  }
+  function closeCredentialConfirmation() {
+    returnCredentialFocus.current = "action";
+    setCredentialConfirmation(null);
+  }
+  return <>
+    {credentialScreenOpen && <section className="credential-workspace">
+      <header className="workspace-heading">
+        <h1 className="page-title">Ключи провайдеров</h1>
+        <p>Ключи недоступны для просмотра целиком.</p>
+      </header>
+      {credentialProviderPickerOpen && <section className="card credential-provider-panel" aria-labelledby="credential-provider-title">
+        <h2 id="credential-provider-title">Провайдер</h2>
+        <p>Выберите сервис для нового ключа.</p>
+        <div className="credential-provider-options" onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            closeCredentialProviderPicker();
+          }
+        }}>
+          {credentialProviderOptions.map((id) => (
+            <button key={id} type="button" aria-pressed={createCredentialProvider === id}
+              ref={id === createCredentialProvider ? (node) => node?.focus() : undefined}
+              onClick={() => { setCreateCredentialProvider(id); closeCredentialProviderPicker(); }}>
+              {credentialProviderLabels[id]}
+              {createCredentialProvider === id && <span aria-hidden="true">✓ Выбрано</span>}
+            </button>
+          ))}
+          <button type="button" onClick={closeCredentialProviderPicker}>Отмена</button>
+        </div>
+      </section>}
+      {credentialConfirmation && <ConfirmClearDialog inPage
+        title={credentialConfirmation.kind === "delete"
+          ? `Удалить ключ «${credentialConfirmation.credential.label}» навсегда?`
+          : `Отключить ключ «${credentialConfirmation.credential.label}»?`}
+        description={credentialConfirmation.kind === "delete"
+          ? "Все сохранённые значения будут стёрты без возможности восстановления."
+          : "Ключ станет недоступен для новых и выполняющихся задач. История версий сохранится."}
+        confirmLabel={credentialConfirmation.kind === "delete" ? "Удалить навсегда" : "Отключить"}
+        cancelLabel="Отмена"
+        pendingLabel="Сохраняем…"
+        pending={credentialMutationFor(credentialConfirmation.credential.id) !== null}
+        onConfirm={() => {
+          const { kind, credential } = credentialConfirmation;
+          void mutateCredential(kind, credential).finally(closeCredentialConfirmation);
+        }}
+        onCancel={closeCredentialConfirmation}
+      />}
+    </section>}
+    <section className="card wide settings-detail" hidden={credentialScreenOpen}>
       <header className="workspace-heading">
         <h1 className="page-title">Настройки</h1>
       </header>
@@ -9461,6 +9545,7 @@ function SettingsPage({
           )}
           <button
             type="button"
+            ref={addCredentialButton}
             aria-expanded={createCredentialOpen}
             aria-busy={createCredentialPending || undefined}
             disabled={createCredentialPending || credentialsUnavailable}
@@ -9475,26 +9560,17 @@ function SettingsPage({
               autoComplete="off"
               aria-busy={createCredentialPending || undefined}
             >
-              <select
-                name="provider"
-                aria-label="Провайдер"
-                value={createCredentialProvider}
-                onChange={(event) =>
-                  setCreateCredentialProvider(
-                    event.target.value as Credential["provider"],
-                  )
-                }
+              <input type="hidden" name="provider" value={createCredentialProvider} />
+              <button ref={credentialProviderButton} type="button" aria-label="Провайдер"
                 disabled={createCredentialPending}
-              >
-                <option value="elevenlabs">ElevenLabs</option>
-                <option value="yandex">Yandex SpeechKit</option>
-                <option value="tbank">Т-Банк VoiceKit</option>
-                <option value="mistral">Mistral Voxtral</option>
-                <option value="gemini">Google Gemini Transcribe</option>
-                <option value="openai">
-                  OpenAI — только хранение, не для текущей транскрибации
-                </option>
-              </select>
+                onClick={() => setCredentialProviderPickerOpen(true)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    setCredentialProviderPickerOpen(true);
+                  }
+                }}>{credentialProviderLabels[createCredentialProvider]}</button>
+              <div key={createCredentialProvider} className="credential-provider-fields">
               {createCredentialProvider === "tbank" && <><p className="muted">Укажите пару API_KEY и SECRET_KEY из кабинета VoiceKit. Оба значения будут зашифрованы вместе.</p><label>API_KEY VoiceKit<input name="tbank_api_key" type="password" autoComplete="new-password" spellCheck={false} disabled={createCredentialPending} required /></label></>}
               {createCredentialProvider === "gemini" && <p className="muted">Нужен отдельный Gemini API key. Ключ Google Picker или подключение Drive не подходят. Подписка на Gemini сама по себе не подтверждает доступ к платному API.</p>}
               {createCredentialProvider === "yandex" && (
@@ -9525,6 +9601,7 @@ function SettingsPage({
                 disabled={createCredentialPending}
                 required
               /></label>
+              </div>
               <button className="primary" disabled={createCredentialPending}>
                 {createCredentialPending ? "Создаём…" : "Создать"}
               </button>
@@ -9579,12 +9656,8 @@ function SettingsPage({
                     </button>
                     <ActionMenu label={`Другие действия с ключом ${credential.label}`} disabled={mutationPending || credentialsUnavailable}
                       items={[
-                        { id: "revoke", label: "Отключить", onSelect: () => {
-                          if (safeConfirm(`Отключить ключ «${credential.label}»? Он станет недоступен для новых и выполняющихся задач, но история версий сохранится.`)) void mutateCredential("revoke", credential);
-                        } },
-                        { id: "delete", label: "Удалить навсегда", danger: true, onSelect: () => {
-                          if (safeConfirm(`Удалить ключ «${credential.label}» навсегда? Все сохранённые значения будут стёрты без возможности восстановления.`)) void mutateCredential("delete", credential);
-                        } },
+                        { id: "revoke", label: "Отключить", onSelect: () => confirmCredentialAction("revoke", credential) },
+                        { id: "delete", label: "Удалить навсегда", danger: true, onSelect: () => confirmCredentialAction("delete", credential) },
                       ]} />
                     {mutationPending && <span role="status">Сохраняем изменение ключа…</span>}
                   </div>
@@ -9807,7 +9880,7 @@ function SettingsPage({
         </div>
       )}
     </section>
-  );
+  </>;
 }
 
 function DiagnosticsSettings({
@@ -11182,22 +11255,25 @@ function PlatformShell() {
   }, [session.user?.accent_color]);
   if (session.status === "checking")
     return (
-      <main className="auth">
-        <section className="card">
+      <StudioLoginShell>
+        <section className="card studio-login-card">
           <p role="status">Проверяем сессию…</p>
         </section>
-      </main>
+      </StudioLoginShell>
     );
   if (session.status === "error")
     return (
-      <main className="auth">
-        <section className="card">
+      <StudioLoginShell>
+        <div className="workspace-heading">
+          <h1 className="page-title">Не удалось проверить сессию</h1>
+        </div>
+        <section className="card studio-login-card">
           <p className="error" role="alert">{session.error}</p>
           <button type="button" className="primary" onClick={checkSession}>
-            Повторить
+            Повторить проверку
           </button>
         </section>
-      </main>
+      </StudioLoginShell>
     );
   if (session.status === "anonymous" || !session.user)
     return (

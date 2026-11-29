@@ -1,4 +1,5 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { ConfirmClearDialog } from "./ConfirmClearDialog";
 import { mutateWithCsrfRetry } from "./apiClient";
 import {
   requestSttDictionaries,
@@ -49,6 +50,9 @@ export function SttDictionariesPanel({ csrf, onCsrf }: Props) {
   const [name, setName] = useState("");
   const [entries, setEntries] = useState("");
   const [pending, setPending] = useState(false);
+  const [deleteCandidate, setDeleteCandidate] = useState<SttDictionary | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const addButton = useRef<HTMLButtonElement>(null);
 
   async function load() {
     setState("loading");
@@ -117,7 +121,8 @@ export function SttDictionariesPanel({ csrf, onCsrf }: Props) {
   }
 
   async function remove(dictionary: SttDictionary) {
-    if (pending || !window.confirm(`Удалить словарь «${dictionary.name}»?`)) return;
+    if (pending) return;
+    setDeleteError("");
     setPending(true);
     setMessage("");
     try {
@@ -129,9 +134,10 @@ export function SttDictionariesPanel({ csrf, onCsrf }: Props) {
       );
       if (editorId === dictionary.id) closeEditor();
       await load();
+      setDeleteCandidate(null);
       setMessage("Словарь удалён.");
     } catch {
-      setMessage("Не удалось удалить словарь.");
+      setDeleteError("Не удалось удалить словарь.");
     } finally {
       setPending(false);
     }
@@ -166,7 +172,7 @@ export function SttDictionariesPanel({ csrf, onCsrf }: Props) {
               type="button"
               className="danger"
               disabled={pending}
-              onClick={() => void remove(dictionary)}
+              onClick={() => { setDeleteError(""); setDeleteCandidate(dictionary); }}
             >
               Удалить
             </button>
@@ -175,6 +181,7 @@ export function SttDictionariesPanel({ csrf, onCsrf }: Props) {
       ))}
       {!editorOpen && (
         <button
+          ref={addButton}
           type="button"
           disabled={pending}
           onClick={() => {
@@ -188,6 +195,18 @@ export function SttDictionariesPanel({ csrf, onCsrf }: Props) {
           Добавить словарь
         </button>
       )}
+      {deleteCandidate && <ConfirmClearDialog
+        title={`Удалить словарь «${deleteCandidate.name}»?`}
+        description="Словарь исчезнет из списка. Вы сможете создать его заново."
+        pending={pending}
+        error={deleteError}
+        confirmLabel="Удалить"
+        pendingLabel="Удаляем…"
+        cancelLabel="Отмена"
+        fallbackFocus={() => addButton.current?.focus()}
+        onConfirm={() => void remove(deleteCandidate)}
+        onCancel={() => setDeleteCandidate(null)}
+      />}
       {editorOpen && (
         <form className="stack" onSubmit={save}>
           <label>

@@ -16,17 +16,21 @@ export function ObsImportBindings({ csrf, onCsrf }: { csrf: string; onCsrf: (tok
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
     setError("");
+    setLoading(true);
     void api<{ bindings: Binding[] }>("/obs-import/bindings", { signal: controller.signal })
       .then((result) => {
         if (!controller.signal.aborted) setBindings(result.bindings);
       })
       .catch(() => {
         if (!controller.signal.aborted) setError("Не удалось загрузить привязки OBS.");
+      }).finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, [open, refresh]);
@@ -55,10 +59,11 @@ export function ObsImportBindings({ csrf, onCsrf }: { csrf: string; onCsrf: (tok
     <summary>Импорт аудио из OBS</summary>
     {requestId && <LocalDeviceEnrollment key={requestId} requestId={requestId} csrf={csrf} onCsrf={onCsrf} obs />}
     <p>Выберите импорт OBS при установке Companion. Затем откройте «VoiceOps Studio — импорт OBS» в меню «Пуск».</p>
-    <button type="button" onClick={() => setRefresh((value) => value + 1)}>Обновить привязки OBS</button>
+    <button type="button" disabled={loading || pending} onClick={() => setRefresh((value) => value + 1)}>Обновить привязки OBS</button>
+    {loading && <p role="status">Загружаем привязки OBS…</p>}
     {error && !selected && <p role="alert" className="error">{error}</p>}
     {status && <p role="status">{status}</p>}
-    {bindings?.length === 0 && <p>Импорт OBS ещё не привязан.</p>}
+    {!loading && !error && bindings?.length === 0 && <p>Импорт OBS ещё не привязан.</p>}
     {!!bindings?.length && <ul className="local-device-list">
       {bindings.map((row) => <li key={row.id} className="split">
         <div><strong>{row.label}</strong><p>Привязка от {new Date(row.created_at).toLocaleString("ru-RU")}</p></div>
@@ -67,7 +72,7 @@ export function ObsImportBindings({ csrf, onCsrf }: { csrf: string; onCsrf: (tok
     </ul>}
     {selected && <ConfirmClearDialog title={`Отозвать доступ «${selected.label}»?`}
       description="Импортёр перестанет добавлять аудио в Studio. Существующие черновики и записи OBS сохранятся."
-      confirmLabel="Отозвать" cancelLabel="Отмена" pending={pending} error={error}
+      confirmLabel="Отозвать" pendingLabel="Отзываем…" cancelLabel="Отмена" pending={pending} error={error}
       onConfirm={() => void revoke()} onCancel={() => { setSelected(null); setError(""); }} />}
   </details>;
 }

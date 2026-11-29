@@ -342,7 +342,7 @@ describe("Login auth boundary", () => {
           if (loginAttempts === 2) {
             return json({ detail: "Неверная почта или пароль" }, false, 401);
           }
-          if (loginAttempts === 3) {
+          if (loginAttempts === 3 || loginAttempts === 4) {
             return json({ detail: { reason: "second_factor_invalid" } }, false, 401);
           }
           return json({
@@ -373,7 +373,7 @@ describe("Login auth boundary", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Неверная почта или пароль");
     await userEvent.click(screen.getByRole("button", { name: "Подтвердить вход" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Неверный одноразовый или резервный код",
+      "Код не принят. Введите актуальный код из приложения.",
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Использовать резервный код" }));
@@ -381,6 +381,10 @@ describe("Login auth boundary", () => {
     expect(recoveryCode).toHaveFocus();
     expect(screen.queryByLabelText("Одноразовый код")).not.toBeInTheDocument();
     await userEvent.type(recoveryCode, "ABCD-EFGH");
+    await userEvent.click(screen.getByRole("button", { name: "Подтвердить вход" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Резервный код не принят. Введите другой код.",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Подтвердить вход" }));
     await waitFor(() =>
       expect(onLogin).toHaveBeenCalledWith(
@@ -410,6 +414,12 @@ describe("Login auth boundary", () => {
         email: "user@example.com",
         password: "password-long",
         login_csrf_token: "context-4",
+        recovery_code: "ABCD-EFGH",
+      },
+      {
+        email: "user@example.com",
+        password: "password-long",
+        login_csrf_token: "context-5",
         recovery_code: "ABCD-EFGH",
       },
     ]);

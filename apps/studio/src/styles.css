@@ -219,6 +219,69 @@
 .confirm-clear-dialog h2 {
   margin-top: 0;
 }
+.credential-workspace {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.credential-workspace > .card {
+  margin: 0;
+  padding: 16px;
+  box-shadow: none;
+}
+.credential-workspace h2,
+.credential-workspace .card p {
+  margin: 0 0 12px;
+}
+.credential-workspace h2 {
+  font: 700 21px Manrope, Inter, sans-serif;
+}
+.credential-provider-panel {
+  width: min(100%, 420px);
+}
+.credential-provider-options {
+  display: grid;
+  border: 1px solid var(--studio-border);
+  border-radius: 12px;
+  padding: 8px;
+}
+.credential-provider-options > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  border-color: transparent;
+  background: transparent;
+  text-align: start;
+}
+.credential-provider-options > button:hover {
+  background: var(--studio-notice-bg);
+}
+.credential-provider-options button span {
+  color: var(--studio-accent);
+  font-size: .85rem;
+}
+.credential-provider-options button:last-child {
+  border-top: 1px solid var(--studio-border);
+  border-radius: 0;
+}
+.credential-provider-fields {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .6rem;
+}
+.credential-confirmation .danger {
+  color: var(--studio-error);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--studio-error) 12%, var(--studio-surface));
+}
+@media (max-width: 620px) {
+  .credential-confirmation .actions {
+    display: grid;
+  }
+}
 .card.google-drive-folder-picker-dialog {
   width: min(100%, 600px);
   max-height: calc(100dvh - 40px);
@@ -3636,9 +3699,6 @@ button.studio-appearance-option[aria-pressed="true"] {
   display: grid;
   gap: 0.35rem;
   max-width: 220px;
-}
-.pwa-error-fallback .card {
-  max-width: 680px;
 }
 @media (max-width: 720px) {
   .debug-panel button,

@@ -14,6 +14,7 @@ export function ObsImportDrafts({ projectId, selectedIds, onAdd }: {
   const [request, setRequest] = useState<{ cursor: string | null }>({ cursor: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [addedId, setAddedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -38,6 +39,8 @@ export function ObsImportDrafts({ projectId, selectedIds, onAdd }: {
     return () => controller.abort();
   }, [open, projectId, request]);
 
+  useEffect(() => { setAddedId(null); }, [projectId]);
+
   return <details className="card" onToggle={(event) => {
     const expanded = event.currentTarget.open;
     setOpen(expanded);
@@ -48,11 +51,15 @@ export function ObsImportDrafts({ projectId, selectedIds, onAdd }: {
       <button type="button" disabled={busy} onClick={() => setRequest({ cursor: null })}>Обновить черновики</button>
       {busy && <p role="status">Обновляем черновики…</p>}
       {error && <p role="alert">{error}</p>}
+      {addedId && selectedIds.includes(addedId) && <p className="notice" role="status">Черновик OBS добавлен в текущую задачу.</p>}
       {!busy && !error && drafts.length === 0 && <p>В этой рабочей области пока нет черновиков OBS.</p>}
       {drafts.length > 0 && <ul className="local-device-list">
         {drafts.map((source) => <li key={source.id} className="split">
           <strong>{source.original_filename}</strong>
-          <button type="button" disabled={selectedIds.includes(source.id)} onClick={() => onAdd(source)}>
+          <button type="button" disabled={selectedIds.includes(source.id)} onClick={() => {
+            onAdd(source);
+            setAddedId(source.id);
+          }}>
             {selectedIds.includes(source.id) ? "В текущей задаче" : "Добавить в Batch"}
           </button>
         </li>)}

@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from "react";
 import { emitPwaDiagnostic } from "./pwaDiagnostics";
+import { StudioLoginShell } from "./StudioLoginShell";
 
 export class PwaErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   private reported = false;
@@ -13,13 +14,15 @@ export class PwaErrorBoundary extends Component<{ children: ReactNode }, { faile
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <main className="auth pwa-error-fallback">
-        <section className="card" role="alert">
-          <h1>Приложение временно недоступно</h1>
+      <StudioLoginShell>
+        <div className="workspace-heading">
+          <h1 className="page-title">Приложение временно недоступно</h1>
+        </div>
+        <section className="card studio-login-card error" role="alert">
           <p>Мы сохранили безопасный диагностический сигнал без деталей ошибки. Обновите страницу и продолжите работу.</p>
           <button type="button" className="primary" onClick={() => window.location.reload()}>Обновить страницу</button>
         </section>
-      </main>
+      </StudioLoginShell>
     );
   }
 }

@@ -1548,6 +1548,9 @@ export function LiveTranscriptionPanel({
               Загружаем профили STT…
             </p>
           )}
+          {credentialsState === "ready" && activeProviderCredentials.length === 0 && (
+            <p className="notice" role="status">Для выбранного распознавания нужен активный ключ.</p>
+          )}
           {credentialsState === "error" && (
             <div className="error">
               <p role="alert">{credentialsMessage}</p>
