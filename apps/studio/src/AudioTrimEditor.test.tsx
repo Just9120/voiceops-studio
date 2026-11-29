@@ -11,7 +11,9 @@ describe("audio trim boundaries", () => {
     await userEvent.type(screen.getByLabelText("Начало"), "12,5");
     expect(screen.getByRole("button", { name: "Применить границы" })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("выберите WAV или FLAC");
-    await userEvent.selectOptions(screen.getByLabelText("Формат результата"), "flac");
+    await userEvent.click(screen.getByLabelText("Формат результата"));
+    await userEvent.click(screen.getByRole("button", { name: "FLAC", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Готово" }));
     await userEvent.click(screen.getByRole("button", { name: "Применить границы" }));
     expect(save).toHaveBeenCalledWith({ start_seconds: 12.5, end_seconds: null, output_format: "flac" });
     expect(dirty).toHaveBeenLastCalledWith(false);

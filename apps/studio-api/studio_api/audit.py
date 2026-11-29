@@ -25,6 +25,7 @@ SAFE_BOUNDED_INTEGERS={
     "planned_count": 500,
     "deleted_count": 100000,
     "blocked_count": 100000,
+    "hidden_count": 50,
     "failed_count": 500,
     "deleted_bytes": 1073741824000,
 }

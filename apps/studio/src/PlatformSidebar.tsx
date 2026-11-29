@@ -41,6 +41,7 @@ export function PlatformSidebar({
             onClick={() => onNavigate(id)}
             key={id}
           >
+            <span className={`app-nav-icon app-nav-icon--${id}`} aria-hidden="true" />
             <span className={compactLabel ? "app-nav-wide-label" : undefined}>{label}</span>
             {compactLabel && <span className="app-nav-compact-label">{compactLabel}</span>}
           </button>

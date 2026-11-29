@@ -5,7 +5,7 @@ import { LocalExecutionPanel } from "./LocalExecutionPanel";
 import { ObsImportDrafts } from "./ObsImportDrafts";
 import { SettingsAnalytics, SettingsLanding } from "./SettingsLanding";
 import { localDeviceReady, localDeviceStatus, localExecutionFailure, localModelName, LOCAL_MODEL, PARAKEET_MODEL,
-  useLocalExecutionDevices, type LocalModelSelection } from "./localExecutionContracts";
+  useLocalExecutionDevices, type LocalModelSelection, type LocalTranscriptionSelection } from "./localExecutionContracts";
 import { auditLabel } from "./auditLabels";
 import { useFormDraft, readFormDraft, clearFormDrafts } from "./formDrafts";
 import { composerDraftRows } from "./composerDraft";
@@ -20,6 +20,8 @@ import {
 } from "react";
 import * as googlePicker from "./googlePicker";
 import { ActionMenu } from "./ActionMenu";
+import { SelectionField } from "./SelectionField";
+import { WorkProgressDetail } from "./WorkProgress";
 import { diagnosticsTimeZoneLabel, formatDiagnosticsTime } from "./diagnosticsTime";
 import type { PickerSession } from "./googlePicker";
 import { googlePickerFailureMessage } from "./googlePickerErrors";
@@ -150,6 +152,7 @@ import {
   mergeJobsWithBatchOrder,
   newComposerRow,
   parseBatchPreflightResponse,
+  batchPreflightMatchesRequest,
   resizeComposerSegments,
   type BatchCreateRequest,
   type BatchCreateResponse,
@@ -178,7 +181,8 @@ import {
   type OutputReconciliationResponse,
   type OutputReconciliationState,
 } from "./jobRecoveryModel";
-import { longMediaEstimate } from "./longMediaPreflight";
+import { type LongMediaPreflight } from "./longMediaPreflight";
+import { LongMediaConfirmation } from "./LongMediaConfirmation";
 import {
   cancellationIsConfirmed,
   dismissalIsConfirmed,
@@ -202,8 +206,8 @@ import {
 } from "./multiTranscriptionModel";
 import { MultiTranscriptionCard } from "./MultiTranscriptionCard";
 import { TranscriptionAnalyticsPanel } from "./TranscriptionAnalyticsPanel";
-import { TranscriptCatalogMigrationPanel } from "./TranscriptCatalogMigrationPanel";
-import { LiveTranscriptionPanel } from "./LiveTranscriptionPanel";
+import { TranscriptCatalogMigrationPanel, type MaintenanceScreenHeader } from "./TranscriptCatalogMigrationPanel";
+import { LiveTranscriptionPanel, type LiveScreenHeader } from "./LiveTranscriptionPanel";
 import { FolderImportDialog } from "./FolderImportDialog";
 import { AccountSessionsPanel } from "./AccountSessionsPanel";
 import { AccountSecurityPanel, requestReauthentication } from "./AccountSecurityPanel";
@@ -1596,8 +1600,20 @@ type BatchSubmission = {
 function jobMutationKey(kind: JobMutationKind, jobId: string) {
   return `${kind}:${jobId}`;
 }
+type HistoryReviewHeader = { projectId: string; title: string; description: string };
+type BatchReviewHeader = HistoryReviewHeader & { longMediaFromHistory?: boolean; focusRequest?: symbol };
+type LongMediaReview = {
+  jobId: string;
+  quote: LongMediaPreflight;
+  historyOnly: boolean;
+  trigger: HTMLButtonElement;
+  focusRequest: symbol;
+};
+
 function PreparationPanel({
   historyOnly,
+  onHistoryReviewHeader,
+  onBatchReviewHeader,
   project,
   csrf,
   onCsrf,
@@ -1605,6 +1621,8 @@ function PreparationPanel({
   sources,
   requestedSourceId,
   onRequestedSourceHandled,
+  requestedLocalModel,
+  onRequestedLocalModelHandled,
   googleConnection,
   googleConnectionState,
   onReloadGoogleConnection,
@@ -1632,6 +1650,8 @@ function PreparationPanel({
   clearBatchSubmission,
 }: {
   historyOnly: boolean;
+  onHistoryReviewHeader: (header: HistoryReviewHeader | null) => void;
+  onBatchReviewHeader: (header: BatchReviewHeader | null) => void;
   project: Project;
   csrf: string;
   onCsrf: (csrf: string) => void;
@@ -1639,6 +1659,8 @@ function PreparationPanel({
   sources: typeof emptySourceState;
   requestedSourceId: string | null;
   onRequestedSourceHandled: () => void;
+  requestedLocalModel: LocalTranscriptionSelection | null;
+  onRequestedLocalModelHandled: () => void;
   googleConnection: GoogleConnection | null;
   googleConnectionState: GoogleConnectionReadState;
   onReloadGoogleConnection: () => void;
@@ -1789,18 +1811,27 @@ function PreparationPanel({
   const [preflight, setPreflight] = useState<{
     signature: string;
     data: BatchPreflightResponse;
+    requestBody: BatchCreateRequest;
   } | null>(null);
+  const batchEditorHeading = useRef<HTMLHeadingElement>(null);
+  const returnToBatchEditor = useRef(false);
   const [attentionResolutionJobId, setAttentionResolutionJobId] = useState<string | null>(null);
   const [batchJobs, setBatchJobs] = useState<TranscriptionJob[]>([]);
   const [detail, setDetail] = useState<Record<string, JobDetailState>>({});
   const [outputs, setOutputs] = useState<Record<string, JobOutputsState>>({});
   const [reconciliations, setReconciliations] = useState<Record<string, OutputReconciliationState>>({});
   const [retries, setRetries] = useState<Record<string, JobRetryState>>({});
+  const [longMediaReview, setLongMediaReview] = useState<LongMediaReview | null>(null);
+  const [cancelReview, setCancelReview] = useState<{ jobId: string; trigger: HTMLElement | null; focusRequest: symbol } | null>(null);
+  const decisionReturnFocus = useRef<HTMLElement | null>(null);
   const [progress, setProgress] = useState<Record<string, JobProgressState>>({});
   const [historyClearOpen, setHistoryClearOpen] = useState(false);
+  const [historySelection, setHistorySelection] = useState<Set<string>>(() => new Set());
+  const [historyConfirmation, setHistoryConfirmation] = useState<TranscriptionJob[] | null>(null);
   const [historyNeedsReauth, setHistoryNeedsReauth] = useState(false);
   const historyPasswordRef = useRef<HTMLInputElement>(null);
   const historyClearTriggerRef = useRef<HTMLButtonElement>(null);
+  const historySelectionTriggerRef = useRef<HTMLButtonElement>(null);
   const historyClearBackRef = useRef<HTMLButtonElement>(null);
   const historySummaryRef = useRef<HTMLElement>(null);
   const returnHistoryFocusRef = useRef(false);
@@ -1810,11 +1841,12 @@ function PreparationPanel({
       else historyClearBackRef.current?.focus();
     } else if (returnHistoryFocusRef.current) {
       returnHistoryFocusRef.current = false;
-      const trigger = historyClearTriggerRef.current;
+      const trigger = historyConfirmation ? historySelectionTriggerRef.current : historyClearTriggerRef.current;
       if (trigger && !trigger.disabled) trigger.focus();
       else historySummaryRef.current?.focus();
+      setHistoryConfirmation(null);
     }
-  }, [historyClearOpen, historyNeedsReauth]);
+  }, [historyClearOpen, historyConfirmation, historyNeedsReauth]);
   const [historyClearPending, setHistoryClearPending] = useState(false);
   const [historyClearMessage, setHistoryClearMessage] = useState("");
   const [historyQuery, setHistoryQuery] = useState("");
@@ -1829,6 +1861,11 @@ function PreparationPanel({
   const [terminalBatchMessage,setTerminalBatchMessage]=useState("");
   useEffect(() => {
     setHistoryQuery(""); setHistoryStatus("all"); setHistoryPage(0); setSelectedTerminalIds(new Set()); setTerminalBatchMessage("");
+    setHistorySelection(new Set());
+    setHistoryConfirmation(null);
+    setHistoryClearOpen(false);
+    setHistoryNeedsReauth(false);
+    setHistoryClearMessage("");
   }, [project.id]);
   const historyClearPendingRef = useRef(false);
 
@@ -1948,6 +1985,16 @@ function PreparationPanel({
     if (typeof draft.diarizationEnabled === "boolean") setDiarizationEnabled(draft.diarizationEnabled);
     setComposerRestored(true);
   });
+  useEffect(() => {
+    if (historyOnly || !requestedLocalModel) return;
+    setSelectedProvider("nemotron");
+    setOperatingMode("standard");
+    setSelectedLocalDeviceId(requestedLocalModel.deviceId);
+    setSelectedLocalModel({ model: requestedLocalModel.model, revision: requestedLocalModel.revision });
+    if (requestedLocalModel.model === PARAKEET_MODEL) setDiarizationEnabled(false);
+    setPreflight(null);
+    onRequestedLocalModelHandled();
+  }, [historyOnly, requestedLocalModel, onRequestedLocalModelHandled]);
   function removeComposerRow(rowId: string) {
     const index = rows.findIndex((row) => row.id === rowId);
     if (index < 0 || rows.length <= 1 || localUploadIsBusy(rowId)) return;
@@ -2326,8 +2373,28 @@ function PreparationPanel({
       : "";
   const submitting =
     submissionStage !== null || batchSubmission?.status === "pending";
-  const activePreflight =
-    preflight?.signature === signature ? preflight.data : null;
+  const checkedPlan = preflight?.signature === signature ? preflight : null;
+  const activePreflight = checkedPlan?.data ?? null;
+  const reviewingBatch = !historyOnly && activePreflight !== null;
+  const activeLongMedia = longMediaReview?.historyOnly === historyOnly ? longMediaReview : null;
+  const activeCancelReview = historyOnly ? null : cancelReview;
+  const showingDecision = Boolean(activeLongMedia || activeCancelReview);
+  const cancelReviewJob = activeCancelReview ?
+    jobs.items.find(job => job.id === activeCancelReview.jobId) ?? batchJobs.find(job => job.id === activeCancelReview.jobId)
+    : null;
+  const cancelReviewPending = Boolean(activeCancelReview && pendingJobMutations.has(jobMutationKey("cancel", activeCancelReview.jobId)));
+  const canConfirmCancel = cancelReviewJob?.status === "queued" ||
+    (cancelReviewJob?.status === "processing" && !cancelReviewJob.cancel_requested_at);
+  const longMediaRetry = activeLongMedia ? retries[activeLongMedia.jobId] : undefined;
+  const longMediaPending = Boolean(activeLongMedia && (
+    longMediaRetry?.posting || pendingJobMutations.has(jobMutationKey("retry", activeLongMedia.jobId))
+  ));
+  const staleLongMedia = Boolean(activeLongMedia && (
+    !longMediaRetry?.data?.available ||
+    longMediaRetry.data.long_duration_preflight?.confirmation_token !== activeLongMedia.quote.confirmation_token ||
+    detail[activeLongMedia.jobId]?.job?.status !== "failed" ||
+    detail[activeLongMedia.jobId]?.job?.error_code !== "media_duration_confirmation_required"
+  ));
   const preflightDurationPending = Boolean(activePreflight?.items.some(
     item => item.media_clip !== null && item.source.duration_seconds === null,
   ));
@@ -2352,6 +2419,37 @@ function PreparationPanel({
     ) ?? false;
   const activePreflightBlocked =
     (activePreflight?.summary.blocked_count ?? 0) > 0;
+  const batchReviewTitle = activePreflightBlocked ? "Запуск требует проверки" : "Проверка плана";
+  const batchReviewDescription = activePreflightBlocked
+    ? "Проверьте ограничения для выбранных задач перед запуском."
+    : preflightDurationPending ? "Длительность некоторых исходников будет проверена при подготовке."
+    : "Сверьте файлы, фрагменты и папки результата перед запуском.";
+  useEffect(() => {
+    onBatchReviewHeader(activeCancelReview ? {
+      projectId: project.id,
+      title: "Отменить транскрибацию?",
+      description: "Текущий этап остановится в безопасной точке.",
+      focusRequest: activeCancelReview.focusRequest,
+    } : activeLongMedia ? {
+      projectId: project.id,
+      title: "Подтвердите обработку длинной записи",
+      description: "Проверьте длительность, провайдера и ожидаемый расход перед запуском.",
+      longMediaFromHistory: historyOnly,
+      focusRequest: activeLongMedia.focusRequest,
+    } : reviewingBatch ? {
+      projectId: project.id, title: batchReviewTitle, description: batchReviewDescription,
+    } : null);
+    if (!reviewingBatch && returnToBatchEditor.current) {
+      returnToBatchEditor.current = false;
+      if (!historyOnly) batchEditorHeading.current?.focus();
+    }
+  }, [activeCancelReview, activeLongMedia, batchReviewDescription, batchReviewTitle, historyOnly, onBatchReviewHeader, project.id, reviewingBatch]);
+  useEffect(() => {
+    if (showingDecision) return;
+    const trigger = decisionReturnFocus.current;
+    decisionReturnFocus.current = null;
+    if (trigger?.isConnected && !trigger.matches(":disabled")) trigger.focus();
+  }, [showingDecision]);
   const submitBlocker = submitting
     ? submissionStage === "preflight"
       ? "Проверяем план…"
@@ -3865,6 +3963,10 @@ function PreparationPanel({
     e.preventDefault();
     setMessage("");
     if (submitting) return;
+    if (activePreflightBlocked || providerBlocker || dictionaryBlocker || batchLimitBlocker) {
+      setMessage(submitBlocker);
+      return;
+    }
     if (credentialBlocker) {
       setMessage(credentialBlocker || "Выберите активный профиль STT.");
       return;
@@ -3889,7 +3991,7 @@ function PreparationPanel({
       );
       return;
     }
-    const requestBody = buildBatchCreateRequest(
+    const requestBody = checkedPlan?.requestBody ?? buildBatchCreateRequest(
       rows,
       selectedCredentialId,
       languageMode,
@@ -3928,13 +4030,10 @@ function PreparationPanel({
           return;
         }
         const response = parseBatchPreflightResponse(result.value);
-        if (
-          !response ||
-          response.items.length !== requestBody.items.length
-        ) {
+        if (!response || !batchPreflightMatchesRequest(response, requestBody)) {
           throw new Error("Invalid batch preflight response");
         }
-        setPreflight({ signature, data: response });
+        setPreflight({ signature, data: response, requestBody });
         const providerAuthorityBlocked = response.items.some(
           (item) => item.provider_attempt_authority.status === "blocked",
         );
@@ -3943,7 +4042,7 @@ function PreparationPanel({
             ? providerAuthorityBlocked
               ? "Найдена активная или неразрешённая предыдущая транскрибация. Если доступно действие в плане, проверьте Google Drive и подтвердите отсутствие документа."
               : "Найдены ранее созданные результаты. Выберите явное решение для каждой заблокированной задачи."
-            : "Проверка готова. Сверьте план и подтвердите создание задач.",
+            : "",
         );
         return;
       }
@@ -3966,6 +4065,11 @@ function PreparationPanel({
     } finally {
       setSubmissionStage(null);
     }
+  }
+  function changeBatchPlan() {
+    returnToBatchEditor.current = true;
+    setPreflight(null);
+    setMessage("");
   }
   async function resolvePreflightAttention(jobId: string) {
     if (attentionResolutionJobId !== null) return;
@@ -4258,23 +4362,31 @@ function PreparationPanel({
     }
   }
 
-  async function retryJob(jobId: string) {
-    const selectedJob=jobs.items.find((item) => item.id === jobId) ?? null;
-    const longDurationMode=selectedJob?.error_code === "media_duration_confirmation_required";
-    const longDurationQuote = retries[jobId]?.data?.long_duration_preflight ?? null;
-    const durationWarningSeconds=
-      sourceUploadPolicy?.media_duration_warning_seconds ?? 14400;
-    const durationMaxSeconds=
-      sourceUploadPolicy?.media_max_duration_seconds ?? 43200;
-    if (
-      longDurationMode && longDurationQuote &&
-      !safeConfirm(
-        `${longMediaEstimate(longDurationQuote)} Запись длится больше ${formatDurationLimit(durationWarningSeconds)}. Продолжить? Максимально допустимая длительность — ${formatDurationLimit(durationMaxSeconds)}.`,
-      )
-    ) return;
+  function requestJobRetry(jobId: string, trigger: HTMLButtonElement) {
+    const quote = retries[jobId]?.data?.long_duration_preflight;
+    if (detail[jobId]?.job?.error_code === "media_duration_confirmation_required" && quote) {
+      setLongMediaReview({ jobId, quote, historyOnly, trigger, focusRequest: Symbol() });
+      return;
+    }
+    void retryJob(jobId);
+  }
+
+  function closeLongMediaReview(review: LongMediaReview) {
+    decisionReturnFocus.current = review.trigger;
+    setLongMediaReview((current) => current === review ? null : current);
+  }
+
+  async function retryJob(jobId: string, acceptedQuote?: LongMediaPreflight) {
+    const selectedJob = detail[jobId]?.job ?? jobs.items.find((item) => item.id === jobId);
+    const longDurationMode = selectedJob?.status === "failed" &&
+      selectedJob.error_code === "media_duration_confirmation_required";
+    const beforeRetry = retries[jobId]?.data ?? null;
+    const currentQuote = beforeRetry?.long_duration_preflight;
+    if (acceptedQuote && (!longDurationMode || !beforeRetry?.available ||
+        currentQuote?.confirmation_token !== acceptedQuote.confirmation_token)) return;
+    if (longDurationMode && currentQuote && !acceptedQuote) return;
     if (!beginJobMutation("retry", jobId)) return;
     let notice: JobMutationNotice | undefined;
-    const beforeRetry = retries[jobId]?.data ?? null;
     setRetries((current) => ({
       ...current,
       [jobId]: {
@@ -4306,8 +4418,8 @@ function PreparationPanel({
               partialMode || longDurationMode
                 ? JSON.stringify({
                     confirm_remaining_provider_cost: partialMode,
-                    confirm_long_duration_cost: longDurationMode && longDurationQuote !== null,
-                    ...(longDurationMode && longDurationQuote ? { long_duration_confirmation_token: longDurationQuote.confirmation_token } : {}),
+                    confirm_long_duration_cost: acceptedQuote !== undefined,
+                    ...(acceptedQuote ? { long_duration_confirmation_token: acceptedQuote.confirmation_token } : {}),
                   })
                 : undefined,
           },
@@ -4371,7 +4483,10 @@ function PreparationPanel({
       };
       void loadDetail(jobId);
       onReloadJobs(project.id);
-    } catch {
+    } catch (error) {
+      if (acceptedQuote && error instanceof ApiError && error.status === 409) {
+        void loadDetail(jobId);
+      }
       const message = "Повтор сейчас недоступен.";
       setRetries((current) => ({
         ...current,
@@ -4395,6 +4510,16 @@ function PreparationPanel({
     } finally {
       finishJobMutation("retry", jobId, notice);
     }
+  }
+
+  function requestCancellation(jobId: string) {
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setCancelReview({ jobId, trigger, focusRequest: Symbol() });
+  }
+
+  function closeCancelReview() {
+    decisionReturnFocus.current = activeCancelReview?.trigger ?? null;
+    setCancelReview(null);
   }
 
   async function cancelJob(jobId: string) {
@@ -4496,28 +4621,46 @@ function PreparationPanel({
     historyClearPendingRef.current = true;
     setHistoryClearPending(true);
     setHistoryClearMessage("");
+    const projectId = project.id;
+    const jobIds = historyConfirmation?.map((job) => job.id);
     try {
       const result = await mutateWithCsrfRetry<unknown>(
-        `/projects/${project.id}/history/clear`,
+        `/projects/${projectId}/history/${jobIds ? "hide" : "clear"}`,
         csrf,
         onCsrf,
         {
           method: "POST",
-          body: JSON.stringify({ confirm_clear: true }),
+          body: JSON.stringify({ confirm_clear: true, ...(jobIds ? { job_ids: jobIds } : {}) }),
         },
       );
-      if (!isProjectClearResponse(result)) {
+      if (terminalBatchProject.current !== projectId) return;
+      if (jobIds) {
+        const valid = result && typeof result === "object" && "ok" in result && result.ok === true
+          && "selected_job_count" in result && result.selected_job_count === jobIds.length;
+        if (!valid) throw new Error("invalid_history_hide_response");
+        const removed = new Set(jobIds);
+        setBatchJobs((current) => current.filter((job) => !removed.has(job.id)));
+        setHistorySelection(new Set());
+      } else if (!isProjectClearResponse(result)) {
         throw new Error("invalid_history_clear_response");
       }
       setHistoryClearOpen(false);
       setHistoryClearMessage(
-        "История очищена. Незавершённые задачи и задачи, требующие решения, сохранены.",
+        jobIds
+          ? `История обновлена. Удалено из журнала: ${jobIds.length}. Внешние документы доступны по прежним адресам.`
+          : "История очищена. Незавершённые задачи и задачи, требующие решения, сохранены.",
       );
-      onReloadJobs(project.id);
+      onReloadJobs(projectId);
     } catch (error) {
+      if (terminalBatchProject.current !== projectId) return;
       if (apiErrorDetailReason(error) === "recent_reauthentication_required") {
         setHistoryNeedsReauth(true);
         setHistoryClearMessage("Подтвердите личность, чтобы вернуться к проверке последствий.");
+      } else if (apiErrorDetailReason(error) === "history_selection_changed") {
+        closeHistoryReview();
+        setHistorySelection(new Set());
+        setHistoryClearMessage("Список изменился. Проверьте записи и выберите их снова.");
+        onReloadJobs(projectId);
       } else {
         setHistoryClearMessage("Не удалось очистить историю. Повторите попытку.");
       }
@@ -4539,6 +4682,18 @@ function PreparationPanel({
         (job) => job.history_attention_required !== true,
       ),
     );
+  const historyReviewTitle = historyConfirmation ? "Очистить выбранные записи?" : "Очистить историю?";
+  const confirmedHistoryCount = historyConfirmation?.length;
+  const recentHistoryCount = recentTranscriptions.reduce((total, presentation) => total + presentation.jobs.length, 0);
+  useEffect(() => {
+    onHistoryReviewHeader(historyOnly && historyClearOpen ? {
+      projectId: project.id,
+      title: historyReviewTitle,
+      description: confirmedHistoryCount === undefined
+        ? "Проверьте, какие записи и результаты останутся доступны."
+        : `Выбрано записей: ${confirmedHistoryCount} из ${recentHistoryCount}.`,
+    } : null);
+  }, [confirmedHistoryCount, historyClearOpen, historyOnly, historyReviewTitle, onHistoryReviewHeader, project.id, recentHistoryCount]);
   const historySearch = historyQuery.trim().toLocaleLowerCase("ru-RU");
   const historyStart = Date.now() - historyDays * 86_400_000;
   const filteredHistory = recentTranscriptions.filter((presentation) => presentation.jobs.some((job) =>
@@ -4571,8 +4726,14 @@ function PreparationPanel({
   }
   const historyPageCount = Math.max(1, Math.ceil(filteredHistory.length / 10));
   const currentHistoryPage = Math.min(historyPage, historyPageCount - 1);
+  const shownHistory = filteredHistory.slice(currentHistoryPage * 10, (currentHistoryPage + 1) * 10);
+  const selectableHistory = shownHistory.flatMap((presentation) => presentation.jobs);
+  const selectedHistory = selectableHistory.filter((job) => historySelection.has(job.id));
+  const bulkHistory = selectableHistory.slice(0, 50);
+  const allShownHistorySelected = bulkHistory.length > 0 && bulkHistory.every((job) => historySelection.has(job.id));
   function changeHistoryPage(page: number) {
     setHistoryPage(page);
+    setHistorySelection(new Set());
     requestAnimationFrame(() => { const heading=document.getElementById("history-results"); heading?.focus({preventScroll:true}); heading?.scrollIntoView?.({block:"start"}); });
   }
   useEffect(() => {
@@ -4790,7 +4951,17 @@ function PreparationPanel({
       finishJobMutation("attention", jobId, notice);
     }
   }
-  function renderJobCard(job: TranscriptionJob, pinnedTerminal = false) {
+  function changeHistorySelection(jobId: string, checked: boolean) {
+    setHistorySelection((current) => {
+      if (checked && !current.has(jobId) && current.size >= 50) return current;
+      const next = new Set(current);
+      if (checked) next.add(jobId);
+      else next.delete(jobId);
+      return next;
+    });
+  }
+
+  function renderJobCard(job: TranscriptionJob, pinnedTerminal = false, inHistory = false) {
     const currentDetail = detail[job.id];
     const detailedJob = currentDetail?.job;
     const reconciliation = reconciliations[job.id];
@@ -4831,12 +5002,12 @@ function PreparationPanel({
               : undefined
         }
         onOpen={loadDetail}
-        onCancel={cancelJob}
+        onCancel={requestCancellation}
         cancelPending={pendingJobMutations.has(
           jobMutationKey("cancel", job.id),
         )}
         onCheckReconciliation={checkReconciliation}
-        onRetry={retryJob}
+        onRetry={requestJobRetry}
         pinnedTerminal={pinnedTerminal}
         attentionRequired={job.history_attention_required === true}
         dismissPending={pendingJobMutations.has(
@@ -4845,6 +5016,11 @@ function PreparationPanel({
         onDismissTerminal={dismissTerminalJob}
         selected={selectedTerminalIds.has(job.id)}
         onSelect={pinnedTerminal && job.history_attention_required !== true ? (checked) => setSelectedTerminalIds((current) => {const next=new Set(current);if(checked)next.add(job.id);else next.delete(job.id);return next;}) : undefined}
+        historyActions={inHistory ? {
+          selected: historySelection.has(job.id),
+          disabled: historyClearPending || (!historySelection.has(job.id) && selectedHistory.length >= 50),
+          onSelect: (checked) => changeHistorySelection(job.id, checked),
+        } : undefined}
         attentionResolutionPending={pendingJobMutations.has(
           jobMutationKey("attention", job.id),
         )}
@@ -4861,6 +5037,7 @@ function PreparationPanel({
   }
   function renderTranscriptionPresentation(
     presentation: TranscriptionPresentation,
+    inHistory = false,
   ) {
     if (presentation.kind === "single") {
       const job = presentation.jobs[0];
@@ -4869,13 +5046,14 @@ function PreparationPanel({
         ["completed", "failed", "cancelled"].includes(job.status) &&
           (job.history_attention_required === true ||
             job.terminal_dismissed_at === null),
+        inHistory,
       );
     }
     return (
       <MultiTranscriptionCard
         key={presentation.id}
         jobs={presentation.jobs}
-        renderJob={renderJobCard}
+        renderJob={(job, pinned) => renderJobCard(job, pinned, inHistory)}
       />
     );
   }
@@ -4894,8 +5072,47 @@ function PreparationPanel({
     },
   );
   return (
-    <section className="preparation" aria-label={historyOnly ? "История задач" : `Подготовка ${project.title}`}>
+    <section className="preparation" data-batch-review={reviewingBatch || showingDecision || undefined} aria-label={historyOnly ? "История задач" : `Подготовка ${project.title}`}>
+      {activeLongMedia && (
+        <LongMediaConfirmation
+          quote={activeLongMedia.quote}
+          warningSeconds={sourceUploadPolicy?.media_duration_warning_seconds ?? 14400}
+          pending={longMediaPending}
+          stale={staleLongMedia}
+          onBack={() => closeLongMediaReview(activeLongMedia)}
+          onConfirm={async () => {
+            if (staleLongMedia || longMediaPending) return;
+            await retryJob(activeLongMedia.jobId, activeLongMedia.quote);
+            closeLongMediaReview(activeLongMedia);
+          }}
+        />
+      )}
+      {activeCancelReview && (
+        <section className="batch-decision" aria-labelledby="cancel-job-review-title" aria-busy={cancelReviewPending}>
+          <div className="card batch-decision-card">
+            <h2 id="cancel-job-review-title">Что произойдёт</h2>
+            <aside className="batch-decision-warning">
+              <strong>Задание будет отменено</strong>
+              <p>Распознавание больше не продолжится. Успешно созданные внешние документы сохранятся.</p>
+            </aside>
+            {!canConfirmCancel && !cancelReviewPending && <p className="notice" role="status">Задание уже изменило состояние. Вернитесь к очереди.</p>}
+          </div>
+          <footer className="composer-footer batch-decision-actions">
+            <button type="button" className="secondary" disabled={cancelReviewPending} onClick={closeCancelReview}>
+              {canConfirmCancel ? "Продолжить обработку" : "Назад к очереди"}
+            </button>
+            <button type="button" className="danger" disabled={!canConfirmCancel || cancelReviewPending} aria-busy={cancelReviewPending}
+              onClick={async () => {
+                if (!canConfirmCancel || cancelReviewPending) return;
+                await cancelJob(activeCancelReview.jobId);
+                closeCancelReview();
+              }}>{cancelReviewPending ? "Отменяем…" : "Отменить задание"}</button>
+          </footer>
+        </section>
+      )}
+      <div className="batch-decision-preserved" hidden={showingDecision}>
       <div className="batch-composer-content" hidden={historyOnly}>
+      <div className="batch-composer-notices" hidden={reviewingBatch}>
       {detachedGooglePickerPending && (
         <p className="muted" role="status">
           Выбор в Google Drive для этого проекта ещё выполняется. Дождитесь
@@ -4942,15 +5159,17 @@ function PreparationPanel({
       )}
       {!historyOnly && <ObsImportDrafts projectId={project.id} selectedIds={rows.map((row) => row.source_id)}
         onAdd={addObsDraft} />}
+      </div>
       <form
         className="job-creator composer"
         ref={composerFormRef}
         onSubmit={createBatch}
         aria-label="Композитор пакетных задач"
       >
+        <div className="batch-composer-editable" hidden={reviewingBatch}>
         <div className="composer-header">
           <div>
-            <h2>Подготовка задач</h2>
+            <h2 ref={batchEditorHeading} tabIndex={-1}>Подготовка задач</h2>
             <p className="muted">
               Одна задача создаёт одну транскрибацию: один файл
               или фрагмент → один документ в выбранной папке.
@@ -5576,42 +5795,27 @@ function PreparationPanel({
         <div className="provider-card composer-recognition" role="group" aria-labelledby="composer-recognition-title">
           <h3 id="composer-recognition-title">Распознавание</h3>
           <div>
-            <label className="profile-selector">
-              Провайдер транскрибации
-              <select
-                aria-label="Провайдер транскрибации"
-                value={selectedProvider}
-                onChange={(event) => {
-                  const provider = event.target.value as SttProvider;
-                  setSelectedProvider(provider);
-                  setSelectedCredentialId("");
-                  setOperatingMode("standard");
-                  setDiarizationEnabled(false);
-                  setSelectedDictionaryIds([]);
-                  setRows((current) =>
-                    current.map(clearComposerReprocessDecisions),
-                  );
-                }}
-              >
-                <option value="elevenlabs">ElevenLabs</option>
-                <option
-                  value="yandex"
-                  disabled={
-                    providerCatalog.length > 0 &&
-                    providerCatalog.find((item) => item.provider === "yandex")
-                      ?.byok_enabled !== true
-                  }
-                >
-                  Yandex SpeechKit
-                  {providerCatalog.length > 0 &&
-                  providerCatalog.find((item) => item.provider === "yandex")
-                    ?.byok_enabled !== true
-                    ? " — не включён"
-                    : ""}
-                </option>
-                {([['tbank', 'Т-Банк VoiceKit'], ['mistral', 'Mistral Voxtral'], ['gemini', 'Google Gemini Transcribe'], ['nemotron', 'Локально · NVIDIA Nemotron']] as const).map(([id, name]) => <option key={id} value={id} disabled={providerCatalog.find((entry) => entry.provider === id)?.byok_enabled !== true}>{name}</option>)}
-              </select>
-            </label>
+            <SelectionField label="Провайдер транскрибации" title="Провайдер" value={selectedProvider}
+              options={[
+                { value: "elevenlabs", label: "ElevenLabs" },
+                ...([
+                  ["yandex", "Yandex SpeechKit"], ["tbank", "Т-Банк VoiceKit"],
+                  ["mistral", "Mistral Voxtral"], ["gemini", "Google Gemini Transcribe"],
+                  ["nemotron", "Локально · NVIDIA Nemotron"],
+                ] as const).map(([value, name]) => {
+                  const disabled = (value !== "yandex" || providerCatalog.length > 0)
+                    && providerCatalog.find((entry) => entry.provider === value)?.byok_enabled !== true;
+                  return { value, label: disabled ? name + " — недоступен" : name, disabled };
+                }),
+              ]}
+              onChange={(value) => {
+                setSelectedProvider(value as SttProvider);
+                setSelectedCredentialId("");
+                setOperatingMode("standard");
+                setDiarizationEnabled(false);
+                setSelectedDictionaryIds([]);
+                setRows((current) => current.map(clearComposerReprocessDecisions));
+              }} />
             {visibleBatchModes.length > 1 ? (
               <label className="profile-selector">
                 Режим
@@ -5755,25 +5959,16 @@ function PreparationPanel({
             <div className="actions"><button type="button" disabled={localDevices.loading} onClick={() => void localDevices.refresh()}>{localDevices.loading ? "Проверяем компьютеры…" : "Обновить компьютеры"}</button>
               <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("studio:navigate-settings", { detail: { section: "connections" } }))}>Подключить компьютер</button></div>
           </div>}
-          <label className="profile-selector">
-            Язык транскрибации
-            <select
-              aria-label="Язык транскрибации"
-              value={languageMode}
-              onChange={(event) => {
-                setLanguageMode(
-                  event.target.value as TranscriptionLanguageMode,
-                );
-                setRows((current) =>
-                  current.map(clearComposerReprocessDecisions),
-                );
-              }}
-            >
-              <option value="ru">Русский</option>
-              <option value="en">Английский</option>
-              <option value="detect" disabled={selectedProvider === "nemotron"}>Автоопределение</option>
-            </select>
-          </label>
+          <SelectionField label="Язык транскрибации" title="Язык" value={languageMode}
+            options={[
+              { value: "ru", label: "Русский" },
+              { value: "en", label: "Английский" },
+              { value: "detect", label: "Определить автоматически", disabled: selectedProvider === "nemotron" },
+            ]}
+            onChange={(value) => {
+              setLanguageMode(value as TranscriptionLanguageMode);
+              setRows((current) => current.map(clearComposerReprocessDecisions));
+            }} />
           <label
             className={`transcription-toggle${
               diarizationEnabled ? " is-enabled" : ""
@@ -5807,6 +6002,10 @@ function PreparationPanel({
               </small>
             </span>
           </label>
+          {selectedModeCapability?.dictionaries !== false && !dictionariesError && dictionaries.length > 0 &&
+            <SelectionField label="Словари" title="Словарь" multiple emptyLabel="Без словаря" value={selectedDictionaryIds}
+              options={dictionaries.map((dictionary) => ({ value: dictionary.id, label: dictionary.name }))}
+              onChange={setSelectedDictionaryIds} />}
           <details className="technical-details">
             <summary>Пользовательские словари</summary>
             {selectedModeCapability?.dictionaries === false ? (
@@ -5817,29 +6016,7 @@ function PreparationPanel({
               <p className="error">{dictionariesError}</p>
             ) : dictionaries.length === 0 ? (
               <div><p className="muted">Словари пока не созданы.</p><button type="button" onClick={() => window.dispatchEvent(new CustomEvent("studio:navigate-settings", {detail:{section:"connections",anchor:"stt-dictionaries-title"}}))}>Добавить словарь в настройках</button></div>
-            ) : (
-              <div className="dictionary-selector">
-                {dictionaries.map((dictionary) => (
-                  <label className="check-row" key={dictionary.id}>
-                    <input
-                      type="checkbox"
-                      checked={selectedDictionaryIds.includes(dictionary.id)}
-                      onChange={(event) =>
-                        setSelectedDictionaryIds((current) =>
-                          event.target.checked
-                            ? [...current, dictionary.id]
-                            : current.filter((id) => id !== dictionary.id),
-                        )
-                      }
-                    />
-                    <span>
-                      <b>{dictionary.name}</b>
-                      <small>{dictionary.entries.length} записей</small>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            )}
+            ) : null}
             <button
               type="button"
               className="secondary"
@@ -5897,6 +6074,7 @@ function PreparationPanel({
             </button>
           </div>
         )}
+        </div>
 
         {activePreflight && (
           <section
@@ -5905,13 +6083,13 @@ function PreparationPanel({
           >
             <div className="batch-preflight-header">
               <div>
-                <h3>
+                <h2>
                   {activePreflightBlocked
                     ? activeProviderAuthorityBlocked
                       ? "План временно заблокирован"
                       : "План требует решения"
                     : preflightDurationPending ? "План требует проверки длительности" : "План готов к подтверждению"}
-                </h3>
+                </h2>
                 <p className="muted batch-preflight-provider">
                   {providerCatalog.find((entry) => entry.provider === activePreflight.provider)?.display_name ?? activePreflight.provider}{" "}
                   {activePreflight.model} ·{" "}
@@ -5933,18 +6111,15 @@ function PreparationPanel({
                     ? "включено"
                     : "выключено"}
                 </p>
+                <p className="muted batch-review-cost">
+                  {activePreflight.provider === "nemotron"
+                    ? "Расход: ресурсы выбранного компьютера."
+                    : "Расход: облачное распознавание. Денежная оценка для плана недоступна."}
+                </p>
               </div>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  setPreflight(null);
-                  setMessage("");
-                }}
-              >
-                Изменить план
-              </button>
             </div>
+            <h3>Что будет обработано</h3>
+            {message && <p className="notice" role="status">{message}</p>}
             {preflightDurationPending && <p className="notice" role="status">Длительность части исходников ещё не проверена. После подтверждения Studio проверит границы до распознавания; некорректные фрагменты не отправятся провайдеру.</p>}
             <ol>
               {activePreflight.items.map((item) => {
@@ -5980,12 +6155,22 @@ function PreparationPanel({
                 const clipLabel = item.media_clip
                   ? `${item.media_clip.start_seconds === 0 ? "Начало" : formatSegmentBoundary(item.media_clip.start_seconds ?? 0)} — ${item.media_clip.end_seconds === null ? "конец" : formatSegmentBoundary(item.media_clip.end_seconds)}`
                   : null;
+                const originalDuration = preparedInfo?.original_timeline_available === true
+                  ? preparedInfo.input_duration_ms / 1000 : null;
+                const timelineDuration = item.media_clip ? originalDuration ?? (preparedInfo ? null : item.source.duration_seconds)
+                  : item.source.duration_seconds;
+                const rangeStart = item.media_clip?.start_seconds ?? 0;
+                const rangeEnd = item.media_clip?.end_seconds ?? timelineDuration;
+                const showTimeline = timelineDuration !== null && rangeEnd !== null && rangeEnd > rangeStart && rangeEnd <= timelineDuration;
+                const startPercent = showTimeline ? rangeStart / timelineDuration * 100 : 0;
+                const endPercent = showTimeline ? rangeEnd / timelineDuration * 100 : 0;
                 return (
                   <li key={item.position}>
                     <div>
                       <b>
                         {item.position + 1}. {item.source.name}
                       </b>
+                      {clipLabel && <span>Часть файла: {clipLabel}</span>}
                       <span>
                         {item.source.source_type === "google_drive"
                           ? "Google Drive"
@@ -6005,7 +6190,15 @@ function PreparationPanel({
                         <span>Шкала исходной записи: {formatMediaTimestamp(preparedInfo.input_duration_ms / 1000)}. Границы части файла относятся к этой шкале.</span>
                       )}
                       <span>{matchLabel}</span>
-                      {clipLabel && <span>Часть файла: {clipLabel}</span>}
+                      {showTimeline && (
+                        <figure className="batch-review-timeline">
+                          <figcaption>{item.media_clip || !preparedInfo ? "Исходная шкала" : "Подготовленная запись"} · {formatDurationLimit(Math.round(rangeEnd - rangeStart))}</figcaption>
+                          <div className="batch-review-timeline-track" aria-hidden="true">
+                            <span style={{ insetInlineStart: `${startPercent}%`, inlineSize: `${endPercent - startPercent}%` }} />
+                          </div>
+                          <div className="batch-review-timeline-ticks" aria-hidden="true"><span>0:00</span><span>{formatMediaTimestamp(timelineDuration)}</span></div>
+                        </figure>
+                      )}
                       {providerAuthorityLabel && (
                         <span className="error">{providerAuthorityLabel}</span>
                       )}
@@ -6025,7 +6218,7 @@ function PreparationPanel({
                     </div>
                     <div>
                       <span>Документ: {item.title || item.source.name}</span>
-                      <span>Папка: {item.output_destination.name}</span>
+                      <span>Папка: {expandedItem?.request_item.output_provider === "yandex_disk" ? "Яндекс Диск" : "Google Drive"} · {item.output_destination.name}</span>
                       <strong>
                         {item.planned_outcome === "process"
                           ? item.existing_result_match.resolution ===
@@ -6085,20 +6278,26 @@ function PreparationPanel({
               <a
                 className="button-like secondary"
                 href="#current-transcriptions"
+                onClick={(event) => {
+                  event.preventDefault();
+                  setPreflight(null);
+                  setMessage("");
+                  requestAnimationFrame(() => document.getElementById("current-transcriptions")?.scrollIntoView({block:"start"}));
+                }}
               >
                 Посмотреть текущие транскрибации
               </a>
             )}
           </section>
         )}
-        <div className="composer-footer">
-          <a href="#current-transcriptions" className="button-like secondary">Текущие задания</a>
+        <div className={reviewingBatch ? "composer-footer batch-review-footer" : "composer-footer"}>
+          {reviewingBatch
+            ? <button type="button" className="secondary batch-change-plan" disabled={submitting} onClick={changeBatchPlan}>Изменить план</button>
+            : <a href="#current-transcriptions" className="button-like secondary">Текущие задания</a>}
           <div>
-            <b>Задач: {rows.length}</b>
-            <span>Будет создано транскрибаций: {plannedJobCount}</span>
-            <span>
-              Готово: {completeRowCount} из {rows.length}
-            </span>
+            {!reviewingBatch && <b>Задач: {rows.length}</b>}
+            <span>Будет создано транскрибаций: {activePreflight?.summary.process_count ?? plannedJobCount}</span>
+            {!reviewingBatch && <span>Готово: {completeRowCount} из {rows.length}</span>}
             {submitBlocker && <span>{submitBlocker}</span>}
           </div>
           <button className="primary" disabled={!canSubmit}>
@@ -6112,7 +6311,7 @@ function PreparationPanel({
           </button>
         </div>
       </form>
-      {message && (
+      {message && !reviewingBatch && (
         <p
           className={
             message.startsWith("Не удалось") || message.startsWith("Конфликт")
@@ -6161,7 +6360,7 @@ function PreparationPanel({
       <section
         id="current-transcriptions"
         className="sources"
-        hidden={historyOnly}
+        hidden={historyOnly || reviewingBatch}
         aria-label="Текущие транскрибации"
       >
         <h2>Текущие транскрибации</h2>
@@ -6178,13 +6377,13 @@ function PreparationPanel({
           {selectedTerminalIds.size > 0 && <><button type="button" disabled={terminalBatchPending} onClick={() => void dismissSelectedTerminal()}>{terminalBatchPending ? "Убираем в историю…" : `Убрать выбранные в историю (${selectedTerminalIds.size})`}</button><button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set())}>Снять выбор задач</button></>}
         </div>}
         {terminalBatchMessage && <p role="status">{terminalBatchMessage}</p>}
-        {currentTranscriptions.map(renderTranscriptionPresentation)}
-        {pinnedTerminalTranscriptions.map(renderTranscriptionPresentation)}
+        {currentTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
+        {pinnedTerminalTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
       </section>
-      <details className="recent-jobs history-transcriptions" open={historyOnly || undefined}>
+      <details className="recent-jobs history-transcriptions" open={historyOnly || undefined} hidden={reviewingBatch} data-history-review={historyClearOpen || undefined}>
         <summary id="history-results" ref={historySummaryRef}>Недавние транскрибации · {recentTranscriptions.length}</summary>
-        {historyClearMessage && (
-          <p role="status" className={historyClearOpen ? "error" : "notice"}>
+        {historyClearMessage && !historyClearOpen && (
+          <p role="status" className="notice">
             {historyClearMessage}
           </p>
         )}
@@ -6192,7 +6391,33 @@ function PreparationPanel({
           <section className="card history-list" aria-label="Результаты истории">
             <p className="muted" role="status">Найдено групп: {filteredHistory.length} · среди загруженных: {recentTranscriptions.length}</p>
             {filteredHistory.length === 0 && <p role="status">Среди загруженных задач совпадений нет.</p>}
-            {filteredHistory.slice(currentHistoryPage * 10, (currentHistoryPage + 1) * 10).map(renderTranscriptionPresentation)}
+            {shownHistory.map((presentation) => (
+              <div key={presentation.id} className="history-selection-row">
+                {renderTranscriptionPresentation(presentation, true)}
+                {presentation.jobs.map((job) => (
+                  <label key={job.id} className="history-selection-check">
+                    <input
+                      type="checkbox"
+                      checked={historySelection.has(job.id)}
+                      disabled={historyClearPending || (!historySelection.has(job.id) && selectedHistory.length >= 50)}
+                      onChange={(event) => changeHistorySelection(job.id, event.currentTarget.checked)}
+                    />
+                    Выбрать «{jobTitle(job)}»
+                  </label>
+                ))}
+              </div>
+            ))}
+            {bulkHistory.length > 0 && (
+              <label className="history-selection-check">
+                <input
+                  type="checkbox"
+                  checked={allShownHistorySelected}
+                  disabled={historyClearPending}
+                  onChange={(event) => setHistorySelection(new Set(event.currentTarget.checked ? bulkHistory.map((job) => job.id) : []))}
+                />
+                Выбрать показанные записи · {bulkHistory.length}
+              </label>
+            )}
             {filteredHistory.length > 10 && <nav className="actions" aria-label="Страницы истории">
               <button type="button" disabled={currentHistoryPage === 0} onClick={() => changeHistoryPage(currentHistoryPage - 1)}>Предыдущая страница истории</button>
               <span role="status">Страница {currentHistoryPage + 1} из {historyPageCount}</span>
@@ -6215,7 +6440,7 @@ function PreparationPanel({
             <h3 id="history-filters-title">Фильтры</h3>
             <div className="history-filters">
               <label>Период создания
-                <select value={historyDays} onChange={(event) => { setHistoryDays(Number(event.target.value)); setHistoryPage(0); }}>
+                <select value={historyDays} onChange={(event) => { setHistoryDays(Number(event.target.value)); setHistoryPage(0); setHistorySelection(new Set()); }}>
                   <option value={0}>Всё время</option>
                   <option value={7}>Последние 7 дней</option>
                   <option value={30}>Последние 30 дней</option>
@@ -6223,10 +6448,10 @@ function PreparationPanel({
                 </select>
               </label>
               <label>Поиск по названию среди загруженных задач
-                <input type="search" name="transcription-history-search" autoComplete="off" value={historyQuery} onChange={(event) => { setHistoryQuery(event.target.value); setHistoryPage(0); }} />
+                <input type="search" name="transcription-history-search" autoComplete="off" value={historyQuery} onChange={(event) => { setHistoryQuery(event.target.value); setHistoryPage(0); setHistorySelection(new Set()); }} />
               </label>
               <label>Статус в истории
-                <select value={historyStatus} onChange={(event) => { setHistoryStatus(event.target.value); setHistoryPage(0); }}>
+                <select value={historyStatus} onChange={(event) => { setHistoryStatus(event.target.value); setHistoryPage(0); setHistorySelection(new Set()); }}>
                   <option value="all">Все статусы</option><option value="completed">Готово</option>
                   <option value="failed">Ошибка</option><option value="cancelled">Отменено</option>
                 </select>
@@ -6247,6 +6472,7 @@ function PreparationPanel({
                   onClick={() => {
                     returnHistoryFocusRef.current = true;
                     setHistoryClearMessage("");
+                    setHistoryConfirmation(null);
                     setHistoryClearOpen(true);
                   }}
                 >
@@ -6256,25 +6482,64 @@ function PreparationPanel({
             </div>
           </section>
         </div>
+        {!historyClearOpen && (
+          <div className="history-selection-footer">
+            <button
+              type="button"
+              className="secondary"
+              ref={historySelectionTriggerRef}
+              disabled={!selectedHistory.length || historyClearPending}
+              onClick={() => {
+                returnHistoryFocusRef.current = true;
+                setHistoryClearMessage("");
+                setHistoryConfirmation(selectedHistory);
+                setHistoryClearOpen(true);
+              }}
+            >
+              Очистить выбранное · {selectedHistory.length}
+            </button>
+          </div>
+        )}
         {historyClearOpen && (
           <section
             className="history-clear-review"
-            aria-labelledby="history-clear-title"
+            aria-labelledby={historyOnly ? "transcription-page-title" : "history-clear-title"}
             aria-busy={historyClearPending || undefined}
             onKeyDown={(event) => {
               if (event.key === "Escape" && !historyClearPending) closeHistoryReview();
             }}
           >
-            <p className="muted">История → проверка последствий</p>
-            <h3 id="history-clear-title">Очистить историю?</h3>
-            <dl>
+            {!historyOnly && <h3 id="history-clear-title">{historyReviewTitle}</h3>}
+            {historyConfirmation && (
+              <div className="card history-confirmed-list">
+                <h2>Будут удалены из истории Studio</h2>
+                <ul>
+                  {historyConfirmation.map((job) => (
+                    <li key={job.id}>
+                      <strong>{jobTitle(job)}</strong>
+                      <small>
+                        {jobСтатусLabel(job.status)}
+                        {job.primary_output_url && (job.output_provider === "yandex_disk"
+                          ? " · DOCX на Яндекс Диске"
+                          : " · Внешний документ")}
+                      </small>
+                    </li>
+                  ))}
+                </ul>
+                <div className="history-review-preserved">
+                  <strong>Внешние документы сохранятся</strong>
+                  <p>Файлы в Google Drive и на Яндекс Диске останутся доступны.</p>
+                </div>
+              </div>
+            )}
+            {!historyConfirmation && <dl>
               <dt>Исчезнут из списка</dt>
               <dd>Завершённые, отменённые и обычные неуспешные задачи.</dd>
               <dt>Останутся доступны</dt>
               <dd>Незавершённые задачи и задачи, которые ещё требуют решения.</dd>
               <dt>Сохранятся</dt>
               <dd>Результаты, Google Docs и журнал аудита.</dd>
-            </dl>
+            </dl>}
             {historyNeedsReauth && (
               <form className="security-form" onSubmit={reauthenticateForHistory}>
                 <label>Пароль<input ref={historyPasswordRef} name="password" type="password" autoComplete="current-password" required /></label>
@@ -6286,7 +6551,8 @@ function PreparationPanel({
                 <button type="submit" className="primary" disabled={historyClearPending}>Подтвердить личность</button>
               </form>
             )}
-            <div className="actions">
+            {historyClearMessage && <p role="status" className="notice">{historyClearMessage}</p>}
+            <div className="actions history-review-actions">
               <button
                 type="button"
                 ref={historyClearBackRef}
@@ -6294,12 +6560,14 @@ function PreparationPanel({
                 disabled={historyClearPending}
                 onClick={closeHistoryReview}
               >
-                Назад к истории
+                {historyConfirmation ? "Отмена" : "Назад к истории"}
               </button>
               {!historyNeedsReauth && (
                 <button type="button" className="danger" disabled={historyClearPending}
                   onClick={() => void clearHistory()}>
-                  {historyClearPending ? "Очищаем…" : "Очистить историю"}
+                  {historyClearPending ? "Очищаем…" : historyConfirmation
+                    ? `Удалить выбранное · ${historyConfirmation.length}`
+                    : "Очистить историю"}
                 </button>
               )}
             </div>
@@ -6357,6 +6625,7 @@ function PreparationPanel({
           onCancel={() => setDriveFolderPreview(null)}
         />
       )}
+      </div>
     </section>
   );
 }
@@ -6387,18 +6656,22 @@ type OverviewAudioJob = {
   id: string;
   title: string;
   status: string;
-  progress: { percent: number };
+  progress: { percent: number; work?: unknown };
 };
 
 function OverviewPage({
   onNavigate,
   onOpenTranscriptions,
   onOpenConnections,
+  onOpenGoogleDrive,
+  onOpenDevices,
   onOpenJob,
 }: {
   onNavigate: (page: Page) => void;
   onOpenTranscriptions: () => void;
   onOpenConnections: () => void;
+  onOpenGoogleDrive: () => void;
+  onOpenDevices: () => void;
   onOpenJob: (job: TranscriptionJob) => void;
 }) {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -6624,7 +6897,7 @@ function OverviewPage({
           )}
           {audioStatus === "loading" && <p role="status">Проверяем подготовку аудио…</p>}
           {audioStatus === "error" && workspaceId && (
-            <div className="dashboard-row">
+            <div className="dashboard-row dashboard-row-status">
               <span>Недоступен прогресс подготовки.</span>
               <button type="button" onClick={() => loadAudioJobs(workspaceId)}>Повторить загрузку подготовки</button>
             </div>
@@ -6633,25 +6906,21 @@ function OverviewPage({
             <ul className="dashboard-recent-list">
               {ongoingJobs.map((job) => (
                 <li className="dashboard-row" key={job.id}>
-                  <span>
-                    <button type="button" className="text-link" onClick={() => onOpenJob(job)}>{jobTitle(job)}</button>
-                    <small>Транскрибация · {formatTime(job.updated_at)}</small>
-                  </span>
-                  <span className={`tag job-${job.status}`}>{jobСтатусLabel(job.status)}</span>
+                  <button type="button" className="dashboard-row-link" onClick={() => onOpenJob(job)}>
+                    <span><strong>{jobTitle(job)}</strong><small>{jobСтатусLabel(job.status)} · {formatTime(job.updated_at)}</small></span>
+                  </button>
                 </li>
               ))}
               {audioJobs.map((job) => (
-                <li className="dashboard-row dashboard-progress-row" key={job.id}>
-                  <span>
+                <li className="dashboard-progress-row" key={job.id}>
+                  <div>
                     <button type="button" className="text-link" onClick={() => onNavigate("audio")}>{job.title}</button>
                     <small>Подготовка аудио</small>
-                  </span>
-                  {Number.isFinite(job.progress?.percent) && (
-                    <span className="tag">{job.progress.percent}%</span>
-                  )}
-                  {Number.isFinite(job.progress?.percent) && (
-                    <progress aria-label={`Подготовка: ${job.title}`} max="100" value={job.progress.percent} />
-                  )}
+                  </div>
+                  {Number.isFinite(job.progress?.percent) && <span className="tag">{job.progress.percent}%</span>}
+                  <progress aria-label={`Подготовка: ${job.title}`} max="100"
+                    value={Number.isFinite(job.progress?.percent) ? job.progress.percent : undefined} />
+                  <WorkProgressDetail value={job.progress?.work} compact />
                 </li>
               ))}
             </ul>
@@ -6670,18 +6939,20 @@ function OverviewPage({
                 const title = jobTitle(job);
                 const documentUrl = job.primary_output_url;
                 const storage = job.output_provider === "yandex_disk" ? "Яндекс Диск" : "Google Docs";
-                const hasDocument = documentUrl && isApprovedOutputUrl(documentUrl);
-                return (
-                  <li className="dashboard-row" key={job.id}>
-                    <span>
-                      {hasDocument
-                        ? <ResourceExternalLink href={documentUrl} label={title} ariaLabel={`Открыть документ: ${title}`} />
-                        : <span>{title}</span>}
-                      <small>{hasDocument ? storage : "Ссылка не подтверждена"} · {formatTime(job.finished_at ?? job.updated_at)}</small>
-                    </span>
-                    <button type="button" onClick={() => onOpenJob(job)} aria-label={`Открыть задачу: ${title}`}>Задача</button>
-                  </li>
-                );
+                const updated = formatTime(job.finished_at ?? job.updated_at);
+                return <li className="dashboard-row" key={job.id}>
+                  {documentUrl && isApprovedOutputUrl(documentUrl) ? <>
+                    <a className="dashboard-row-link" href={documentUrl} target="_blank" rel="noopener noreferrer"
+                      aria-label={`Открыть документ: ${title}`}>
+                      <span><strong>{title}</strong><small>{storage} · {updated}</small></span>
+                    </a>
+                    <button type="button" className="dashboard-row-action" onClick={() => onOpenJob(job)}
+                      aria-label={`Открыть задачу: ${title}`}>Задача</button>
+                  </> : <button type="button" className="dashboard-row-link" onClick={() => onOpenJob(job)}
+                    aria-label={`Открыть задачу: ${title}`}>
+                    <span><strong>{title}</strong><small>Ссылка не подтверждена · {updated}</small></span>
+                  </button>}
+                </li>;
               })}
             </ul>
           )}
@@ -6690,12 +6961,16 @@ function OverviewPage({
           <h2 id="dashboard-connections-title">Подключения</h2>
           <div className="dashboard-connection-list">
             <div className="dashboard-row" role="group" aria-label="Google Drive">
-              <span><strong>Google Drive</strong><small>{googleStatus}</small></span>
-              {googleError && <button type="button" onClick={loadGoogleConnection}>Повторить</button>}
+              <button type="button" className="dashboard-row-link" onClick={onOpenGoogleDrive}>
+                <span><strong>Google Drive</strong><small>{googleStatus}</small></span>
+              </button>
+              {googleError && <button type="button" className="dashboard-row-action" onClick={loadGoogleConnection}>Повторить</button>}
             </div>
             <div className="dashboard-row" role="group" aria-label="Windows Companion">
-              <span><strong>Windows Companion</strong><small>{deviceStatus}</small></span>
-              {devices.error && <button type="button" onClick={() => void devices.refresh()}>Повторить</button>}
+              <button type="button" className="dashboard-row-link" onClick={onOpenDevices}>
+                <span><strong>Windows Companion</strong><small>{deviceStatus}</small></span>
+              </button>
+              {devices.error && <button type="button" className="dashboard-row-action" onClick={() => void devices.refresh()}>Повторить</button>}
             </div>
           </div>
           <div className="dashboard-connection-status">
@@ -6733,7 +7008,7 @@ const transcriptionSections = [
   { id: "batch", label: "Обычная", accessibleName: "Обычная транскрибация", title: "Новая транскрибация", intro: "Выберите запись или фрагмент, проверьте план и место сохранения." },
   { id: "live", label: "Live", accessibleName: "Live-транскрибация", title: "Live-транскрибация", intro: "Выберите источник звука и профиль распознавания." },
   { id: "history", label: "История", accessibleName: "История", title: "История транскрибаций", intro: "Найдите завершённую задачу или проверьте её результат." },
-  { id: "maintenance", label: "Документы", accessibleName: "Документы", title: "Документы", intro: "Проверьте результаты и выполните обслуживание каталога." },
+  { id: "maintenance", label: "Документы", accessibleName: "Документы", title: "Обслуживание документов", intro: "Проверьте выбранный документ или папку перед применением." },
 ] as const;
 const transcriptionSectionIds = transcriptionSections.map(({ id }) => id);
 
@@ -6746,6 +7021,8 @@ function ProjectsPage({
   onRequestedProjectHandled,
   requestedSourceId,
   onRequestedSourceHandled,
+  requestedLocalModel,
+  onRequestedLocalModelHandled,
   requestedTranscriptionMode,
   onRequestedTranscriptionModeHandled,
   maintenanceOauthResult,
@@ -6759,6 +7036,8 @@ function ProjectsPage({
   onRequestedProjectHandled: () => void;
   requestedSourceId: string | null;
   onRequestedSourceHandled: () => void;
+  requestedLocalModel: LocalTranscriptionSelection | null;
+  onRequestedLocalModelHandled: () => void;
   requestedTranscriptionMode: "maintenance" | "batch" | null;
   onRequestedTranscriptionModeHandled: () => void;
   maintenanceOauthResult: GoogleMaintenanceOauthResult | null;
@@ -6787,6 +7066,12 @@ function ProjectsPage({
   >({});
   const [transcriptionMode, setTranscriptionMode] =
     useState<TranscriptionMode>(parseTranscriptionMode);
+  const [historyReviewHeader, setHistoryReviewHeader] = useState<HistoryReviewHeader | null>(null);
+  const [batchReviewHeader, setBatchReviewHeader] = useState<BatchReviewHeader | null>(null);
+  const [liveScreenHeader, setLiveScreenHeader] = useState<LiveScreenHeader | null>(null);
+  const [maintenanceScreenHeader, setMaintenanceScreenHeader] = useState<MaintenanceScreenHeader | null>(null);
+  const transcriptionHeading = useRef<HTMLHeadingElement>(null);
+  const previousLiveScreenFocus = useRef<LiveScreenHeader["focus"]>("none");
   const [liveTranscripts, setLiveTranscripts] = useState<
     Record<string, string[]>
   >({});
@@ -7271,11 +7556,34 @@ function ProjectsPage({
   }, [requestedTranscriptionMode, selectedProject?.id]);
   const section = transcriptionSections.find(({ id }) => id === transcriptionMode) ?? transcriptionSections[0];
   const tasksView = transcriptionMode === "history" ? "history" : "batch";
+  const currentReview = tasksView === "history" && historyReviewHeader?.projectId === selectedProject?.id
+    ? historyReviewHeader : null;
+  const currentMaintenanceScreen = transcriptionMode === "maintenance" ? maintenanceScreenHeader : null;
+  const currentBatchReview = batchReviewHeader?.projectId === selectedProject?.id && (
+    transcriptionMode === "batch" || (transcriptionMode === "history" && batchReviewHeader?.longMediaFromHistory)
+  ) ? batchReviewHeader : null;
+  const currentLiveScreen = transcriptionMode === "live" && liveScreenHeader?.projectId === selectedProject?.id ? liveScreenHeader : null;
+  const maintenanceTitle = currentMaintenanceScreen?.title;
+  useEffect(() => {
+    if (maintenanceTitle || currentBatchReview?.title) transcriptionHeading.current?.focus();
+  }, [maintenanceTitle, currentBatchReview?.title, currentBatchReview?.focusRequest]);
+  const liveScreenTitle = currentLiveScreen?.title;
+  const liveScreenFocus = currentLiveScreen?.focus ?? "none";
+  useEffect(() => {
+    const previous = previousLiveScreenFocus.current;
+    // The panel restores its action focus when a clear confirmation closes.
+    const needsHeading = liveScreenFocus === "confirmation" ||
+      (previous !== "confirmation" && (liveScreenFocus === "heading" || previous === "heading"));
+    if (active && transcriptionMode === "live" && needsHeading) transcriptionHeading.current?.focus();
+    previousLiveScreenFocus.current = active && transcriptionMode === "live" ? liveScreenFocus : "none";
+  }, [active, liveScreenFocus, liveScreenTitle, transcriptionMode]);
   return (
-    <section className="page transcriptions-page">
+    <section className="page transcriptions-page" data-history-review={currentReview ? true : undefined} data-maintenance-screen={currentMaintenanceScreen ? true : undefined} data-batch-review={currentBatchReview ? true : undefined} data-live-screen={currentLiveScreen ? true : undefined}>
       <header className="workspace-heading">
-        <h1 className="page-title">{section.title}</h1>
-        <p>{section.intro}</p>
+        <h1 className="page-title" id="transcription-page-title" tabIndex={currentMaintenanceScreen || currentBatchReview || transcriptionMode === "live" ? -1 : undefined} ref={transcriptionHeading}>
+          {currentReview?.title ?? currentMaintenanceScreen?.title ?? currentBatchReview?.title ?? currentLiveScreen?.title ?? section.title}
+        </h1>
+        <p>{currentReview?.description ?? currentMaintenanceScreen?.description ?? currentBatchReview?.description ?? currentLiveScreen?.description ?? section.intro}</p>
       </header>
       {loading && <p role="status">Подготавливаем транскрибации…</p>}
       {error && (
@@ -7367,6 +7675,8 @@ function ProjectsPage({
               >
                 <PreparationPanel
                   historyOnly={transcriptionMode === "history"}
+                  onHistoryReviewHeader={setHistoryReviewHeader}
+                  onBatchReviewHeader={setBatchReviewHeader}
                   key={selectedProject.id}
                   project={selectedProject}
                   csrf={csrf}
@@ -7375,6 +7685,8 @@ function ProjectsPage({
                   sources={selectedSources}
                   requestedSourceId={requestedSourceId}
                   onRequestedSourceHandled={onRequestedSourceHandled}
+                  requestedLocalModel={active && transcriptionMode === "batch" ? requestedLocalModel : null}
+                  onRequestedLocalModelHandled={onRequestedLocalModelHandled}
                   googleConnection={googleConnection}
                   googleConnectionState={googleConnectionState}
                   onReloadGoogleConnection={loadGoogleConnection}
@@ -7428,6 +7740,7 @@ function ProjectsPage({
                   projectId={selectedProject.id}
                   csrf={csrf}
                   onCsrf={onCsrf}
+                  onScreenChange={setLiveScreenHeader}
                   active={active && transcriptionMode === "live"}
                   onOpenBatch={() => selectTranscriptionMode("batch")}
                   initialSegments={liveTranscripts[selectedProject.id] ?? []}
@@ -7455,6 +7768,9 @@ function ProjectsPage({
                     maintenanceOauthResult={maintenanceOauthResult}
                     view="workspace"
                     onOpenConnections={onOpenMaintenanceConnections}
+                    onOpenHistory={() => selectTranscriptionMode("history")}
+                    ownerUserId={ownerUserId}
+                    onScreenHeaderChange={setMaintenanceScreenHeader}
                   />
                 )}
               </div>
@@ -7966,7 +8282,7 @@ const SETTINGS_SECTION_LABELS: Record<(typeof SETTINGS_SECTION_IDS)[number], str
 function focusSettingsAnchor(section: SettingsSection) {
   const anchor = window.location.hash.slice(1);
   if (!((section === "diagnostics" && anchor === "security-audit-title") ||
-        (section === "connections" && anchor === "stt-dictionaries-title"))) return false;
+        (section === "connections" && (anchor === "stt-dictionaries-title" || anchor === "connection-google-drive")))) return false;
   const target = document.getElementById(anchor);
   if (!target) return false;
   const disclosure = target.closest("details");
@@ -9314,7 +9630,7 @@ function SettingsPage({
           <SttDictionariesPanel csrf={csrf} onCsrf={onCsrf} />
           <h3 id="connection-storage" tabIndex={-1}>Облачные диски</h3>
           <YandexDiskConnectionPanel csrf={csrf} onCsrf={onCsrf} />
-          <h3>Google Drive</h3>
+          <h3 id="connection-google-drive">Google Drive</h3>
           <p
             className={
               googleConnection?.connected && googleConnection.picker_ready
@@ -10552,6 +10868,7 @@ function PlatformShell() {
   const [requestedSourceId, setRequestedSourceId] = useState<string | null>(
     null,
   );
+  const [requestedLocalModel, setRequestedLocalModel] = useState<{ owner: string; selection: LocalTranscriptionSelection } | null>(null);
   const [requestedTranscriptionMode, setRequestedTranscriptionMode] =
     useState<"maintenance" | "batch" | null>(null);
   const [projectsOpened, setProjectsOpened] = useState(false);
@@ -11002,6 +11319,11 @@ function PlatformShell() {
               navigate(nextPage);
             }}
             onOpenConnections={() => navigate("settings", "connections")}
+            onOpenGoogleDrive={() => {
+              navigate("settings", "connections");
+              window.history.replaceState(window.history.state, "", "/settings/connections#connection-google-drive");
+            }}
+            onOpenDevices={() => navigate("settings", "devices")}
             onOpenJob={(job) => {
               setRequestedProjectId(job.project_id);
               setRequestedTranscriptionMode("batch");
@@ -11030,6 +11352,8 @@ function PlatformShell() {
               onRequestedProjectHandled={() => setRequestedProjectId(null)}
               requestedSourceId={requestedSourceId}
               onRequestedSourceHandled={() => setRequestedSourceId(null)}
+              requestedLocalModel={requestedLocalModel?.owner === user.email ? requestedLocalModel.selection : null}
+              onRequestedLocalModelHandled={() => setRequestedLocalModel(null)}
               requestedTranscriptionMode={requestedTranscriptionMode}
               onRequestedTranscriptionModeHandled={() =>
                 setRequestedTranscriptionMode(null)
@@ -11057,15 +11381,23 @@ function PlatformShell() {
         {page === "settings" && settingsSection === "overview" && (
           <SettingsLanding onSelect={(target) => navigate("settings", target)} onBack={() => navigate("dashboard")} />
         )}
-        {page === "settings" && (settingsSection === "analytics" || settingsSection === "devices") && (
+        {page === "settings" && settingsSection === "devices" && (
+          <LocalExecutionPanel key={user.email} csrf={csrf} onCsrf={refreshSettingsCsrf} onBack={() => navigate("settings", "overview")}
+            onUseModel={selection => {
+              setRequestedLocalModel({ owner: user.email, selection });
+              setRequestedProjectId(null);
+              setRequestedSourceId(null);
+              setRequestedTranscriptionMode("batch");
+              navigate("projects");
+            }} />
+        )}
+        {page === "settings" && settingsSection === "analytics" && (
           <section className="settings-landing">
             <header className="workspace-heading">
-              <h1 className="page-title">{settingsSection === "devices" ? "Windows Companion" : "Аналитика и расход"}</h1>
-              <p>{settingsSection === "devices" ? "Подключайте компьютеры и проверяйте доступность локальных моделей." : "Проверьте задания и данные о расходах провайдеров."}</p>
+              <h1 className="page-title">Аналитика и расход</h1>
+              <p>Проверьте задания и данные о расходах провайдеров.</p>
             </header>
-            {settingsSection === "devices"
-              ? <LocalExecutionPanel key={user.email} csrf={csrf} onCsrf={refreshSettingsCsrf} />
-              : <SettingsAnalytics csrf={csrf} onCsrf={refreshSettingsCsrf} requestProjects={requestProjectCollection} />}
+            <SettingsAnalytics csrf={csrf} onCsrf={refreshSettingsCsrf} requestProjects={requestProjectCollection} />
             <footer className="workspace-action-bar">
               <button type="button" onClick={() => navigate("settings", "overview")}>К настройкам</button>
             </footer>

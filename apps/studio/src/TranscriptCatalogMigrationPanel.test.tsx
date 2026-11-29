@@ -204,6 +204,8 @@ const singleCatalogApply = {
 function renderPanel(
   pickerReady = true,
   view: "connections" | "workspace" = "workspace",
+  ownerUserId?: string,
+  onOpenConnections?: () => void,
 ) {
   return render(
     <TranscriptCatalogMigrationPanel
@@ -214,6 +216,8 @@ function renderPanel(
       pickerReady={pickerReady}
       maintenanceOauthResult={null}
       view={view}
+      ownerUserId={ownerUserId}
+      onOpenConnections={onOpenConnections}
     />,
   );
 }
@@ -399,7 +403,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each(["picked", "cancel"] as const)("exports the manifest only after folder selection: %s", async (action) => {
+  it.each(["picked", "cancel"] as const)("exports the manifest only after folder selection and confirmation: %s", async (action) => {
     vi.spyOn(googlePicker, "openGooglePicker").mockResolvedValue(action === "cancel"
       ? { action: "cancel", docs: [] } : { action: "picked", docs: [{ id: "chosen-folder", name: "Synthetic" }] });
     const fetchMock = vi.fn((url: string) => {
@@ -413,8 +417,16 @@ describe("TranscriptCatalogMigrationPanel", () => {
     renderPanel();
     await userEvent.click(screen.getByRole("button", { name: "Сохранить манифест в Google Drive" }));
     if (action === "picked") {
+      const screenExport = await screen.findByRole("region", { name: "Экспорт" });
+      expect(screenExport).toHaveTextContent("Synthetic");
+      expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/api/transcript-catalog/export"))).toBe(false);
+      await userEvent.click(screen.getByRole("button", { name: "Назад", exact: true }));
+      expect(screen.getByRole("button", { name: "Сохранить манифест в Google Drive" })).toHaveFocus();
+      await userEvent.click(screen.getByRole("button", { name: "Сохранить манифест в Google Drive" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Сохранить JSON", exact: true }));
       expect(await screen.findByText(/Манифест сохранён в выбранную папку/)).toBeInTheDocument();
       expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/transcript-catalog/export"), expect.objectContaining({ body: JSON.stringify({ folder_id: "chosen-folder" }) }));
+      expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/api/transcript-catalog/export"))).toHaveLength(1);
     } else {
       expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/api/transcript-catalog/export"))).toBe(false);
     }
@@ -1059,6 +1071,74 @@ describe("TranscriptCatalogMigrationPanel", () => {
       }),
     ).not.toBeInTheDocument();
     expect(region).toHaveTextContent("Корневая папка: Другой архив");
+  });
+
+  it("keeps an explicitly selected folder through access recovery without replaying the check", async () => {
+    const onOpenConnections = vi.fn();
+    const requests: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, options?: RequestInit) => {
+      if (isLatestRunRequest(url)) return json({ run: null });
+      if (url.endsWith("/api/google/maintenance/connection")) return json(readyMaintenanceConnection);
+      if (url.endsWith("/api/google/picker/session")) return sessionResponse();
+      if (url.endsWith("/standardization/dry-run")) {
+        requests.push(JSON.parse(String(options?.body)));
+        return json({ detail: { reason: "catalog_google_reauthorization_required" } }, false, 403);
+      }
+      return json({}, false, 404);
+    }));
+    vi.spyOn(googlePicker, "openGooglePicker").mockResolvedValue({
+      action: "picked",
+      docs: [{ id: "selected-folder-2026", name: "Ноябрь" }],
+    });
+    const first = renderPanel(true, "workspace", "owner-a", onOpenConnections);
+    const operation = () => screen.getByRole("region", { name: "Привести документы к текущему формату" });
+    await screen.findByText(/Расширенный доступ подключён/);
+    await userEvent.click(within(operation()).getByRole("button", { name: "Выбрать папку" }));
+    await userEvent.click(within(operation()).getByRole("button", { name: "Проверить документы" }));
+    const heading = await within(operation()).findByRole("heading", { name: "Нужен доступ к Google Drive" });
+    expect(heading).toHaveFocus();
+    await userEvent.click(within(operation()).getByRole("button", { name: "К подключениям" }));
+    expect(onOpenConnections).toHaveBeenCalledOnce();
+    expect(requests).toEqual([expect.objectContaining({ folder_id: "selected-folder-2026" })]);
+    first.unmount();
+
+    const second = renderPanel(true, "workspace", "owner-a");
+    await screen.findByText(/Расширенный доступ подключён/);
+    expect(operation()).toHaveTextContent("Корневая папка: Ноябрь");
+    expect(within(operation()).getByRole("button", { name: "Проверить документы" })).toBeEnabled();
+    expect(requests).toHaveLength(1);
+    second.unmount();
+
+    renderPanel(true, "workspace", "owner-b");
+    await screen.findByText(/Расширенный доступ подключён/);
+    expect(within(operation()).getByRole("button", { name: "Проверить документы" })).toBeDisabled();
+    expect(operation()).not.toHaveTextContent("Ноябрь");
+  });
+
+  it("does not attach a late historical preview to a newly chosen target with the same name", async () => {
+    let releaseLatest!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { releaseLatest = resolve; });
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("runs?workflow=standardization")) return pending;
+      if (isLatestRunRequest(url)) return json({ run: null });
+      if (url.endsWith("/api/google/maintenance/connection")) return json(readyMaintenanceConnection);
+      if (url.endsWith("/api/google/picker/session")) return sessionResponse();
+      return json({}, false, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(googlePicker, "openGooglePicker").mockResolvedValue({
+      action: "picked",
+      docs: [{ id: "new-folder-id", name: "Архив" }],
+    });
+    renderPanel();
+    await screen.findByText(/Расширенный доступ подключён/);
+    const operation = screen.getByRole("region", { name: "Привести документы к текущему формату" });
+    await userEvent.click(within(operation).getByRole("button", { name: "Выбрать папку" }));
+    expect(operation).toHaveTextContent("Корневая папка: Архив");
+    releaseLatest(await json({ run: completedRun(runIds.standardizationDryRun, standardizationDryRun, "folder_tree", "Архив") }));
+    await userEvent.tab();
+    expect(within(operation).queryByRole("button", { name: /Обновить документы/ })).not.toBeInTheDocument();
+    expect(within(operation).getByRole("button", { name: "Проверить документы" })).toBeEnabled();
   });
 
   it("restores a durable run and follows it to completion after reload", async () => {

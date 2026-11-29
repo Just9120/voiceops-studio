@@ -85,6 +85,7 @@ export const AUDIT_EVENT_LABELS: Record<string, string> = {
     "transcript_catalog.cleared": "Манифест Studio очищен",
     "transcript_catalog.exported": "Манифест Studio сохранён",
     "history.cleared": "История транскрибаций очищена",
+    "history.selection_hidden": "Выбранные записи скрыты из истории",
     "analytics.cleared": "Аналитика транскрибаций очищена",
     "audio.direct_drive_upload.verified": "Исходный файл сохранён в Google Drive",
     "audio_preparation.cancelled": "Подготовка аудио отменена",

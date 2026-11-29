@@ -442,7 +442,7 @@ test('Audio workspace processes a device WAV in-browser without uploading source
   await expect(
     page.getByText('Выбрано файлов: 1 · обработка на устройстве'),
   ).toBeVisible();
-  await expect(page.getByLabel('Формат результата')).toHaveValue('wav');
+  await expect(page.getByLabel('Формат результата')).toContainText('WAV');
   await expect(page.getByLabel('Формат результата')).toBeDisabled();
   const parameters = page
     .getByRole('heading', { name: 'Подготовка' })
@@ -659,9 +659,13 @@ test('Live captures browser audio, exports text and restores its encrypted draft
   await page.getByRole('tab', { name: 'Live-транскрибация' }).click();
   const live = page.getByRole('region', { name: 'Live-транскрибация' });
   await expect(live).toBeVisible();
-  await expect(live.getByLabel('Звук вкладки или экрана')).toBeChecked();
-  await expect(live.getByLabel('Микрофон или аудиовход')).not.toBeChecked();
-  await live.getByLabel('Микрофон или аудиовход').check();
+  const capture = live.getByRole('button', {name:'Захват',exact:true});
+  await expect(capture).toContainText('Звук вкладки');
+  await expect(live.getByLabel('Устройство ввода')).toHaveCount(0);
+  await capture.click();
+  const capturePicker = page.getByRole('dialog', {name:'Захват',exact:true});
+  await capturePicker.getByRole('button', {name:'Звук вкладки и микрофон',exact:true}).click();
+  await capturePicker.getByRole('button', {name:'Готово'}).click();
   await expect(live.getByLabel('Устройство ввода')).toContainText(
     'Browser E2E microphone',
   );
@@ -1269,14 +1273,20 @@ test('processing cancellation records a request without claiming completion', as
     .first();
   await expect(processingCard.getByText('Статус: Обрабатывается')).toBeVisible();
 
+  const cancelTrigger = processingCard.getByRole('button', { name: 'Запросить отмену' });
+  await cancelTrigger.click();
+  const review = page.getByRole('region', { name: 'Что произойдёт' });
+  await expect(review.getByText('Задание будет отменено')).toBeVisible();
+  await review.getByRole('button', { name: 'Продолжить обработку' }).click();
+  await expect(cancelTrigger).toBeFocused();
+  expect(integrationRequests).toEqual([]);
+  await cancelTrigger.click();
   const cancelResponsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
       response.url().endsWith('/cancel'),
   );
-  await processingCard
-    .getByRole('button', { name: 'Запросить отмену' })
-    .click();
+  await review.getByRole('button', { name: 'Отменить задание', exact: true }).click();
 
   const cancelResponse = await cancelResponsePromise;
   expect(cancelResponse.status()).toBe(200);
@@ -1407,12 +1417,15 @@ test('queued cancellation performs one bounded API mutation', async ({
     .first();
   await expect(queuedCard.getByText('Статус: В очереди')).toBeVisible();
 
+  await queuedCard.getByRole('button', { name: 'Отменить' }).click();
+  const review = page.getByRole('region', { name: 'Что произойдёт' });
+  await expect(review.getByText('Задание будет отменено')).toBeVisible();
   const cancelResponsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
       response.url().endsWith('/cancel'),
   );
-  await queuedCard.getByRole('button', { name: 'Отменить' }).click();
+  await review.getByRole('button', { name: 'Отменить задание', exact: true }).click();
 
   const cancelResponse = await cancelResponsePromise;
   expect(cancelResponse.status()).toBe(200);

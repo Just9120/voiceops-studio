@@ -4,6 +4,7 @@ import * as googlePicker from "./googlePicker";
 import type { PickerSession } from "./googlePicker";
 import { googlePickerFailureMessage } from "./googlePickerErrors";
 import { ConfirmClearDialog } from "./ConfirmClearDialog";
+import { useFormDraft } from "./formDrafts";
 import {
   cancelLatestRequests,
   LATEST_REQUEST_CANCEL_REASON,
@@ -43,6 +44,9 @@ type TranscriptMaintenanceSelectionMode =
   | "folder_tree"
   | "single_document";
 type SelectedTarget = { id: string; name: string };
+type TargetDraft = { mode: TranscriptMaintenanceSelectionMode; target: SelectedTarget | null };
+export type MaintenanceScreenHeader = { title: string; description: string };
+type MaintenanceScreen = TranscriptMaintenanceWorkflow | "manifest";
 type Mutate = <T>(path: string, options: RequestInit) => Promise<T>;
 type GoogleOauthStart = { authorization_url: string; expires_at: string };
 type GoogleMaintenanceConnection = {
@@ -414,6 +418,16 @@ const ERROR_MESSAGES: Record<string, string> = {
     "Операция остановлена из-за внутренней ошибки. Повторите проверку; если ошибка повторится, скачайте диагностику.",
 };
 
+const ACCESS_RECONNECT_REASONS = new Set([
+  "catalog_google_connection_missing",
+  "catalog_google_connection_inactive",
+  "catalog_google_maintenance_connection_missing",
+  "catalog_google_maintenance_connection_inactive",
+  "catalog_google_maintenance_account_mismatch",
+  "catalog_google_reauthorization_required",
+  "catalog_google_scope_unavailable",
+]);
+
 const OPERATION_COPY = {
   standardization: {
     title: "Привести документы к текущему формату",
@@ -559,7 +573,7 @@ function MaintenanceItemsTable<T extends { position: number; name: string }>({
 }: {
   items: T[];
   columns: string[];
-  renderCells: (item: T) => ReactNode;
+  renderCells: (item: T) => ReactNode[];
 }) {
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(MAINTENANCE_RESULT_PAGE_SIZE);
@@ -594,15 +608,22 @@ function MaintenanceItemsTable<T extends { position: number; name: string }>({
       </label>
       {visibleItems.length > 0 ? (
         <div className="catalog-migration-table-wrap">
-          <table className="catalog-migration-table">
-            <thead>
-              <tr>
-                {columns.map((column) => <th key={column}>{column}</th>)}
+          <table className="catalog-migration-table" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                {columns.map((column) => <th key={column} role="columnheader" scope="col">{column}</th>)}
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {visibleItems.map((item) => (
-                <tr key={item.position}>{renderCells(item)}</tr>
+                <tr key={item.position} role="row">
+                  {renderCells(item).map((content, index) => (
+                    <td key={columns[index]} role="cell">
+                      {index > 0 && <span className="maintenance-cell-label" aria-hidden="true">{columns[index]}</span>}
+                      {content}
+                    </td>
+                  ))}
+                </tr>
               ))}
             </tbody>
           </table>
@@ -686,15 +707,15 @@ function StandardizationDryRunResult({
       <MaintenanceItemsTable
         items={result.items}
         columns={["Документ", "Формат", "Дата источника", "Что произойдёт"]}
-        renderCells={(item) => <>
-          <td>{item.name}</td>
-          <td>{STANDARD_LABELS[item.standard_status]}</td>
-          <td>{SOURCE_CREATION_LABELS[item.source_creation_status]}</td>
-          <td>
+        renderCells={(item) => [
+          item.name,
+          STANDARD_LABELS[item.standard_status],
+          SOURCE_CREATION_LABELS[item.source_creation_status],
+          <>
             {STANDARDIZATION_ACTION_LABELS[item.action]}
             <Reason reason={item.reason_code} />
-          </td>
-        </>}
+          </>,
+        ]}
       />
     </>
   );
@@ -730,20 +751,20 @@ function CatalogDryRunResult({
       <MaintenanceItemsTable
         items={result.items}
         columns={["Документ", "Формат", "Учёт Studio", "Что произойдёт"]}
-        renderCells={(item) => <>
-          <td>{item.name}</td>
-          <td>{STANDARD_LABELS[item.standard_status]}</td>
-          <td>
+        renderCells={(item) => [
+          item.name,
+          STANDARD_LABELS[item.standard_status],
+          <>
             {IMPORT_LABELS[item.import_status]}
             <span className="muted catalog-settings-status">
               {SETTINGS_LABELS[item.settings_status]}
             </span>
-          </td>
-          <td>
+          </>,
+          <>
             {CATALOG_ACTION_LABELS[item.action]}
             <Reason reason={item.reason_code} />
-          </td>
-        </>}
+          </>,
+        ]}
       />
     </>
   );
@@ -799,15 +820,15 @@ function StandardizationApplyResult({
       <MaintenanceItemsTable
         items={result.items}
         columns={["Документ", "Дата источника", "Действие", "Результат"]}
-        renderCells={(item) => <>
-          <td>{item.name}</td>
-          <td>{SOURCE_CREATION_LABELS[item.source_creation_status]}</td>
-          <td>{STANDARDIZATION_ACTION_LABELS[item.action]}</td>
-          <td>
+        renderCells={(item) => [
+          item.name,
+          SOURCE_CREATION_LABELS[item.source_creation_status],
+          STANDARDIZATION_ACTION_LABELS[item.action],
+          <>
             {STANDARDIZATION_OUTCOME_LABELS[item.outcome]}
             <Reason reason={item.reason_code} />
-          </td>
-        </>}
+          </>,
+        ]}
       />
     </>
   );
@@ -849,14 +870,14 @@ function CatalogApplyResult({
       <MaintenanceItemsTable
         items={result.items}
         columns={["Документ", "Действие", "Результат"]}
-        renderCells={(item) => <>
-          <td>{item.name}</td>
-          <td>{CATALOG_ACTION_LABELS[item.action]}</td>
-          <td>
+        renderCells={(item) => [
+          item.name,
+          CATALOG_ACTION_LABELS[item.action],
+          <>
             {CATALOG_OUTCOME_LABELS[item.outcome]}
             <Reason reason={item.reason_code} />
-          </td>
-        </>}
+          </>,
+        ]}
       />
     </>
   );
@@ -883,10 +904,24 @@ function MaintenanceOperationCard({
   workflow,
   operationReady,
   mutate,
+  ownerUserId,
+  onOpenConnections,
+  hidden,
+  focused,
+  onFocusScreen,
+  onCloseScreen,
+  onScreenHeaderChange,
 }: {
   workflow: TranscriptMaintenanceWorkflow;
   operationReady: boolean;
   mutate: Mutate;
+  ownerUserId?: string;
+  onOpenConnections?: () => void;
+  hidden?: boolean;
+  focused?: boolean;
+  onFocusScreen?: (screen: MaintenanceScreen) => void;
+  onCloseScreen: () => void;
+  onScreenHeaderChange?: (header: MaintenanceScreenHeader | null) => void;
 }) {
   const copy = OPERATION_COPY[workflow];
   const [selectionMode, setSelectionMode] =
@@ -903,21 +938,66 @@ function MaintenanceOperationCard({
     useState<TranscriptMaintenanceRun | null>(null);
   const [busy, setBusy] = useState<BusyState>(null);
   const [message, setMessage] = useState("");
+  const [requiresAccess, setRequiresAccess] = useState(false);
   const pickerActive = useRef(false);
+  const ignoreInitialRestore = useRef(false);
+  const revealResult = useRef(false);
+  const resultHeading = useRef<HTMLHeadingElement>(null);
+  const targetPickerButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
   const runInProgress =
     activeRun?.status === "queued" || activeRun?.status === "running";
+  const reviewedTarget = activeRun
+    ? { mode: activeRun.selection_mode, name: activeRun.target_name }
+    : null;
+  const displayedTarget = selectedTarget ? { mode: selectionMode, name: selectedTarget.name } : reviewedTarget;
+  const reviewTarget = reviewedTarget ?? displayedTarget;
+  const pickerMode = displayedTarget?.mode ?? selectionMode;
+
+  useFormDraft(
+    ownerUserId ? `maintenance:${encodeURIComponent(ownerUserId)}:${workflow}` : null,
+    { mode: selectionMode, target: selectedTarget } satisfies TargetDraft,
+    (value) => {
+      if (!value || typeof value !== "object") return;
+      const { mode, target } = value as Partial<TargetDraft>;
+      if ((mode !== "folder_tree" && mode !== "single_document")
+          || !target || typeof target.id !== "string" || !/^[a-zA-Z0-9_-]{1,256}$/.test(target.id)
+          || typeof target.name !== "string" || !target.name.trim() || target.name.length > 160) return;
+      setSelectionMode(mode);
+      setSelectedTarget(target);
+    },
+  );
+  const operationRunning = runInProgress || busy === "dry-run" || busy === "apply";
+  const resultTitle = operationRunning ? (busy === "apply" || activeRun?.operation === "apply" ? "Применяем изменения" : "Проверяем документы")
+    : requiresAccess ? "Нужен доступ к Google Drive"
+    : applyResult ? "Обслуживание завершено"
+    : dryRun ? "Результат проверки"
+    : message ? "Операция не завершена"
+    : "Проверка и результат";
+  const resultDescription = operationRunning ? "Здесь появится подтверждённый результат операции."
+    : requiresAccess ? "Восстановите доступ, затем повторите проверку."
+    : applyResult ? "Итог операции сохранён в Studio."
+    : dryRun ? "Проверка завершена. Документы и каталог сохранятся без изменений до подтверждения."
+    : copy.description;
+  useEffect(() => {
+    if (focused) onScreenHeaderChange?.({ title: resultTitle, description: resultDescription });
+    if (!focused && returnFocus.current) {
+      returnFocus.current = false;
+      targetPickerButton.current?.focus();
+    }
+  }, [focused, onScreenHeaderChange, resultDescription, resultTitle]);
+  useEffect(() => {
+    if (!revealResult.current || !(message || dryRun || applyResult) || operationRunning) return;
+    revealResult.current = false;
+    if (!focused) resultHeading.current?.focus();
+  }, [applyResult, dryRun, focused, message, operationRunning]);
 
   function acceptRun(run: TranscriptMaintenanceRun) {
     if (run.workflow !== workflow) {
       throw new Error("invalid maintenance run workflow");
     }
     setActiveRun(run);
-    setSelectionMode(run.selection_mode);
-    setSelectedTarget((current) =>
-      current?.name === run.target_name
-        ? current
-        : { id: "", name: run.target_name },
-    );
+    setRequiresAccess(run.status === "failed" && ACCESS_RECONNECT_REASONS.has(run.error?.code ?? ""));
     if (run.status === "failed") {
       setMessage(maintenanceRunErrorMessage(run));
       setDryRun(null);
@@ -946,12 +1026,16 @@ function MaintenanceOperationCard({
       { cache: "no-store", signal: controller.signal },
     ).then(
       (value) => {
-        if (cancelled) return;
-        const run = parseLatestRun(value);
-        if (run) acceptRun(run);
+        if (cancelled || ignoreInitialRestore.current) return;
+        try {
+          const run = parseLatestRun(value);
+          if (run) acceptRun(run);
+        } catch {
+          setMessage("Не удалось восстановить состояние обслуживания.");
+        }
       },
       () => {
-        if (!cancelled) {
+        if (!cancelled && !ignoreInitialRestore.current) {
           setMessage("Не удалось восстановить состояние обслуживания.");
         }
       },
@@ -997,10 +1081,12 @@ function MaintenanceOperationCard({
   }, [activeRun?.id, activeRun?.status, runInProgress]);
 
   function resetResult() {
+    ignoreInitialRestore.current = true;
     setDryRun(null);
     setApplyResult(null);
     setPreviewRunId(null);
     setActiveRun(null);
+    setRequiresAccess(false);
   }
 
   async function pickerSession(): Promise<PickerSession> {
@@ -1012,7 +1098,7 @@ function MaintenanceOperationCard({
   function changeSelectionMode(
     nextMode: TranscriptMaintenanceSelectionMode,
   ) {
-    if (nextMode === selectionMode) return;
+    if (nextMode === pickerMode) return;
     setSelectionMode(nextMode);
     setSelectedTarget(null);
     setMessage("");
@@ -1027,7 +1113,7 @@ function MaintenanceOperationCard({
     setMessage("");
     try {
       const result = await googlePicker.openGooglePicker(
-        selectionMode === "folder_tree"
+        pickerMode === "folder_tree"
           ? "transcript-folder"
           : "transcript-document",
         await pickerSession(),
@@ -1041,17 +1127,18 @@ function MaintenanceOperationCard({
       const target = result.docs[0];
       if (!target?.id || result.docs.length !== 1) {
         setMessage(
-          selectionMode === "folder_tree"
+          pickerMode === "folder_tree"
             ? "Выберите одну папку Google Drive."
             : "Выберите один Google Doc.",
         );
         return;
       }
+      setSelectionMode(pickerMode);
       setSelectedTarget({
         id: target.id,
         name: safeName(
           target.name,
-          selectionMode === "folder_tree"
+          pickerMode === "folder_tree"
             ? "Выбранная папка Google Drive"
             : "Выбранный Google Doc",
         ),
@@ -1081,6 +1168,8 @@ function MaintenanceOperationCard({
     setBusy("dry-run");
     setMessage("");
     resetResult();
+    revealResult.current = true;
+    onFocusScreen?.(workflow);
     try {
       const raw = await mutate<unknown>(
         `/transcript-maintenance/${workflow === "standardization" ? "standardization" : "catalog-import"}/dry-run`,
@@ -1094,6 +1183,7 @@ function MaintenanceOperationCard({
       acceptRun(parseTranscriptMaintenanceRun(raw));
     } catch (error) {
       setDryRun(null);
+      setRequiresAccess(ACCESS_RECONNECT_REASONS.has(apiReason(error) ?? ""));
       setMessage(maintenanceErrorMessage(error));
     } finally {
       setBusy(null);
@@ -1103,7 +1193,6 @@ function MaintenanceOperationCard({
   async function applyOperation() {
     if (
       !operationReady ||
-      !selectedTarget ||
       !dryRun ||
       !previewRunId ||
       dryRun.workflow !== workflow ||
@@ -1124,6 +1213,8 @@ function MaintenanceOperationCard({
     }
     setBusy("apply");
     setMessage("");
+    revealResult.current = true;
+    onFocusScreen?.(workflow);
     try {
       const raw = await mutate<unknown>(
         `/transcript-maintenance/${workflow === "standardization" ? "standardization" : "catalog-import"}/apply`,
@@ -1139,6 +1230,7 @@ function MaintenanceOperationCard({
       acceptRun(parseTranscriptMaintenanceRun(raw));
     } catch (error) {
       setDryRun(null);
+      setRequiresAccess(ACCESS_RECONNECT_REASONS.has(apiReason(error) ?? ""));
       setMessage(maintenanceErrorMessage(error));
     } finally {
       setBusy(null);
@@ -1147,15 +1239,32 @@ function MaintenanceOperationCard({
 
   const actionable =
     dryRun && dryRun.workflow === workflow ? actionableCount(dryRun) : 0;
+  const applyControl = dryRun?.workflow === workflow ? (
+    <button
+      type="button"
+      className="primary"
+      disabled={!operationReady || operationRunning || busy !== null || !previewRunId || actionable === 0}
+      onClick={applyOperation}
+    >
+      {busy === "apply" ? "Применяем…" : `${copy.applyLabel} (${actionable})`}
+    </button>
+  ) : null;
+  const reconnectControl = requiresAccess && onOpenConnections ? (
+    <button type="button" className={focused ? "primary" : "secondary maintenance-access-action"} onClick={onOpenConnections}>
+      К подключениям
+    </button>
+  ) : null;
 
   return (
     <section
       className="card transcript-catalog-migration transcript-maintenance-operation"
       aria-labelledby={`transcript-maintenance-${workflow}-title`}
+      hidden={hidden}
+      data-focused={focused || undefined}
     >
-      <h3 id={`transcript-maintenance-${workflow}-title`}>{copy.title}</h3>
-      <p>{copy.description}</p>
-      <div className="maintenance-target">
+      <h3 className={focused ? "visually-hidden" : undefined} id={`transcript-maintenance-${workflow}-title`}>{copy.title}</h3>
+      {!focused && <p>{copy.description}</p>}
+      <div className="maintenance-target" hidden={focused}>
         <p className="muted">
           Сначала выполните проверку — она ничего не изменит. Содержимое
           документов не показывается в браузере.
@@ -1167,7 +1276,7 @@ function MaintenanceOperationCard({
         </label>
         <select
           id={`transcript-maintenance-${workflow}-selection-mode`}
-          value={selectionMode}
+          value={pickerMode}
           disabled={!operationReady || busy !== null || runInProgress}
           onChange={(event) =>
             changeSelectionMode(
@@ -1181,13 +1290,14 @@ function MaintenanceOperationCard({
         <div className="actions">
           <button
             type="button"
+            ref={targetPickerButton}
             disabled={!operationReady || busy !== null || runInProgress}
             onClick={chooseTarget}
           >
             {busy === "target-picker"
               ? "Открываем Google Drive…"
-              : selectedTarget
-                ? selectionMode === "folder_tree"
+              : displayedTarget
+                ? displayedTarget.mode === "folder_tree"
                   ? "Сменить папку"
                   : "Сменить документ"
                 : selectionMode === "folder_tree"
@@ -1209,25 +1319,31 @@ function MaintenanceOperationCard({
             {busy === "dry-run" ? "Проверяем…" : "Проверить документы"}
           </button>
         </div>
-        {selectedTarget && (
+        {displayedTarget && (
           <p className="folder-status" role="status">
-            {selectionMode === "folder_tree" ? (
+            {displayedTarget.mode === "folder_tree" ? (
               <>
-                Корневая папка: <b>{selectedTarget.name}</b>. Будут проверены
+                Корневая папка: <b>{displayedTarget.name}</b>. Будут проверены
                 Google Docs в ней и всех подпапках.
               </>
             ) : (
               <>
-                Выбран документ: <b>{selectedTarget.name}</b>. Будет проверен
+                Выбран документ: <b>{displayedTarget.name}</b>. Будет проверен
                 только этот Google Doc.
               </>
             )}
           </p>
         )}
       </div>
-      <div className="maintenance-review">
-        <h4>Проверка и результат</h4>
-        {!message && !runInProgress && !dryRun && !applyResult && (
+      <div className="maintenance-review" data-result={dryRun || applyResult || requiresAccess ? true : undefined}>
+        <h4 ref={resultHeading} tabIndex={-1}>{focused ? (applyResult ? "Итог" : dryRun && !operationRunning ? "Сводка" : copy.title) : resultTitle}</h4>
+        {(dryRun || applyResult || focused) && reviewTarget && (
+          <p className="muted">
+            {reviewTarget.mode === "folder_tree" ? "Проверяемая папка" : "Проверяемый документ"} · {reviewTarget.name}
+          </p>
+        )}
+        {!focused && dryRun && !operationRunning && <p>{resultDescription}</p>}
+        {!message && !operationRunning && !dryRun && !applyResult && (
           <p className="muted">Здесь появятся результаты проверки выбранных документов.</p>
         )}
         {message && (
@@ -1235,6 +1351,7 @@ function MaintenanceOperationCard({
             {message}
           </p>
         )}
+        {!focused && reconnectControl}
         {activeRun && runInProgress && (
           <section className="maintenance-run-progress" aria-live="polite">
             <div>
@@ -1260,44 +1377,47 @@ function MaintenanceOperationCard({
         {dryRun && dryRun.workflow === workflow && (
           <DryRunResult
             result={dryRun}
-            selectionMode={selectionMode}
+            selectionMode={reviewedTarget?.mode ?? selectionMode}
           />
         )}
         {dryRun && dryRun.workflow === workflow && (
           <div className="catalog-migration-apply">
             <p>
-              {selectionMode === "folder_tree"
+              {(reviewedTarget?.mode ?? selectionMode) === "folder_tree"
                 ? "Перед применением Studio заново проверит эту корневую папку и все подпапки."
                 : "Перед применением Studio заново проверит именно этот Google Doc."}{" "}
               Эта проверка разрешает применить только выбранную операцию.
             </p>
-            <button
-              type="button"
-              className="primary"
-              disabled={
-                !operationReady ||
-                busy !== null ||
-                runInProgress ||
-                !previewRunId ||
-                actionable === 0
-              }
-              onClick={applyOperation}
-            >
-              {busy === "apply"
-                ? "Применяем…"
-                : `${copy.applyLabel} (${actionable})`}
-            </button>
+            {!focused && applyControl}
           </div>
         )}
         {applyResult && applyResult.workflow === workflow && (
           <ApplyResult result={applyResult} />
         )}
-        {(dryRun || applyResult) && !runInProgress && (
-          <button type="button" className="secondary" onClick={resetResult}>
+        {!focused && (dryRun || applyResult) && !runInProgress && (
+          <button type="button" className="secondary" onClick={() => {
+            resetResult();
+            targetPickerButton.current?.focus();
+          }}>
             Закрыть результат
           </button>
         )}
+        {!focused && onFocusScreen && (activeRun || requiresAccess) && (
+          <button type="button" className="secondary" onClick={() => onFocusScreen(workflow)}>
+            {runInProgress ? "Открыть прогресс" : "Открыть результат"}
+          </button>
+        )}
       </div>
+      {focused && <footer className="actions maintenance-workspace-footer">
+        <button type="button" className={applyResult ? "primary" : "secondary"} onClick={() => {
+          revealResult.current = false;
+          returnFocus.current = true;
+          onCloseScreen();
+        }}>
+          {applyResult ? "К документам" : "Назад"}
+        </button>
+        {reconnectControl ?? applyControl}
+      </footer>}
     </section>
   );
 }
@@ -1312,6 +1432,9 @@ export function TranscriptCatalogMigrationPanel({
   view,
   onOpenWorkspace,
   onOpenConnections,
+  onOpenHistory,
+  ownerUserId,
+  onScreenHeaderChange,
 }: {
   csrf: string;
   onCsrf: (csrf: string) => void;
@@ -1322,6 +1445,9 @@ export function TranscriptCatalogMigrationPanel({
   view: "connections" | "workspace";
   onOpenWorkspace?: () => void;
   onOpenConnections?: () => void;
+  onOpenHistory?: () => void;
+  ownerUserId?: string;
+  onScreenHeaderChange?: (header: MaintenanceScreenHeader | null) => void;
 }) {
   useEffect(() => {
     if (view !== "connections") return;
@@ -1350,6 +1476,21 @@ export function TranscriptCatalogMigrationPanel({
   const exportPendingRef = useRef(false);
   const [exportMessage, setExportMessage] = useState("");
   const [exportUrl, setExportUrl] = useState("");
+  const [exportFolder, setExportFolder] = useState<SelectedTarget | null>(null);
+  const [focusedScreen, setFocusedScreen] = useState<MaintenanceScreen | null>(null);
+  const manifestTrigger = useRef<HTMLButtonElement>(null);
+  const returnManifestFocus = useRef(false);
+  useEffect(() => () => onScreenHeaderChange?.(null), [onScreenHeaderChange]);
+  useEffect(() => {
+    if (focusedScreen === "manifest") onScreenHeaderChange?.({
+      title: "Экспорт манифеста",
+      description: "Сохраните список подтверждённых результатов в JSON.",
+    });
+    if (!focusedScreen && returnManifestFocus.current) {
+      returnManifestFocus.current = false;
+      manifestTrigger.current?.focus();
+    }
+  }, [focusedScreen, onScreenHeaderChange]);
   const maintenanceRequestEpochsRef = useRef(new Map<string, number>());
   const maintenanceRequestControllersRef = useRef(
     new Map<string, AbortController>(),
@@ -1440,7 +1581,16 @@ export function TranscriptCatalogMigrationPanel({
     }
   }
 
-  async function exportManifest() {
+  function closeFocusedScreen() {
+    if (focusedScreen === "manifest") {
+      returnManifestFocus.current = true;
+      setExportFolder(null);
+    }
+    setFocusedScreen(null);
+    onScreenHeaderChange?.(null);
+  }
+
+  async function chooseManifestFolder() {
     if (exportPendingRef.current || clearPendingRef.current || !pickerReady) return;
     exportPendingRef.current = true;
     setExportPending(true);
@@ -1453,8 +1603,24 @@ export function TranscriptCatalogMigrationPanel({
       if (picked.action === "cancel") return;
       if (picked.action === "error") throw new Error("picker_unavailable");
       if (picked.docs.length !== 1 || !picked.docs[0]?.id) throw new Error("invalid_folder");
+      setExportFolder({ id: picked.docs[0].id, name: safeName(picked.docs[0].name, "Выбранная папка Google Drive") });
+      setFocusedScreen("manifest");
+    } catch {
+      setExportMessage("Не удалось выбрать папку для манифеста. Проверьте подключение к Google Drive.");
+    } finally {
+      exportPendingRef.current = false;
+      setExportPending(false);
+    }
+  }
+
+  async function exportManifest() {
+    if (exportPendingRef.current || clearPendingRef.current || !pickerReady || !exportFolder || exportUrl) return;
+    exportPendingRef.current = true;
+    setExportPending(true);
+    setExportMessage("");
+    try {
       const result = await mutate<{ ok: boolean; entry_count: number; web_view_url: string }>("/transcript-catalog/export", {
-        method: "POST", body: JSON.stringify({ folder_id: picked.docs[0].id }),
+        method: "POST", body: JSON.stringify({ folder_id: exportFolder.id }),
       });
       if (result.ok !== true || !Number.isInteger(result.entry_count) || result.entry_count < 0
         || typeof result.web_view_url !== "string" || !/^https:\/\/drive\.google\.com\/file\/d\/[\w-]+(?:\/view)?$/.test(result.web_view_url)) {
@@ -1612,15 +1778,16 @@ export function TranscriptCatalogMigrationPanel({
     <section
       className="transcript-maintenance-panel"
       aria-labelledby="transcript-maintenance-title"
+      data-focused={focusedScreen || undefined}
     >
-      <h2 id="transcript-maintenance-title">
+      <h2 id="transcript-maintenance-title" className={focusedScreen ? "visually-hidden" : undefined}>
         Проверка и обновление Google Docs
       </h2>
-      <p>
+      <p hidden={focusedScreen !== null}>
         Выберите один документ или папку с подпапками. Сначала Studio покажет,
         что изменится, и только затем предложит отдельное подтверждение.
       </p>
-      <details className="technical-details">
+      <details className="technical-details" hidden={focusedScreen !== null}>
         <summary>Чем отличаются операции</summary>
         <p>
           Обновление формата изменяет только подходящие Google Docs. Учёт
@@ -1629,7 +1796,8 @@ export function TranscriptCatalogMigrationPanel({
           независимы.
         </p>
       </details>
-      <div className={accessStatus.tone} role={accessStatus.tone === "error" ? "alert" : "status"}>
+      <div className={`maintenance-workspace-access ${accessStatus.tone}`} role={accessStatus.tone === "error" ? "alert" : "status"} hidden={focusedScreen !== null}>
+        {accessStatus.tone === "error" && <h3>Нужен доступ к Google Drive</h3>}
         <p>{accessStatus.message}</p>
         {!operationReady && onOpenConnections && (
           <button type="button" className="secondary" onClick={onOpenConnections}>
@@ -1637,28 +1805,42 @@ export function TranscriptCatalogMigrationPanel({
           </button>
         )}
       </div>
-      <div className="transcript-maintenance-grid">
+      <div className="transcript-maintenance-grid" hidden={focusedScreen === "manifest"}>
         <MaintenanceOperationCard
           workflow="standardization"
           operationReady={operationReady}
           mutate={mutate}
+          ownerUserId={ownerUserId}
+          onOpenConnections={onOpenConnections}
+          hidden={focusedScreen !== null && focusedScreen !== "standardization"}
+          focused={focusedScreen === "standardization"}
+          onFocusScreen={onScreenHeaderChange ? setFocusedScreen : undefined}
+          onCloseScreen={closeFocusedScreen}
+          onScreenHeaderChange={onScreenHeaderChange}
         />
-        <div className="transcript-maintenance-secondary">
-          <section className="card transcript-maintenance-operation" aria-labelledby="transcript-manifest-title">
+        <div className="transcript-maintenance-secondary" hidden={focusedScreen === "standardization"}>
+          <section className="card transcript-maintenance-operation" aria-labelledby="transcript-manifest-title" hidden={focusedScreen !== null}>
             <h3 id="transcript-manifest-title">Манифест</h3>
             <p>Сохраните JSON со связями исходников, настройками и готовыми документами в выбранную папку Google Drive. Текст транскрипций и ключи в файл не входят.</p>
-            <button type="button" disabled={!pickerReady || exportPending || clearPending} onClick={() => void exportManifest()}>
-              {exportPending ? "Сохраняем манифест…" : "Сохранить манифест в Google Drive"}
+            <button ref={manifestTrigger} type="button" className="secondary" disabled={!pickerReady || exportPending || clearPending} onClick={() => void chooseManifestFolder()}>
+              {exportPending ? "Открываем Google Drive…" : "Сохранить манифест в Google Drive"}
             </button>
-            {exportMessage && <p role="status">{exportMessage}</p>}
-            {exportUrl && <a href={exportUrl} target="_blank" rel="noopener noreferrer">Открыть сохранённый манифест</a>}
+            {!focusedScreen && exportMessage && <p role="status">{exportMessage}</p>}
+            {!focusedScreen && exportUrl && <a href={exportUrl} target="_blank" rel="noopener noreferrer">Открыть сохранённый манифест</a>}
           </section>
           <MaintenanceOperationCard
             workflow="catalog_import"
             operationReady={operationReady}
             mutate={mutate}
+            ownerUserId={ownerUserId}
+            onOpenConnections={onOpenConnections}
+            hidden={focusedScreen === "manifest"}
+            focused={focusedScreen === "catalog_import"}
+            onFocusScreen={onScreenHeaderChange ? setFocusedScreen : undefined}
+            onCloseScreen={closeFocusedScreen}
+            onScreenHeaderChange={onScreenHeaderChange}
           />
-          <details className="card transcript-maintenance-access technical-details">
+          <details className="card transcript-maintenance-access technical-details" hidden={focusedScreen !== null}>
             <summary className="summary-row">Расширенные действия</summary>
             <h3>Сбросить учёт готовых документов</h3>
             <p>
@@ -1679,6 +1861,31 @@ export function TranscriptCatalogMigrationPanel({
           </details>
         </div>
       </div>
+      {focusedScreen === "manifest" && exportFolder && (
+        <div className="manifest-export-screen">
+          <section className="card maintenance-review" aria-labelledby="manifest-export-heading">
+            <h3 id="manifest-export-heading">Экспорт</h3>
+            <dl className="maintenance-manifest-folder">
+              <dt>Папка Google Drive</dt>
+              <dd>{exportFolder.name}</dd>
+            </dl>
+            <p className="notice">Экспорт создаст отдельный файл JSON для учёта. Внешние документы останутся на диске.</p>
+            {exportMessage && <p role="status">{exportMessage}</p>}
+            {exportUrl && <a href={exportUrl} target="_blank" rel="noopener noreferrer">Открыть сохранённый манифест</a>}
+          </section>
+          <footer className="actions maintenance-workspace-footer">
+            <button type="button" className={exportUrl ? "primary" : "secondary"} disabled={exportPending} onClick={closeFocusedScreen}>
+              {exportUrl ? "К документам" : "Назад"}
+            </button>
+            {!exportUrl && <button type="button" className="primary" disabled={exportPending || !pickerReady} onClick={() => void exportManifest()}>
+              {exportPending ? "Сохраняем…" : "Сохранить JSON"}
+            </button>}
+          </footer>
+        </div>
+      )}
+      {onOpenHistory && !focusedScreen && <footer className="actions maintenance-workspace-footer">
+        <button type="button" className="secondary" onClick={onOpenHistory}>К истории</button>
+      </footer>}
       {clearOpen && (
         <ConfirmClearDialog
           title="Сбросить учёт готовых документов?"

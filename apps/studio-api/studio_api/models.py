@@ -472,6 +472,7 @@ class TranscriptionJob(Base):
     long_duration_preflight_json: Mapped[str|None]=mapped_column(Text)
     terminal_dismissed_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True))
     history_attention_resolved_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True))
+    history_hidden_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True))
     history_attention_resolution: Mapped[str|None]=mapped_column(String(40))
     history_attention_linked_job_id: Mapped[str|None]=mapped_column(String(36))
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True), default=now)

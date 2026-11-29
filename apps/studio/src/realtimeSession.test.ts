@@ -1084,9 +1084,9 @@ describe("RealtimeSessionController", () => {
       },
     );
 
-    await controller.start({ displayAudio: true, microphone: true });
+    await controller.start({ displayAudio: true, preferredDisplaySurface: "window", microphone: true });
     expect(getDisplayMedia).toHaveBeenCalledWith({
-      video: true,
+      video: { displaySurface: "window" },
       audio: true,
       selfBrowserSurface: "exclude",
       surfaceSwitching: "include",

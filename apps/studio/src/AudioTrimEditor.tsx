@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { AudioWaveform } from "./AudioWaveform";
 import { formatAudioDuration } from "./formatters";
+import { SelectionField, type SelectionOption } from "./SelectionField";
 
 export type AudioTrim = { trim_start_seconds?: number; trim_end_seconds?: number | null; output_format?: string };
 
@@ -16,7 +17,7 @@ function parseBoundary(input: string): number {
   return hours * 3600 + minutes * 60 + seconds;
 }
 
-function boundaryTimestamp(value: number): string {
+export function formatAudioTrimBoundary(value: number): string {
   const roundTrip = Math.round(value * 100);
   if (Math.abs(roundTrip / 100 - value) > 1e-7) return String(value);
   const seconds = Math.floor(roundTrip / 100);
@@ -34,8 +35,8 @@ export function AudioTrimEditor({ duration, visual, options, disabled, onSave, o
 }) {
   const initialStart = options.trim_start_seconds ?? 0;
   const initialEnd = options.trim_end_seconds ?? duration;
-  const [start, setStart] = useState(boundaryTimestamp(initialStart));
-  const [end, setEnd] = useState(boundaryTimestamp(initialEnd));
+  const [start, setStart] = useState(formatAudioTrimBoundary(initialStart));
+  const [end, setEnd] = useState(formatAudioTrimBoundary(initialEnd));
   const [format, setFormat] = useState(options.output_format ?? "wav");
   const [zoom, setZoom] = useState(1);
   const [error, setError] = useState("");
@@ -81,10 +82,10 @@ export function AudioTrimEditor({ duration, visual, options, disabled, onSave, o
               controls={<div className="audio-trim-handles">
                 <input aria-label="Начало выделения" title="Перетащите начало выделения" type="range" min="0" max={duration} step="0.01"
                   value={Number.isFinite(a) ? a : 0} aria-valuetext={formatAudioDuration(a)}
-                  onChange={(e) => change("start", boundaryTimestamp(Number(e.target.value)))} />
+                  onChange={(e) => change("start", formatAudioTrimBoundary(Number(e.target.value)))} />
                 <input aria-label="Конец выделения" title="Перетащите конец выделения" type="range" min="0" max={duration} step="0.01"
                   value={Number.isFinite(b) ? b : duration} aria-valuetext={formatAudioDuration(b)}
-                  onChange={(e) => change("end", boundaryTimestamp(Number(e.target.value)))} />
+                  onChange={(e) => change("end", formatAudioTrimBoundary(Number(e.target.value)))} />
               </div>} />
           </div>
         </div>
@@ -100,15 +101,18 @@ export function AudioTrimEditor({ duration, visual, options, disabled, onSave, o
       </div>
       <aside className="audio-trim-settings" aria-label="Параметры фрагмента">
         <p aria-live="polite">{valid ? `Выбрано: ${formatAudioDuration(a)}–${formatAudioDuration(b)} · ${formatAudioDuration(b - a)}` : "Укажите начало и конец внутри записи. Конец должен быть позже начала."}</p>
-        <label>Формат результата<select value={format} onChange={(e) => { setFormat(e.target.value); onDirtyChange(!!isDirty(start, end, e.target.value)); }}>
-          <option value="wav">WAV</option>{!local && <option value="flac">FLAC</option>}
-          {!local && options.output_format === "copy" && <option value="copy">Исходный формат, без обрезки</option>}
-        </select></label>
+        <SelectionField label="Формат результата" title="Формат фрагмента" value={format} disabled={disabled}
+          options={[
+            { value: "wav", label: "WAV" },
+            ...(!local ? [{ value: "flac", label: "FLAC" }] : []),
+            ...(!local && options.output_format === "copy" ? [{ value: "copy", label: "Исходный формат, без обрезки" }] : []),
+          ] satisfies SelectionOption[]}
+          onChange={(value) => { setFormat(value); onDirtyChange(!!isDirty(start, end, value)); }} />
         <label>Масштаб шкалы<select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
           {[1, 2, 4, 8, 16].map((value) => <option key={value} value={value}>{value}×</option>)}
         </select></label>
         <button type="button" onClick={() => {
-          setStart(boundaryTimestamp(0)); setEnd(boundaryTimestamp(duration)); setError("");
+          setStart(formatAudioTrimBoundary(0)); setEnd(formatAudioTrimBoundary(duration)); setError("");
           onDirtyChange(!!isDirty("0", String(duration), format));
         }}>Выделить всю запись</button>
       </aside>

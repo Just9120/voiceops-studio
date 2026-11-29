@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import * as googlePicker from "./googlePicker";
 import { AudioPreparationPage } from "./AudioPreparationPage";
@@ -64,6 +64,286 @@ describe("AudioPreparationPage", () => {
     expect(fetchMock.mock.calls.some(([,init])=>(init as RequestInit|undefined)?.method==="POST" && String((init as RequestInit)?.body).includes("removed-source"))).toBe(false);
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it("opens source recovery for an expired recipe, preserves its boundaries and keeps other results", async () => {
+    const expired = {
+      ...previewJob("expired", "Старая запись", []),
+      status: "completed",
+      options: { output_format: "wav", trim_start_seconds: 1100, trim_end_seconds: 2780 },
+      progress: { stage: "completed", percent: 100 },
+      output: { download_ready: false, export_ready: false, source_id: null, regeneration_required: true, google_drive_url: null },
+    };
+    const saved = {
+      ...expired,
+      id: "saved",
+      title: "Копия на диске",
+      output: { ...expired.output, google_drive_url: "https://drive.google.com/file/d/synthetic/view" },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
+      expect(init?.method ?? "GET").toBe("GET");
+      if (url.endsWith("/sources")) return json({ sources: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [expired, saved] });
+      throw new Error("Unexpected request: " + url);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
+
+    const recovery = await screen.findByRole("button", { name: "Проверить исходник: Старая запись" });
+    expect(screen.queryByRole("button", { name: /Проверить исходник: Копия на диске/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Открыть в Google Drive" })).toBeInTheDocument();
+
+    await userEvent.click(recovery);
+    expect(screen.getByRole("heading", { name: "Исходник недоступен" })).toHaveFocus();
+    expect(screen.getByText("Запись не удалось открыть")).toBeInTheDocument();
+    expect(screen.getByText("00:18:20–00:46:20")).toBeInTheDocument();
+    expect(screen.queryByText(/срок хранения истёк/i)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "К результатам" }));
+    expect(screen.getByRole("heading", { name: "Результаты и прогресс" }).closest("section")).toHaveFocus();
+    expect(screen.getByRole("link", { name: "Открыть в Google Drive" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Проверить исходник: Старая запись" }));
+    await userEvent.click(screen.getByRole("button", { name: "Выбрать источник" }));
+    expect(screen.getByRole("heading", { name: "Выбрать источники" })).toHaveFocus();
+    expect(fetchMock.mock.calls.filter(([input, init]) => !String(input).endsWith("/workspace") && init?.method === "POST")).toEqual([]);
+  });
+
+  it("describes an unavailable saved version without inventing trim boundaries", async () => {
+    const failed = {
+      ...previewJob("failed", "Сохранённая версия", []),
+      status: "failed",
+      error_code: "source_version_unavailable",
+      progress: { stage: "failed", percent: 0 },
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
+      if (url.endsWith("/sources")) return json({ sources: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [failed] });
+      throw new Error("Unexpected request: " + url);
+    }));
+    render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Проверить исходник: Сохранённая версия" }));
+    expect(screen.getByText("Сохранённая версия недоступна")).toBeInTheDocument();
+    expect(screen.queryByText("Сохранённые границы")).toBeNull();
+  });
+
+
+  it("keeps confirmed progress through one failed poll and opens the exact result after completion", async () => {
+    const job = (id: string, title: string) => ({
+      ...previewJob(id, title, ["source-1", "source-2"]),
+      status: "processing",
+      options: { output_format: "wav", trim_start_seconds: 2 },
+      preview: { input_duration_seconds: 1680, estimated_output_duration_seconds: 1600, copy_compatible: true },
+      progress: { stage: "processing", percent: 78 },
+    });
+    const first = job("first", "Большая лекция");
+    const other = job("other", "Другой файл");
+    const result = (item: typeof first) => ({
+      ...item,
+      status: "completed",
+      progress: { stage: "completed", percent: 100 },
+      output: { download_ready: true, source_id: "result-" + item.id, google_drive_url: null },
+    });
+    let polls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
+      if (url.endsWith("/sources")) return json({ sources: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [first, other] });
+      if (url.endsWith("/other")) return json(result(other));
+      if (url.endsWith("/first")) {
+        if (++polls === 1) return new Response(null, { status: 503 });
+        return json(result(first));
+      }
+      throw new Error("Unexpected request: " + url);
+    }));
+    vi.useFakeTimers();
+    const page = render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
+    try {
+      await act(async () => {});
+      fireEvent.click(screen.getByRole("button", { name: "Открыть прогресс: Большая лекция" }));
+      expect(screen.getByRole("heading", { name: "Аудио готовится" })).toHaveFocus();
+      expect(screen.getByText("Склейка и обрезка")).toBeVisible();
+      expect(screen.getByRole("progressbar", { name: "Прогресс подготовки аудио" })).toHaveValue(78);
+      expect(screen.getByRole("button", { name: "Посмотреть результат" })).toBeDisabled();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(screen.getByRole("status")).toHaveTextContent("Прогресс временно недоступен.");
+      expect(screen.getByRole("progressbar", { name: "Прогресс подготовки аудио" })).toHaveValue(78);
+      expect(screen.getByRole("button", { name: "Посмотреть результат" })).toBeDisabled();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(screen.getByRole("heading", { name: "Аудио готово" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Посмотреть результат" }));
+      expect(screen.getByRole("heading", { name: "Аудио готово" })).toHaveFocus();
+      const firstResult = screen.getByRole("heading", { name: "Результат", exact: true }).closest("article")!;
+      expect(within(firstResult).getByRole("link", { name: "Скачать WAV" })).toHaveAttribute("href", "/api/audio-preparations/first/download");
+      expect(screen.queryByRole("heading", { name: /Другой файл/ })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "К подготовке" }));
+      const secondResult = screen.getByRole("heading", { name: /Другой файл/ }).closest("article")!;
+      expect(within(secondResult).getByRole("link", { name: "Скачать файл" })).toHaveAttribute("href", "/api/audio-preparations/other/download");
+    } finally {
+      page.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens progress after start and cancels only that preparation", async () => {
+    const ready = {
+      ...previewJob("current", "Проверена", ["synthetic"]),
+      status: "preview_ready",
+      preview: { input_duration_seconds: 10, estimated_output_duration_seconds: 10, copy_compatible: true },
+      progress: { stage: "preview_ready", percent: 100 },
+    };
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
+      if (url.endsWith("/sources")) return json({ sources: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [ready] });
+      if (url.endsWith("/current/start") && init?.method === "POST") {
+        requests.push("current/start");
+        return json({ ...ready, status: "queued", progress: { stage: "queued", percent: 0 } });
+      }
+      if (url.endsWith("/current/cancel") && init?.method === "POST") {
+        requests.push("current/cancel");
+        return json({ ...ready, status: "cancelled", progress: { stage: "cancelled", percent: 0 } });
+      }
+      throw new Error("Unexpected request: " + url);
+    }));
+    render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Запустить обработку" }));
+    expect(await screen.findByRole("heading", { name: "Аудио готовится" })).toHaveFocus();
+    await userEvent.click(screen.getByRole("button", { name: "Отменить работу" }));
+    expect(await screen.findByRole("heading", { name: "Обработка отменена" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Отменить работу" })).toBeNull();
+    expect(requests).toEqual(["current/start", "current/cancel"]);
+    await userEvent.click(screen.getByRole("button", { name: "К подготовке" }));
+    expect(screen.getByRole("heading", { name: "Подготовка аудио" })).toHaveFocus();
+  });
+
+
+  it("keeps a prepared download when reopening the focused result", async () => {
+    const completed = {
+      ...previewJob("prepared", "Запись", ["source"]),
+      status: "completed",
+      options: { output_format: "wav", trim_start_seconds: 20, trim_end_seconds: 100 },
+      progress: { stage: "completed", percent: 100 },
+      output: { filename: "Запись.wav", mime_type: "audio/wav", duration_seconds: 80, download_ready: true,
+        export_ready: true, source_id: null, regeneration_required: true, google_drive_url: null },
+    };
+    const mutations: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
+      if (url.endsWith("/sources")) return json({ sources: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [completed] });
+      if (url.endsWith("/prepared/download") && init?.method === "POST") {
+        mutations.push(url);
+        return json({ state: "ready", percent: 100 });
+      }
+      throw new Error("Unexpected request: " + url);
+    }));
+    render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Открыть результат: Запись" }));
+    expect(screen.getByRole("heading", { name: "Аудио готово" })).toHaveFocus();
+    expect(screen.getByText("00:00:20–00:01:40")).toBeVisible();
+    expect(screen.getByText("WAV · 1:20")).toBeVisible();
+    expect(screen.getByText(/собирает файл при скачивании/)).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Подготовить файл для скачивания" }));
+    expect(await screen.findByRole("link", { name: "Скачать файл" })).toHaveAttribute("href", "/api/audio-preparations/prepared/download");
+    expect(screen.getByRole("button", { name: "Сохранить в Google Drive" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "К подготовке" }));
+    await userEvent.click(screen.getByRole("button", { name: "Открыть результат: Запись" }));
+    expect(screen.getByRole("link", { name: "Скачать файл" })).toHaveAttribute("href", "/api/audio-preparations/prepared/download");
+    expect(mutations).toEqual(["/api/audio-preparations/prepared/download"]);
+  });
+
+  it("hands off the saved Drive copy when the original has expired", async () => {
+    const completed = {
+      ...previewJob("drive-only", "Копия записи", ["source"]),
+      status: "completed",
+      progress: { stage: "completed", percent: 100 },
+      output: { filename: "Копия записи.flac", mime_type: "audio/flac", duration_seconds: 99, download_ready: false,
+        export_ready: false, source_id: null, regeneration_required: true, google_drive_url: "https://drive.google.com/file/d/synthetic/view" },
+    };
+    const dispatch = vi.spyOn(window, "dispatchEvent");
+    const mutations: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
+      if (url.endsWith("/sources")) return json({ sources: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [completed] });
+      if (url.endsWith("/drive-only/reuse-source") && init?.method === "POST") {
+        mutations.push(url);
+        return json(source("synthetic-drive-copy", "Копия записи.flac", null));
+      }
+      throw new Error("Unexpected request: " + url);
+    }));
+    try {
+      render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Открыть результат: Копия записи" }));
+      expect(screen.getByText("Результат доступен в Google Drive.")).toBeVisible();
+      expect(screen.getByRole("link", { name: "Открыть в Google Drive" })).toHaveAttribute("href", completed.output.google_drive_url);
+      expect(screen.queryByRole("button", { name: "Подготовить файл для скачивания" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Сохранить в Google Drive" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Проверить исходник" })).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Использовать для транскрибации" }));
+      await waitFor(() => expect(dispatch.mock.calls.some(([event]) => event.type === "studio:transcribe-source" &&
+        (event as CustomEvent).detail.sourceId === "synthetic-drive-copy")).toBe(true));
+      expect(mutations).toEqual(["/api/audio-preparations/drive-only/reuse-source"]);
+    } finally {
+      dispatch.mockRestore();
+    }
+  });
+
+
+  it("exports the focused result to its selected Drive folder and shows the confirmed copy", async () => {
+    const completed = {
+      ...previewJob("to-drive", "Лекция", ["source"]),
+      status: "completed",
+      progress: { stage: "completed", percent: 100 },
+      output: { download_ready: true, export_ready: true, source_id: "stored", google_drive_url: null },
+      output_folder: { id: "configured-folder", name: "Лекции" },
+    };
+    const queued = { ...completed, progress: { stage: "google_drive_export_queued", percent: 92 } };
+    const exported = {
+      ...completed,
+      output: { ...completed.output, google_drive_url: "https://drive.google.com/file/d/synthetic-export/view" },
+    };
+    const mutations: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
+      if (url.endsWith("/sources")) return json({ sources: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [completed] });
+      if (url.endsWith("/to-drive/save-to-drive") && init?.method === "POST") {
+        mutations.push(JSON.parse(String(init.body)));
+        return json(queued);
+      }
+      if (url.endsWith("/audio-preparations/to-drive")) return json(exported);
+      throw new Error("Unexpected request: " + url);
+    }));
+    vi.useFakeTimers();
+    const page = render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
+    try {
+      await act(async () => {});
+      fireEvent.click(screen.getByRole("button", { name: "Открыть результат: Лекция" }));
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Повторить сохранение в Google Drive" })); });
+      expect(screen.getByRole("button", { name: "Сохраняем в Google Drive…" })).toBeDisabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(screen.getByRole("link", { name: "Открыть копию в Google Drive" })).toHaveAttribute("href", exported.output.google_drive_url);
+      expect(mutations).toEqual([{ folder_id: "configured-folder" }]);
+    } finally {
+      page.unmount();
+      vi.useRealTimers();
+    }
+  });
+
 
   it("restores older results and recovers an individual progress failure", async () => {
     const active = previewJob("active", "Новый файл", []);
@@ -138,7 +418,7 @@ describe("AudioPreparationPage", () => {
       expect(choose).toBeEnabled();
       expect(screen.getByRole("heading", { name: "Выбрать источники" })).toBeVisible();
       await userEvent.click(screen.getByRole("button", { name: "К подготовке" }));
-      expect(screen.getByRole("combobox", { name: "Формат результата" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Формат результата" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Проверить файлы и рассчитать" })).toBeDisabled();
     } finally {
       picker.mockRestore();
@@ -270,18 +550,28 @@ describe("AudioPreparationPage", () => {
     }));
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     const user = userEvent.setup();
-    expect(await screen.findByLabelText("Формат результата")).toHaveValue("copy");
+    expect(await screen.findByLabelText("Формат результата")).toHaveTextContent("Сохранить исходный формат");
     expect(screen.queryByLabelText("Шаблон файла")).not.toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
-    const preset = screen.getByLabelText("Сценарий");
-    await user.selectOptions(preset, "lecture");
-    expect(screen.getByLabelText("Формат результата")).toHaveValue("flac");
-    expect(screen.getByLabelText("Звуковые каналы")).toHaveValue("mixdown");
+    const preset = screen.getByRole("button", { name: "Пресет", exact: true });
+    await user.click(preset);
+    expect(screen.getByRole("button", { name: "Без пресета", pressed: true })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Созвон" }));
+    await user.keyboard("{Escape}");
+    expect(preset).toHaveFocus();
+    expect(preset).toHaveTextContent("Без пресета");
+    await user.click(preset);
+    await user.click(screen.getByRole("button", { name: "Лекция" }));
+    await user.click(screen.getByRole("button", { name: "Готово" }));
+    expect(screen.getByLabelText("Формат результата")).toHaveTextContent("FLAC");
+    expect(screen.getByLabelText("Каналы", { exact: true })).toHaveTextContent("Смешать в моно");
     expect(screen.getByRole("checkbox", { name: "Уменьшить длинные паузы в аудио или видео" })).toBeChecked();
     await user.click(screen.getByText("Дополнительные настройки пауз"));
     expect(screen.getByLabelText(/Что считать тишиной/)).toHaveValue("-45");
-    await user.selectOptions(screen.getByLabelText("Формат результата"), "copy");
-    expect(screen.getByLabelText("Звуковые каналы")).toHaveValue("preserve");
+    await user.click(screen.getByLabelText("Формат результата"));
+    await user.click(screen.getByRole("button", { name: "Сохранить исходный формат" }));
+    await user.click(screen.getByRole("button", { name: "Готово" }));
+    expect(screen.getByLabelText("Каналы", { exact: true })).toHaveTextContent("Сохранить каналы");
     expect(screen.getByRole("checkbox", { name: "Уменьшить длинные паузы в аудио или видео" })).not.toBeChecked();
   });
 
@@ -370,7 +660,7 @@ describe("AudioPreparationPage", () => {
     await userEvent.click(await screen.findByText("Выбрать из сохранённых файлов Studio"));
     for (const row of rows) await userEvent.click(screen.getByRole("checkbox", { name: new RegExp(row.original_filename, "i") }));
 
-    expect(screen.getByRole("radio", { name: "Обработать каждый отдельно" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Режим", exact: true })).toHaveTextContent("Обработать каждый отдельно");
     expect(screen.getByText("Будет создано результатов: 3.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Проверить файлы и рассчитать" }));
 
@@ -400,7 +690,9 @@ describe("AudioPreparationPage", () => {
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await userEvent.click(await screen.findByText("Выбрать из сохранённых файлов Studio"));
     for (const row of rows) await userEvent.click(screen.getByRole("checkbox", { name: new RegExp(row.original_filename, "i") }));
-    await userEvent.click(screen.getByRole("radio", { name: "Склеить в один файл" }));
+    await userEvent.click(screen.getByRole("button", { name: "Режим", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Склеить в указанном порядке" }));
+    await userEvent.click(screen.getByRole("button", { name: "Готово" }));
 
     const plan = screen.getByRole("heading", { name: "Порядок склейки" }).parentElement as HTMLElement;
     const items = within(plan).getAllByRole("listitem");
@@ -457,7 +749,7 @@ describe("AudioPreparationPage", () => {
     expect(
       screen.getByText(/исходные файлы не отправляются в Studio/i),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("Формат результата")).toHaveValue("wav");
+    expect(screen.getByLabelText("Формат результата")).toHaveTextContent("WAV");
     expect(screen.getByLabelText("Формат результата")).toBeDisabled();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("local-upload/initiate"))).toBe(false);
   });
@@ -473,7 +765,9 @@ describe("AudioPreparationPage", () => {
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await screen.findByRole("heading", { name: "Подготовка аудио" });
 
-    await userEvent.selectOptions(screen.getByLabelText("Формат результата"), "flac");
+    await userEvent.click(screen.getByLabelText("Формат результата"));
+    await userEvent.click(screen.getByRole("button", { name: "FLAC", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Готово" }));
 
     expect(
       screen.getByText(/FLAC создаётся в 16-bit PCM без lossy-сжатия/i),

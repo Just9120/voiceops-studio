@@ -1,21 +1,28 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./apiClient";
 
-type Release = { version: string; sha256: string; bytes: number; signed: false };
+export type CompanionInstaller = { version: string; sha256: string; bytes: number; signed: false };
 type ReleaseState = { status: "loading" | "missing" | "invalid" | "error" | "timeout" }
-  | { status: "ready"; release: Release };
+  | { status: "ready"; release: CompanionInstaller };
 
 const RELEASE_TIMEOUT_MS = 15_000;
 
-function isRelease(value: unknown): value is Release {
+function isRelease(value: unknown): value is CompanionInstaller {
   if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<Release>;
+  const candidate = value as Partial<CompanionInstaller>;
   return candidate.signed === false && typeof candidate.sha256 === "string" && /^[a-f0-9]{64}$/.test(candidate.sha256)
     && typeof candidate.version === "string" && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(candidate.version)
     && typeof candidate.bytes === "number" && Number.isSafeInteger(candidate.bytes) && candidate.bytes > 0;
 }
 
-export function CompanionRelease() {
+export function CompanionDownloadLink({ release, onRequest }: { release: CompanionInstaller; onRequest?: () => void }) {
+  return <a className="button-like primary" href={`/api/local-execution/companion-release/${release.sha256}/download`}
+    onClick={(event) => {
+      if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) onRequest?.();
+    }}>Скачать установщик Windows</a>;
+}
+
+export function CompanionRelease({ onRequestDownload }: { onRequestDownload?: (release: CompanionInstaller) => void }) {
   const [state, setState] = useState<ReleaseState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [copyMessage, setCopyMessage] = useState("");
@@ -58,7 +65,7 @@ export function CompanionRelease() {
       <div>
         <p>Закрытая тестовая сборка для Windows x64, версия {release.version}, {Math.ceil(release.bytes / 1048576)} МиБ.
           Установщик не подписан. Сверьте SHA‑256 перед запуском.</p>
-        <a className="button-like primary" href={`/api/local-execution/companion-release/${release.sha256}/download`}>Скачать установщик Windows</a>
+        <CompanionDownloadLink release={release} onRequest={() => onRequestDownload?.(release)} />
         <p>После запуска подтвердите подключение в браузере. Модели устанавливаются отдельно.</p>
       </div>
       <div className="companion-checksum">

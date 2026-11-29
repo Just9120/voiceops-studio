@@ -59,6 +59,7 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
   const titleId = useId();
   const dialog = useRef<HTMLElement>(null);
   const close = useRef<HTMLButtonElement>(null);
+  const selectedSummary = useRef<HTMLElement>(null);
   const currentRequest = useRef<AbortController | null>(null);
   const requestVersion = useRef(0);
   const alive = useRef(true);
@@ -186,10 +187,21 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
   function keyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key === "Escape") { event.preventDefault(); currentRequest.current?.abort(); onFinish(null); return; }
     if (event.key !== "Tab") return;
-    const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), [href]') ?? []);
+    const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [href]',
+    ) ?? []).filter((control) => control.matches("summary") || !control.closest("details:not([open])"));
     const first = controls[0], last = controls.at(-1);
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  }
+
+  function toggleFile(item: DiskResource) {
+    setSelection((previous) => {
+      const next = new Map(previous);
+      if (next.has(item.path)) next.delete(item.path);
+      else next.set(item.path, item);
+      return next;
+    });
   }
 
   const shown = page?.items.filter((item) => (item.is_folder || isDiskMedia(item)) && item.name.toLocaleLowerCase("ru").includes(search.toLocaleLowerCase("ru"))) ?? [];
@@ -226,16 +238,43 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
     </section>}
     {page && <><ul className="google-drive-folder-list">{shown.map((item) => <li key={item.path}>
       {item.is_folder ? <button type="button" className="google-drive-folder-row" disabled={pending} onClick={() => { setPath(item.path); setSearch(""); }}><span aria-hidden="true">📁</span><span className="yandex-disk-picker-name">{item.name}</span><span className="google-drive-picker-row-action">Открыть</span></button> : mode === "source-folder" ? <span className="google-drive-folder-row"><span aria-hidden="true">🎧</span><span className="yandex-disk-picker-name">{item.name}</span></span> : mode === "sources" && <button type="button" className="google-drive-folder-row google-drive-file-row" aria-pressed={selection.has(item.path)} disabled={pending || (!selection.has(item.path) && selection.size >= 50)}
-        onClick={() => setSelection((previous) => { const next = new Map(previous); if (next.has(item.path)) next.delete(item.path); else next.set(item.path, item); return next; })}><span aria-hidden="true">🎧</span><span className="yandex-disk-picker-name">{item.name}</span><span className="google-drive-picker-row-action">{selection.has(item.path) ? "Выбрано" : "Выбрать"}</span></button>}
+        onClick={() => toggleFile(item)}><span aria-hidden="true">🎧</span><span className="yandex-disk-picker-name">{item.name}</span><span className="google-drive-picker-row-action">{selection.has(item.path) ? "Выбрано" : "Выбрать"}</span></button>}
     </li>)}</ul>
       {!shown.length && !busy && <p className="muted">{search ? "Совпадений среди загруженных элементов нет." : mode === "sources" ? "Подходящих аудио и видео на этой странице нет." : "Подходящих элементов на этой странице нет. Текущую папку можно выбрать."}</p>}
       {page.next_offset !== null && <button type="button" disabled={busy || pending} onClick={() => void loadMore()}>Показать ещё</button>}
     </>}
     </div>
+    {mode === "sources" && selection.size > 0 && (
+      <details className="yandex-disk-picker-selection">
+        <summary ref={selectedSummary}>Выбранные файлы ({selection.size})</summary>
+        <div className="google-drive-picker-selection">
+          <ul>
+            {[...selection.values()].map((item) => (
+              <li key={item.path}>
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-label={`Убрать файл «${item.name}»`}
+                  title={item.path}
+                  disabled={pending}
+                  onClick={() => {
+                    if (selection.size === 1) close.current?.focus();
+                    else selectedSummary.current?.focus();
+                    toggleFile(item);
+                  }}
+                >
+                  {item.path.slice("disk:/".length)} ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </details>
+    )}
     <footer className="actions google-drive-folder-picker-actions">
       <button ref={close} type="button" className="secondary" onClick={() => { currentRequest.current?.abort(); onFinish(null); }}>Отмена</button>
       <button type="button" className="primary" disabled={!page || busy || pending || (mode === "sources" && !selection.size)} aria-busy={pending || undefined} onClick={() => void confirm()}>{pending ? "Проверяем выбор…" : mode === "sources" ? `Выбрать файлы (${selection.size})` : mode === "source-folder" && folderPreview ? `Подтвердить выбор (${folderPreview.resources.length})` : "Выбрать эту папку"}</button>
-      <span className={mode === "sources" ? "google-drive-picker-folder-status" : "visually-hidden"} aria-live="polite">{mode === "sources" ? `Выбрано файлов: ${selection.size} из 50` : page ? `Текущая папка: ${page.folder.name}` : "Выбирается текущая открытая папка"}</span></footer>
+      <span className="visually-hidden" aria-live="polite">{mode === "sources" ? `Выбрано файлов: ${selection.size} из 50` : page ? `Текущая папка: ${page.folder.name}` : "Выбирается текущая открытая папка"}</span></footer>
   </section></div>;
 }
 

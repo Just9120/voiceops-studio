@@ -33,4 +33,23 @@ describe("ActionMenu", () => {
     await userEvent.click(screen.getByRole("button", { name: "Снаружи" }));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
+
+  it("opens the titled menu with a keyboard-accessible close action", async () => {
+    const select = vi.fn();
+    render(<ActionMenu label="Действия с записью: Синк" title="Синк" items={[
+      { id: "choose", label: "Выбрать запись", onSelect: select },
+    ]} />);
+    const launcher = screen.getByRole("button", { name: "Действия с записью: Синк" });
+    vi.spyOn(launcher, "getBoundingClientRect").mockReturnValue(new DOMRect(30, 120, 44, 44));
+    launcher.focus();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(screen.getByText("Синк")).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Закрыть" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(launcher).toHaveFocus();
+    expect(select).not.toHaveBeenCalled();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(select).toHaveBeenCalledOnce();
+    expect(launcher).toHaveFocus();
+  });
 });

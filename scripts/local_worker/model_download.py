@@ -74,7 +74,7 @@ def _version(profile_id, revision):
     return profile
 
 
-def install_profile(profile_id, root, *, check, progress, revision=None):
+def install_profile(profile_id, root, *, check, progress, revision=None, repair=False):
     profile = _version(profile_id, revision)
     directory = Path(root) / "VoiceOpsModels" / profile_id / profile.revision
     for path in (directory.parent.parent, directory.parent, directory):
@@ -87,19 +87,22 @@ def install_profile(profile_id, root, *, check, progress, revision=None):
         partial = final.with_suffix(".gguf.part")
         present = _size_if_regular(final)
         offset = _size_if_regular(partial)
-        if (final.exists() and present != spec.size) or offset > spec.size:
+        installed = final.exists()
+        if (installed and present != spec.size and not repair) or offset > spec.size:
             raise WorkerError("local_model_file_invalid")
-        files.append((spec, final, partial, offset))
+        replace_existing = repair and installed and (present != spec.size or file_sha256(final, check) != spec.sha256)
+        needs_download = not installed or replace_existing
+        files.append((spec, final, partial, offset, needs_download, replace_existing))
 
-    remaining = sum(spec.size - offset for spec, final, _, offset in files if not final.exists())
+    remaining = sum(spec.size - offset for spec, _, _, offset, needed, _ in files if needed)
     if remaining and shutil.disk_usage(directory).free < remaining + 16 * 1024 * 1024:
         raise WorkerError("local_model_disk_space")
     total = sum(spec.size for spec, *_ in files)
     opener = build_opener(_ModelRedirect())
     completed = 0
-    for spec, final, partial, offset in files:
+    for spec, final, partial, offset, needs_download, replace_existing in files:
         check()
-        if not final.exists():
+        if needs_download:
             _download(opener, f"https://huggingface.co/{profile.repo}/resolve/{profile.revision}/{spec.name}",
                       partial, spec.size, offset, check=check, progress=lambda current: progress(completed + current, total))
             if file_sha256(partial, check) != spec.sha256:
@@ -111,8 +114,13 @@ def install_profile(profile_id, root, *, check, progress, revision=None):
                 else:
                     partial.rename(rejected)
                 raise WorkerError("local_model_file_invalid")
-            partial.rename(final)
-        elif file_sha256(final, check) != spec.sha256:
+            if replace_existing:
+                check()
+                _size_if_regular(final)
+                partial.replace(final)
+            else:
+                partial.rename(final)
+        elif not repair and file_sha256(final, check) != spec.sha256:
             raise WorkerError("local_model_file_invalid")
         completed += spec.size
         progress(completed, total)

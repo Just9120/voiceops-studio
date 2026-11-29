@@ -24,20 +24,37 @@ export function parseWorkProgress(value: unknown): WorkProgress | null {
     || ![work.sequence, work.generation].every((n) => Number.isSafeInteger(n) && n >= 0)) return null;
   return work;
 }
+const counterForms = new Intl.PluralRules("ru-RU");
+
 function amount(value: number, unit: WorkProgress["unit"]) {
   if (unit === "seconds") return formatAudioDuration(value);
   if (unit === "bytes") return `${(value / 1024 / 1024).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} МБ`;
-  return `${value.toLocaleString("ru-RU")} ${unit === "files" ? "файлов" : "частей"}`;
+  const number = value.toLocaleString("ru-RU");
+  if (!unit) return number;
+  const form = counterForms.select(value);
+  const nouns = unit === "files" ? { one: "файл", few: "файла", many: "файлов", other: "файла" }
+    : { one: "часть", few: "части", many: "частей", other: "части" };
+  return `${number} ${form === "zero" || form === "two" ? nouns.other : nouns[form]}`;
 }
-export function WorkProgressDetail({ value }: { value: unknown }) {
+export function WorkProgressDetail({ value, compact = false }: { value: unknown; compact?: boolean }) {
   const work = parseWorkProgress(value);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!work) return;
+    if (!work || compact) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [!!work]); // Elapsed time changes; the measured percentage never advances on a timer.
+  }, [!!work, compact]); // Elapsed time changes; the measured percentage never advances on a timer.
   if (!work) return null;
+  if (compact) {
+    const confirmed = new Date(work.updated_at).toLocaleTimeString("ru-RU");
+    const total = work.total === null ? "" : " из " + (work.unit === "seconds" || work.unit === "bytes"
+      ? amount(work.total, work.unit) : work.total.toLocaleString("ru-RU"));
+    const measured = work.completed === null ? null
+      : amount(work.completed, work.unit) + total;
+    return <section className="work-progress-detail work-progress-detail-compact" aria-label="Текущий этап обработки">
+      <p className="muted">{measured && <>Обработано {measured} · </>}обновлено в {confirmed}</p>
+    </section>;
+  }
   const known = work.completed !== null && work.total !== null && work.total > 0;
   const percent = known ? Math.min(100, Math.floor(work.completed! / work.total! * 100)) : null;
   return <section className="work-progress-detail" aria-label="Текущий этап обработки">

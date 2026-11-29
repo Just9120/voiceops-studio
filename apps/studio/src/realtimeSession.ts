@@ -12,6 +12,7 @@ import { newRealtimeClientSessionId } from "./realtimeDrafts";
 
 export type RealtimeSourceOptions = {
   displayAudio: boolean;
+  preferredDisplaySurface?: "browser" | "window";
   microphone: boolean;
   microphoneDeviceId?: string;
 };
@@ -33,7 +34,7 @@ type RealtimeSessionCallbacks = {
   onStatus: (status: RealtimeSessionStatus) => void;
   onPartial: (text: string) => void;
   onCommitted: (text: string, metadata?: RealtimeSegmentMetadata) => void;
-  onError: (message: string) => void;
+  onError: (message: string, kind?: "source") => void;
   onClearBoundaryPending?: (pending: boolean) => void;
   onInputLevel?: (level: number) => void;
   onSourceLevel?: (kind: RealtimeSourceKind, level: number) => void;
@@ -285,6 +286,7 @@ export class RealtimeSessionController {
     this.callbacks.onError("");
     this.callbacks.onPartial("");
     this.callbacks.onStatus("requesting_permission");
+    let sourceReady = false;
     try {
       const stream = await this.capture(attempt, options);
       attempt.stream = stream;
@@ -295,6 +297,7 @@ export class RealtimeSessionController {
       await attempt.audioContext.resume();
       this.assertActive(attempt);
 
+      sourceReady = true;
       this.callbacks.onStatus("connecting");
       const capabilityAbort = new AbortController();
       attempt.capabilityAbort = capabilityAbort;
@@ -328,7 +331,7 @@ export class RealtimeSessionController {
       this.assertActive(attempt);
       this.connect(attempt, capability, stream);
     } catch (error) {
-      this.handleStartFailure(attempt, error);
+      this.handleStartFailure(attempt, error, !sourceReady);
     }
   }
 
@@ -412,6 +415,7 @@ export class RealtimeSessionController {
             if (!this.owns(attempt) || attempt.cancelled) return;
             this.callbacks.onError(
               "Источник аудио остановлен браузером или отключён.",
+              "source",
             );
             this.stop();
           },
@@ -432,7 +436,9 @@ export class RealtimeSessionController {
           "display",
           await getDisplayMedia.call(
             this.deps.mediaDevices,
-            DISPLAY_AUDIO_CAPTURE_OPTIONS,
+            options.preferredDisplaySurface
+              ? { ...DISPLAY_AUDIO_CAPTURE_OPTIONS, video: { displaySurface: options.preferredDisplaySurface } }
+              : DISPLAY_AUDIO_CAPTURE_OPTIONS,
           ),
         );
         if (display.getAudioTracks().length === 0) {
@@ -721,7 +727,7 @@ export class RealtimeSessionController {
     );
   }
 
-  private handleStartFailure(attempt: Attempt, error: unknown) {
+  private handleStartFailure(attempt: Attempt, error: unknown, sourceFailure: boolean) {
     if (!this.owns(attempt)) {
       this.releaseMedia(attempt);
       return;
@@ -729,13 +735,14 @@ export class RealtimeSessionController {
     const stale = error instanceof Error && error.message === "STALE_REALTIME_ATTEMPT";
     if (!stale) {
       const errorName = error instanceof DOMException ? error.name : "";
-      this.callbacks.onError(
-        PERMISSION_ERRORS.has(errorName)
+      const message =
+        sourceFailure && PERMISSION_ERRORS.has(errorName)
           ? "Разрешение на захват аудио отменено или отклонено. Выберите источник и начните снова."
           : error instanceof Error
             ? error.message
-            : "Не удалось запустить realtime-сессию.",
-      );
+            : "Не удалось запустить realtime-сессию.";
+      if (sourceFailure) this.callbacks.onError(message, "source");
+      else this.callbacks.onError(message);
     }
     this.finish(attempt, attempt.userStopRequested ? "stopped" : "ready");
   }

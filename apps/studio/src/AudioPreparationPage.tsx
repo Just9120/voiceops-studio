@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, api, mutateWithCsrfRetry } from "./apiClient";
 import { ActionMenu } from "./ActionMenu";
+import { SelectionField } from "./SelectionField";
 import { useFormDraft } from "./formDrafts";
 import { AudioResultDownload } from "./AudioResultDownload";
 import { AudioWaveform } from "./AudioWaveform";
 import { WorkProgressDetail, type WorkProgress } from "./WorkProgress";
-import { AudioTrimEditor, type AudioTrim } from "./AudioTrimEditor";
+import { AudioTrimEditor, formatAudioTrimBoundary, type AudioTrim } from "./AudioTrimEditor";
 import { audioSourceTitle, audioNamedTitle, audioNamingTemplates, type AudioNamingStyle } from "./audioOutputNaming";
 import {
   DirectUploadAmbiguousError,
@@ -44,19 +45,53 @@ type AudioJob = {
   inputs: { position: number; filename: string; source_type: string; ephemeral_reference: boolean }[];
   preview: { input_duration_seconds: number; estimated_output_duration_seconds: number; copy_compatible: boolean; visual?: unknown } | null;
   progress: { percent: number; stage: string; work?: WorkProgress | null };
-  output: { download_ready: boolean; export_ready?: boolean; source_id: string | null; regeneration_required?: boolean; filename?: string | null; google_drive_url: string | null; duration_seconds: number | null } | null;
+  output: { download_ready: boolean; export_ready?: boolean; source_id: string | null; regeneration_required?: boolean; filename?: string | null; mime_type?: string | null; google_drive_url: string | null; duration_seconds: number | null } | null;
   recoverable_output?: boolean;
   download_active?: boolean;
+  cancel_requested?: boolean;
   output_folder?: { id: string; name: string } | null;
   error_code: string | null;
 };
 
 type Props = { csrf: string; onCsrf: (value: string) => void };
+type AudioJobView = { jobId: string; kind: "progress" | "recovery" | "ready" };
 
 const terminal = new Set(["cancelled", "failed", "completed"]);
 const pollingStopped = new Set([...terminal, "preview_ready"]);
 const driveExportActive = (job: AudioJob) => job.status === "completed" && ["google_drive_export_queued", "google_drive_upload"].includes(job.progress.stage);
 const needsPolling = (job: AudioJob) => !pollingStopped.has(job.status) || driveExportActive(job) || job.download_active === true;
+function needsSourceRecovery(job: AudioJob) {
+  if (job.status === "failed") {
+    return job.error_code === "source_unavailable" || job.error_code === "source_version_unavailable";
+  }
+  return job.status === "completed" && !!job.output?.regeneration_required &&
+    !job.output.download_ready && !job.output.export_ready && !job.output.google_drive_url && !job.recoverable_output;
+}
+
+function audioTrimRange(options: AudioTrim | undefined) {
+  const start = options?.trim_start_seconds ?? 0;
+  const end = options?.trim_end_seconds;
+  if (start === 0 && end == null) return null;
+  return formatAudioTrimBoundary(start) + "–" + (end == null ? "до конца записи" : formatAudioTrimBoundary(end));
+}
+
+function readyAudioFormat(job: AudioJob) {
+  const mime = job.output?.mime_type;
+  if (mime && ["audio/wav", "audio/wave", "audio/x-wav", "audio/vnd.wave"].includes(mime)) return "WAV";
+  if (mime && ["audio/flac", "audio/x-flac"].includes(mime)) return "FLAC";
+  if (job.options?.output_format === "wav") return "WAV";
+  if (job.options?.output_format === "flac") return "FLAC";
+  return null;
+}
+
+function canExportAudio(job: AudioJob) {
+  return job.output?.export_ready ?? job.output?.download_ready ?? false;
+}
+
+function canHandoffAudio(job: AudioJob) {
+  return canExportAudio(job) || Boolean(job.output?.google_drive_url);
+}
+
 const presetDefaults = {
   processing_only: { format: "copy", mono: "preserve", silence: false, threshold: -45, minimum: 1, keep: 0.3 },
   lecture: { format: "flac", mono: "mixdown", silence: true, threshold: -45, minimum: 1.2, keep: 0.35 },
@@ -121,6 +156,7 @@ function stageLabel(stage: string) {
   return ({
     preview_queued: "Ожидает проверки",
     validating: "Проверяем файлы",
+    analyzing: "Проверяем файлы",
     preview_ready: "Проверка завершена",
     queued: "Ожидает обработки",
     materializing: "Подготавливаем файлы",
@@ -138,6 +174,20 @@ function stageLabel(stage: string) {
     cancelled: "Отменено",
     failed: "Не завершено",
   } as Record<string, string>)[stage] ?? "Выполняется";
+}
+
+const audioProgressHeadings: Partial<Record<AudioJob["status"], string>> = {
+  completed: "Аудио готово",
+  failed: "Обработка не завершена",
+  cancelled: "Обработка отменена",
+  preview_ready: "Проверка завершена",
+};
+
+function preparationProgressLabel(job: AudioJob) {
+  if (job.progress.stage !== "processing") return stageLabel(job.progress.stage);
+  const trims = (job.options?.trim_start_seconds ?? 0) > 0 || job.options?.trim_end_seconds != null;
+  if (job.input_count > 1) return trims ? "Склейка и обрезка" : "Склейка записей";
+  return trims ? "Обрезка записи" : stageLabel(job.progress.stage);
 }
 
 function errorLabel(code: string | null) {
@@ -201,6 +251,8 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
   const [saveToDrive, setSaveToDrive] = useState(false);
   const [driveFolder, setDriveFolder] = useState<{ id: string; name: string } | null>(null);
   const [jobs, setJobs] = useState<AudioJob[]>([]);
+  const [jobView, setJobView] = useState<AudioJobView | null>(null);
+  const resultToFocus = useRef<string | null>(null);
   const [progressFailures, setProgressFailures] = useState<Set<string>>(new Set());
   const latestJobs = useRef(jobs);
   useEffect(() => { latestJobs.current = jobs; }, [jobs]);
@@ -238,7 +290,8 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
   const inputSection = useRef<HTMLElement>(null);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const openSourcesButton = useRef<HTMLButtonElement>(null);
-  const nextStepFocus = useRef<"heading" | "open-sources" | null>(null);
+  const resultsSection = useRef<HTMLElement>(null);
+  const nextStepFocus = useRef<"heading" | "open-sources" | "results" | "job-result" | null>(null);
   const errorAlert = useRef<HTMLDivElement>(null);
   const focusOperationError = useRef(false);
   const [draftRestored, setDraftRestored] = useState(false);
@@ -279,7 +332,13 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
     nextStepFocus.current = null;
     if (target === "heading") stepHeading.current?.focus();
     if (target === "open-sources") openSourcesButton.current?.focus();
-  }, [selectingInput]);
+    if (target === "results") resultsSection.current?.focus();
+    if (target === "job-result") {
+      const card = document.getElementById("audio-preparation-result-" + resultToFocus.current);
+      (card ?? resultsSection.current)?.focus();
+      resultToFocus.current = null;
+    }
+  }, [selectingInput, jobView]);
 
   function openSourceStep() {
     nextStepFocus.current = "heading";
@@ -476,6 +535,7 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
     setLocalFiles([]);
     setEphemeral(new Set());
     setSourceMode("studio");
+    setJobView(null);
   }, [project]);
 
   async function useOutput(job: AudioJob, action: "transcribe" | "reuse") {
@@ -950,7 +1010,11 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
 
   async function start(job: AudioJob) {
     setBusy(true); setError("");
-    try { const updated = parseJob(await mutate(`/audio-preparations/${job.id}/start`, { method: "POST" })); setJobs((current) => current.map((item) => item.id === updated.id ? updated : item)); }
+    try {
+      const updated = parseJob(await mutate(`/audio-preparations/${job.id}/start`, { method: "POST" }));
+      setJobs((current) => current.map((item) => item.id === updated.id ? updated : item));
+      openJobView(updated.id, "progress");
+    }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Не удалось запустить обработку."); }
     finally { setBusy(false); }
   }
@@ -969,21 +1033,138 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
     finally { setBusy(false); }
   }
 
+  function openJobView(jobId: string, kind: AudioJobView["kind"]) {
+    nextStepFocus.current = "heading";
+    setJobView({ jobId, kind });
+  }
+
+  function closeJobView() {
+    nextStepFocus.current = "heading";
+    setJobView(null);
+  }
+
+  function showProgressDetails(job: AudioJob) {
+    if (needsSourceRecovery(job)) {
+      openJobView(job.id, "recovery");
+    } else if (job.status === "completed" && job.output) {
+      openJobView(job.id, "ready");
+    } else {
+      resultToFocus.current = job.id;
+      nextStepFocus.current = "job-result";
+      setJobView(null);
+    }
+  }
+
+  function handoffBlocked(job: AudioJob) {
+    return busy || pendingHandoff !== null || (!job.output?.source_id && !job.output?.google_drive_url &&
+      (driveExportActive(job) || job.download_active || activeDownloads.has(job.id)));
+  }
+
+  function renderSourceRecovery(recoveryJob: AudioJob) {
+    const savedRange = audioTrimRange(recoveryJob.options);
+    const versionUnavailable = recoveryJob.error_code === "source_version_unavailable";
+    return (
+      <div className="audio-preparation-page audio-job-focus-page" data-audio-stage="source-recovery">
+        <header className="workspace-heading">
+          <h1 className="page-title" ref={stepHeading} tabIndex={-1}>Исходник недоступен</h1>
+          <p>Параметры обработки сохранены. Проверьте доступ к исходной версии.</p>
+        </header>
+        <section className="card audio-preparation-card">
+          <h2>Нужен доступный источник</h2>
+          <div className="audio-source-recovery-notice">
+            <p><strong>{versionUnavailable ? "Сохранённая версия недоступна" : "Запись не удалось открыть"}</strong></p>
+            <p>Выберите доступный исходник, чтобы создать новую обработку.</p>
+          </div>
+          {savedRange && <dl className="audio-source-recovery-range">
+            <dt>Сохранённые границы</dt>
+            <dd>{savedRange}</dd>
+          </dl>}
+        </section>
+        <footer className="workspace-action-bar audio-job-focus-actions audio-source-recovery-actions">
+          <button type="button" className="secondary" onClick={() => {
+            nextStepFocus.current = "results";
+            setJobView(null);
+          }}>К результатам</button>
+          <button type="button" className="primary" disabled={busy} onClick={() => {
+            setJobView(null);
+            openSourceStep();
+          }}>Выбрать источник</button>
+        </footer>
+      </div>
+    );
+  }
+
+
+  const focusedJob = selectingInput || !jobView ? undefined : jobs.find((job) => job.id === jobView.jobId);
+  const recoveryJob = jobView?.kind === "recovery" ? focusedJob : undefined;
+  const progressJob = jobView?.kind === "progress" ? focusedJob : undefined;
+  const readyJob = jobView?.kind === "ready" ? focusedJob : undefined;
+  const readyFormat = readyJob ? readyAudioFormat(readyJob) : null;
+  const readyRange = audioTrimRange(readyJob?.options);
+  const readyDriveUrl = readyJob?.output?.google_drive_url;
+  const readyHasDriveCopy = Boolean(readyDriveUrl && isSafeDisplayUrl(readyDriveUrl));
+  const showFocusedJob = Boolean(progressJob || recoveryJob);
+  const progressHasDetails = progressJob && ["completed", "failed", "preview_ready"].includes(progressJob.status);
   const directDrive = sourceMode === "direct-drive";
+  const operationError = error && <div role="alert" tabIndex={-1} ref={errorAlert}><p className="error">{error}</p>{errorState.googleRecovery && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("studio:navigate-settings", { detail: { section: "connections" } }))}>Открыть настройки Google Drive</button>}</div>;
   return (
-    <div className="audio-preparation-page" data-audio-stage={selectingInput ? "sources" : "setup"}>
+    <>
+      {recoveryJob && renderSourceRecovery(recoveryJob)}
+      {progressJob && <div className="audio-preparation-page audio-job-focus-page" data-audio-stage="progress">
+        <header className="workspace-heading">
+          <h1 className="page-title" ref={stepHeading} tabIndex={-1}>
+            {audioProgressHeadings[progressJob.status] ?? "Аудио готовится"}
+          </h1>
+          <p>{needsPolling(progressJob) ? "Можно закрыть вкладку. Сервер продолжит обработку."
+            : progressJob.status === "completed" ? "Сохраните файл или используйте его для транскрибации."
+              : progressJob.title}</p>
+        </header>
+        {operationError}
+        <section className="card audio-preparation-card audio-job-focus-progress">
+          <h2>Прогресс</h2>
+          <div className="audio-job-progress-label">
+            <span>{preparationProgressLabel(progressJob)}</span>
+            <span className="audio-job-progress-value">{progressJob.progress.percent}%</span>
+          </div>
+          <progress aria-label="Прогресс подготовки аудио" max={100} value={progressJob.progress.percent} />
+          <WorkProgressDetail value={progressJob.progress.work} compact />
+          {needsPolling(progressJob) && progressFailures.has(progressJob.id) &&
+            <p className="notice" role="status">Прогресс временно недоступен. Studio повторит запрос.</p>}
+          {progressJob.cancel_requested && !terminal.has(progressJob.status) &&
+            <p className="notice" role="status">Отмена запрошена.</p>}
+          {progressJob.status === "failed" && <p className="error" role="status">{errorLabel(progressJob.error_code)}</p>}
+          {(progressJob.status === "queued" || progressJob.status === "processing") && <dl className="audio-job-progress-steps">
+            <div><dt>Проверка исходников</dt><dd>{progressJob.preview ? "Завершена" : "Ожидает"}</dd></div>
+            <div><dt>Подготовка результата</dt><dd>{progressJob.progress.stage === "processing" ? "Выполняется" : "Ожидает"}</dd></div>
+          </dl>}
+        </section>
+        <footer className="workspace-action-bar audio-job-focus-actions">
+          <button type="button" className="secondary" onClick={closeJobView}>К подготовке</button>
+          {(!pollingStopped.has(progressJob.status) || driveExportActive(progressJob)) &&
+            <button type="button" className="secondary" onClick={() => void cancel(progressJob)}
+              disabled={busy || progressJob.cancel_requested}>Отменить работу</button>}
+          <button type="button" className="primary" disabled={!progressHasDetails} onClick={() => showProgressDetails(progressJob)}>
+            {progressJob.status === "preview_ready" ? "Посмотреть параметры"
+              : progressJob.status === "failed" ? "Посмотреть причину" : "Посмотреть результат"}
+          </button>
+        </footer>
+      </div>}
+
+      <div className={readyJob ? "audio-preparation-page audio-job-focus-page" : "audio-preparation-page"}
+        hidden={showFocusedJob} data-audio-stage={readyJob ? "ready" : selectingInput ? "sources" : "setup"}>
       <header className="workspace-heading">
-        <h1 className="page-title" ref={stepHeading} tabIndex={-1}>
-          {directDrive ? "В Google Drive без обработки" : choosingSources ? "Выбрать источники" : "Подготовка аудио"}
+        <h1 className="page-title" ref={showFocusedJob ? null : stepHeading} tabIndex={-1}>
+          {readyJob ? "Аудио готово" : directDrive ? "В Google Drive без обработки" : choosingSources ? "Выбрать источники" : "Подготовка аудио"}
         </h1>
         <p>
-          {directDrive ? "Сохраните исходные файлы без преобразования."
+          {readyJob ? "Сохраните файл или используйте его для транскрибации."
+            : directDrive ? "Сохраните исходные файлы без преобразования."
             : choosingSources ? "Выберите, откуда добавить записи."
               : "Соберите исходник перед распознаванием или сохраните отдельный файл."}
         </p>
       </header>
-      {draftRestored && !selectingInput && <p role="status" className="notice">Параметры черновика восстановлены. Файлы с устройства при необходимости выберите заново.</p>}
-      {error && <div role="alert" tabIndex={-1} ref={errorAlert}><p className="error">{error}</p>{errorState.googleRecovery && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("studio:navigate-settings", { detail: { section: "connections" } }))}>Открыть настройки Google Drive</button>}</div>}
+      {draftRestored && !selectingInput && !readyJob && <p role="status" className="notice">Параметры черновика восстановлены. Файлы с устройства при необходимости выберите заново.</p>}
+      {!showFocusedJob && operationError}
       {directDrive && (project
         ? <DirectDriveUploadPanel projectId={project.id} csrf={csrf} onCsrf={onCsrf} />
         : <p className="notice">Подготавливаем рабочую область…</p>)}
@@ -1016,7 +1197,7 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
         {sourceMode === "studio" && <div role="tabpanel" id="audio-source-panel-studio" aria-labelledby="audio-source-tab-studio" className="audio-source-mode-panel"><p className="muted">Загрузите записи для более совместимой обработки и сохранения результата после закрытия вкладки.</p><details className="technical-details"><summary>Как это работает</summary><p className="muted">Studio хранит временную приватную копию и обрабатывает её на сервере с помощью FFmpeg.</p></details><label>Хранить исходники аудио<select value={audioRetentionDays} disabled={busy} onChange={(event) => setAudioRetentionDays(Number(event.target.value))}><option value="3">3 дня</option><option value="7">7 дней</option><option value="30">30 дней</option></select></label><p className="muted">Срок начинается после завершения загрузки. Обработка не сокращает его; исходник можно убрать отдельно.</p><button type="button" onClick={() => fileInput.current?.click()} disabled={busy || !project}>Выбрать и загрузить в Studio</button><input aria-label="Выбрать файлы для загрузки в Studio" ref={fileInput} hidden type="file" multiple accept="audio/*,video/*,.ogg" onChange={(event) => void addLocalFiles(Array.from(event.target.files || []))} />{uploadProgress && <div className="upload-progress" aria-live="polite"><p><strong>Файл {uploadProgress.fileIndex} из {uploadProgress.fileCount}:</strong> {uploadProgress.filename}</p><progress aria-label="Общий прогресс загрузки в Studio" max="100" value={uploadProgress.aggregatePercent}>{uploadProgress.aggregatePercent}%</progress><small>{uploadProgress.percent}% текущего файла · {formatBytes(uploadProgress.loadedBytes)} из {formatBytes(uploadProgress.totalBytes)} · всего {uploadProgress.aggregatePercent}%</small></div>}</div>}
         </section>
       )}
-      <section className="card audio-preparation-card audio-input-card" hidden={selectingInput} ref={inputSection} tabIndex={-1}>
+      <section className="card audio-preparation-card audio-input-card" hidden={selectingInput || !!readyJob} ref={inputSection} tabIndex={-1}>
         <h2>Исходники</h2>
         <><details className="audio-saved-sources">
           <summary>Выбрать из сохранённых файлов Studio</summary>
@@ -1027,11 +1208,12 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
         </details>
         {processingPath === "studio" && !busy && unavailableSelected.length > 0 && <div className="notice" role="status"><p>Недоступных файлов в восстановленном плане: {unavailableSelected.length}. Они удалены, просрочены или ещё не готовы. Выберите замену или уберите их из плана.</p><button type="button" className="secondary" onClick={() => {setSelected(current => current.filter(id => usable.some(source => source.id === id)));inputSection.current?.focus();}}>Убрать недоступные файлы из плана</button></div>}
         {planCount > 0 && <p className="notice">Выбрано файлов: {planCount} · {processingPath === "local" ? "обработка на устройстве" : "обработка через Studio"}</p>}
-        {planCount > 1 && <fieldset className="audio-operation-mode">
-          <legend>Что сделать с выбранными файлами</legend>
-          <label><input type="radio" name="audio-operation-mode" checked={operationMode === "separate"} onChange={() => setOperationMode("separate")} /> Обработать каждый отдельно</label>
-          <label><input type="radio" name="audio-operation-mode" checked={operationMode === "concat"} onChange={() => setOperationMode("concat")} /> Склеить в один файл</label>
-        </fieldset>}
+        {planCount > 1 && <SelectionField label="Режим" value={operationMode} disabled={busy}
+          options={[
+            { value: "separate", label: "Обработать каждый отдельно" },
+            { value: "concat", label: "Склеить в указанном порядке" },
+          ]}
+          onChange={(value) => setOperationMode(value === "concat" ? "concat" : "separate")} />}
         {processingPath === "studio" && selected.length > 0 && <div className="audio-selection-plan">
           <h3>{operationMode === "concat" && selected.length > 1 ? "Порядок склейки" : "План результатов"}</h3>
           <ol className="audio-order-list">
@@ -1071,12 +1253,30 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
           </button>
         </div>
       </section>
-      <section className="card audio-preparation-card audio-parameters-card" hidden={selectingInput}>
+      <section className="card audio-preparation-card audio-parameters-card" hidden={selectingInput || !!readyJob}>
         <h2>Подготовка</h2>
         <div className="audio-settings-grid">
-          <label>Сценарий<select value={preset} onChange={(e) => applyPreset(e.target.value as keyof typeof presetDefaults)}><option value="processing_only">Свои настройки</option><option value="lecture">Лекция</option><option value="call">Созвон</option></select></label>
-          <label>Формат результата<select aria-label="Формат результата" value={format} disabled={processingPath === "local"} onChange={(e) => applyFormat(e.target.value)}><option value="copy">Исходный формат</option><option value="wav">WAV</option><option value="flac">FLAC</option></select>{processingPath === "local" && <small>Обработка на устройстве создаёт WAV. Другие варианты доступны при обработке через Studio.</small>}{processingPath === "studio" && format === "flac" && <><small>FLAC сохраняет исходную частоту дискретизации без потерь качества.</small><details className="technical-details"><summary>Технические сведения о FLAC</summary><small>FLAC создаётся в 16-bit PCM без lossy-сжатия.</small></details></>}</label>
-          <label>Звуковые каналы<select value={mono} onChange={(e) => applyMono(e.target.value)}><option value="preserve">Как в оригинале</option><option value="mixdown">Объединить в mono</option><option value="left">Только левый канал</option><option value="right">Только правый канал</option></select></label>
+          <SelectionField label="Пресет" value={preset} disabled={busy} options={[
+            { value: "processing_only", label: "Без пресета" },
+            { value: "lecture", label: "Лекция" },
+            { value: "call", label: "Созвон" },
+          ]} onChange={(value) => applyPreset(value as keyof typeof presetDefaults)} />
+          <div className="audio-choice-column">
+            <SelectionField label="Формат результата" title="Формат" value={format} disabled={busy || processingPath === "local"}
+              options={[
+                { value: "copy", label: "Сохранить исходный формат" },
+                { value: "wav", label: "WAV" },
+                { value: "flac", label: "FLAC" },
+              ]} onChange={applyFormat} />
+            {processingPath === "local" && <small>Обработка на устройстве создаёт WAV. Другие варианты доступны при обработке через Studio.</small>}
+            {processingPath === "studio" && format === "flac" && <><small>FLAC сохраняет исходную частоту дискретизации без потерь качества.</small><details className="technical-details"><summary>Технические сведения о FLAC</summary><small>FLAC создаётся в 16-bit PCM без lossy-сжатия.</small></details></>}
+          </div>
+          <SelectionField label="Каналы" value={mono} disabled={busy} options={[
+            { value: "preserve", label: "Сохранить каналы" },
+            { value: "mixdown", label: "Смешать в моно" },
+            { value: "left", label: "Только левый канал" },
+            { value: "right", label: "Только правый канал" },
+          ]} onChange={applyMono} />
           <label>
             Название результата
             <input
@@ -1100,12 +1300,144 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
         {localProgress && <div className="upload-progress" aria-live="polite"><p><strong>{localProgress.stage === "decoding" ? "Декодируем" : localProgress.stage === "processing" ? "Обрабатываем" : localProgress.stage === "encoding" ? "Создаём WAV" : "Читаем файл"}</strong>{localProgress.filename ? `: ${localProgress.filename}` : ""}</p><progress aria-label="Прогресс локальной обработки" max="100" value={localProgress.percent}>{localProgress.percent}%</progress><small>{localProgress.percent}% · исходные файлы не отправляются в сеть</small><button type="button" onClick={() => localAbort.current?.abort()}>Отменить локальную обработку</button></div>}
 
       </section>
-      {localResults.length > 0 && <section className="card audio-preparation-card" hidden={selectingInput} aria-live="polite"><h2>Локальные результаты</h2>{localResults.map((result, index) => <article className="audio-job-result" key={result.url}><h3>{localResults.length > 1 ? `Результат ${index + 1}: ${result.filename}` : result.filename}</h3><p>Исходно: {duration(result.inputDurationSeconds)} · результат: {duration(result.outputDurationSeconds)}</p><AudioTrimEditor local duration={result.inputDurationSeconds} visual={result.visual} options={result.trim ?? { output_format: "wav" }} disabled={busy} onDirtyChange={(dirty) => setDirtyTrims((current) => { const next = new Set(current); if (dirty) next.add(result.url); else next.delete(result.url); return next; })} onSave={(value) => trimLocalResult(result, value)} /><audio controls preload="none" aria-label={`Прослушать ${result.filename}`} src={result.url} /><div className="actions"><a className="button-like primary" href={dirtyTrims.has(result.url) || busy ? undefined : result.url} aria-disabled={dirtyTrims.has(result.url) || busy} download={result.filename}>Скачать файл</a><button type="button" onClick={() => void uploadLocalResult(result)} disabled={busy || dirtyTrims.has(result.url)}>Загрузить в Studio для Drive или транскрибации</button></div></article>)}</section>}
-      {jobs.length > 0 && <section className="card audio-preparation-card" hidden={selectingInput} aria-live="polite"><h2>Результаты и прогресс</h2>{jobs.map((job, index) => <article className="audio-job-result" key={job.id}><h3>{jobs.length > 1 ? `Результат ${index + 1}: ${job.title}` : job.title}</h3><p><strong>{stageLabel(job.progress.stage)}</strong> · {job.progress.percent}%</p><progress max="100" value={job.progress.percent}>{job.progress.percent}%</progress><WorkProgressDetail value={job.progress.work} />{needsPolling(job) && progressFailures.has(job.id) && <p className="notice">Прогресс временно недоступен. Studio повторит запрос.</p>}{job.preview && <p>Исходно: {duration(job.preview.input_duration_seconds)} · ожидаемый результат: {duration(job.preview.estimated_output_duration_seconds)}{job.options?.output_format === "copy" && !job.preview.copy_compatible ? " · требуется WAV или FLAC для объединения этих файлов" : ""}</p>}{job.preview && job.status !== "preview_ready" && <AudioWaveform visual={job.preview.visual} before={job.preview.input_duration_seconds} after={job.preview.estimated_output_duration_seconds} />}{job.status === "preview_ready" && <AudioResultDownload key="preview" preview jobId={job.id} csrf={csrf} onCsrf={onCsrf} initialActive={job.download_active} onActiveChange={onDownloadActiveChange} />}{job.status === "preview_ready" && <AudioTrimEditor key={`${job.id}:${JSON.stringify(job.options)}`} duration={job.preview?.input_duration_seconds ?? 0} visual={job.preview?.visual} options={job.options ?? {}} disabled={busy || !!job.download_active || activeDownloads.has(job.id)} onDirtyChange={(dirty) => setDirtyTrims((current) => { const next = new Set(current); if (dirty) next.add(job.id); else next.delete(job.id); return next; })} onSave={async (value) => { setBusy(true); try { const updated = parseJob(await mutate(`/audio-preparations/${job.id}/trim`, { method: "PATCH", body: JSON.stringify(value) })); setJobs((current) => current.map((item) => item.id === updated.id ? updated : item)); } finally { setBusy(false); } }} />}{job.status === "preview_ready" && <button className="primary" type="button" onClick={() => void start(job)} disabled={busy || dirtyTrims.has(job.id) || job.download_active || activeDownloads.has(job.id) || (job.options?.output_format === "copy" && job.preview?.copy_compatible === false)}>Запустить обработку</button>}{(!terminal.has(job.status) || driveExportActive(job)) && <button type="button" onClick={() => void cancel(job)} disabled={busy}>Отменить</button>}{job.recoverable_output && <button type="button" onClick={() => void recoverOutput(job)} disabled={busy}>Восстановить готовый файл</button>}{job.status === "completed" && <div className="actions">{job.output?.download_ready && (job.output.regeneration_required ? <AudioResultDownload jobId={job.id} csrf={csrf} onCsrf={onCsrf} initialActive={job.download_active} onActiveChange={onDownloadActiveChange} /> : <a className="button-like primary" href={`/api/audio-preparations/${job.id}/download`}>Скачать файл</a>)}{job.output && ((job.output.export_ready ?? job.output.download_ready) || job.output.google_drive_url) && <button className="primary" type="button" disabled={busy || pendingHandoff !== null || ((driveExportActive(job) || job.download_active || activeDownloads.has(job.id)) && !job.output?.source_id && !job.output?.google_drive_url)} onClick={() => void useOutput(job, "transcribe")}>Использовать для транскрибации</button>}{job.output && (job.output.export_ready ?? job.output.download_ready) && !job.output.google_drive_url && <button type="button" onClick={() => void saveResultToDrive(job)} disabled={busy || driveExportActive(job) || job.download_active || activeDownloads.has(job.id)}>{driveExportActive(job) ? "Сохраняем в Google Drive…" : job.output_folder ? "Повторить сохранение в Google Drive" : "Сохранить в Google Drive"}</button>}{job.output?.google_drive_url && isSafeDisplayUrl(job.output.google_drive_url) && !job.output.download_ready && <a className="button-like primary" href={job.output.google_drive_url} target="_blank" rel="noreferrer">Открыть в Google Drive</a>}{job.output && ((job.output.export_ready ?? job.output.download_ready) || job.output.google_drive_url) && <ActionMenu label={`Другие действия: ${job.title}`} disabled={busy || pendingHandoff !== null} items={[
-{ id: "reuse", label: "Использовать в новой обработке", disabled: ((driveExportActive(job) || job.download_active || activeDownloads.has(job.id)) && !job.output.source_id && !job.output.google_drive_url), onSelect: () => { void useOutput(job, "reuse"); } },
-...(job.output.google_drive_url && job.output.download_ready ? [{ id: "drive", label: "Открыть в Google Drive", href: job.output.google_drive_url }] : [])
-]} />}</div>}{job.progress.stage === "google_drive_export_failed" && <p className="error">{job.error_code === "output_copy_changed" ? errorLabel(job.error_code) : job.error_code === "source_unavailable" ? "Готовый файл недоступен для сохранения. Проверьте срок хранения файла или повторите позже." : "Сохранение не подтверждено. Проверьте подключение Google Drive и повторите: Studio проверит существующую копию перед загрузкой. Готовый файл можно скачать."}</p>}{job.status === "completed" && (job.download_active || activeDownloads.has(job.id)) && <p className="muted">Скачайте файл или закройте скачивание, чтобы начать сохранение в Google Drive.</p>}{job.status === "completed" && job.output?.google_drive_url && isSafeDisplayUrl(job.output.google_drive_url) && job.output.download_ready && <p className="notice" role="status">Копия результата сохранена в Google Drive. <a href={job.output.google_drive_url} target="_blank" rel="noreferrer">Открыть копию в Google Drive</a></p>}{job.output_folder && job.output && <p className="muted">Папка копии: {job.output_folder.name}</p>}{job.output?.regeneration_required && <p className="muted">Для скачивания и сохранения файл собирается из исходников по сохранённым параметрам. Доступен, пока исходники хранятся в Studio или доступны в Google Drive. Повторное использование передаёт копию из Google Drive; если её нет, выберите папку для сохранения.</p>}{pendingHandoff?.jobId === job.id && <p role="status">Сохраняем копию в Google Drive для передачи результата…</p>}{job.output && !job.output.download_ready && (job.output.google_drive_url ? <p className="notice">Копия результата сохранена в Google Drive. Откройте её или используйте для транскрибации. Срок хранения исходников в Studio истёк; повторная сборка для скачивания недоступна.</p> : <p className="error">Исходники больше недоступны. Добавьте файлы заново, чтобы собрать результат.</p>)}{job.status === "failed" && <div className="audio-recovery" role="alert"><p className="error">{errorLabel(job.error_code)}</p><p>Исходные файлы: {job.inputs.map((input) => input.filename).join(", ") || "выбранные записи"}. Если файлов несколько, точный повреждённый файл не установлен: проверьте их по отдельности.</p><button type="button" disabled={busy} onClick={chooseDifferentSource}>Выбрать другой файл</button></div>}</article>)}</section>}
-      {selectingInput ? (
+      {localResults.length > 0 && <section className="card audio-preparation-card" hidden={selectingInput || !!readyJob} aria-live="polite"><h2>Локальные результаты</h2>{localResults.map((result, index) => <article className="audio-job-result" key={result.url}><h3>{localResults.length > 1 ? `Результат ${index + 1}: ${result.filename}` : result.filename}</h3><p>Исходно: {duration(result.inputDurationSeconds)} · результат: {duration(result.outputDurationSeconds)}</p><AudioTrimEditor local duration={result.inputDurationSeconds} visual={result.visual} options={result.trim ?? { output_format: "wav" }} disabled={busy} onDirtyChange={(dirty) => setDirtyTrims((current) => { const next = new Set(current); if (dirty) next.add(result.url); else next.delete(result.url); return next; })} onSave={(value) => trimLocalResult(result, value)} /><audio controls preload="none" aria-label={`Прослушать ${result.filename}`} src={result.url} /><div className="actions"><a className="button-like primary" href={dirtyTrims.has(result.url) || busy ? undefined : result.url} aria-disabled={dirtyTrims.has(result.url) || busy} download={result.filename}>Скачать файл</a><button type="button" onClick={() => void uploadLocalResult(result)} disabled={busy || dirtyTrims.has(result.url)}>Загрузить в Studio для Drive или транскрибации</button></div></article>)}</section>}
+      {jobs.length > 0 && <div className={readyJob ? "audio-ready-grid" : undefined} hidden={selectingInput}>
+        <section className="card audio-preparation-card" aria-live="polite" tabIndex={-1} ref={resultsSection}>
+          {!readyJob && <h2>Результаты и прогресс</h2>}
+          {jobs.map((job, index) => {
+            const isReadyView = readyJob?.id === job.id;
+            const output = job.output;
+            const downloading = job.download_active || activeDownloads.has(job.id);
+            const exporting = driveExportActive(job);
+            const copyIncompatible = job.options?.output_format === "copy" && job.preview?.copy_compatible === false;
+            const canHandoff = canHandoffAudio(job);
+            const canSave = canExportAudio(job) && !output?.google_drive_url;
+            const needsRecovery = needsSourceRecovery(job);
+            const driveUrl = output?.google_drive_url;
+            const safeDriveUrl = driveUrl && isSafeDisplayUrl(driveUrl) ? driveUrl : null;
+            return <article className="audio-job-result" key={job.id} hidden={!!readyJob && !isReadyView}
+              id={"audio-preparation-result-" + job.id} tabIndex={-1}>
+              {isReadyView ? <>
+                <h2>Результат</h2>
+                <div className="audio-ready-summary">
+                  <strong>{output?.filename ?? job.title}</strong>
+                  <p>{[readyFormat, output?.duration_seconds != null ? duration(output.duration_seconds) : null]
+                    .filter(Boolean).join(" · ") || "Подготовленная запись готова"}</p>
+                </div>
+                {readyRange && <dl className="audio-source-recovery-range">
+                  <dt>Исходная шкала</dt><dd>{readyRange}</dd>
+                </dl>}
+              </> : <>
+                <h3>{jobs.length > 1 ? `Результат ${index + 1}: ${job.title}` : job.title}</h3>
+                <p><strong>{stageLabel(job.progress.stage)}</strong> · {job.progress.percent}%</p>
+                <progress max="100" value={job.progress.percent}>{job.progress.percent}%</progress>
+                <WorkProgressDetail value={job.progress.work} />
+                {needsPolling(job) && progressFailures.has(job.id) &&
+                  <p className="notice">Прогресс временно недоступен. Studio повторит запрос.</p>}
+                {job.preview && <p>Исходно: {duration(job.preview.input_duration_seconds)} · ожидаемый результат: {duration(job.preview.estimated_output_duration_seconds)}
+                  {copyIncompatible && " · требуется WAV или FLAC для объединения этих файлов"}</p>}
+                {job.preview && job.status !== "preview_ready" && <AudioWaveform visual={job.preview.visual}
+                  before={job.preview.input_duration_seconds} after={job.preview.estimated_output_duration_seconds} />}
+              </>}
+              {job.status === "preview_ready" && <>
+                <AudioResultDownload key="preview" preview jobId={job.id} csrf={csrf} onCsrf={onCsrf}
+                  initialActive={job.download_active} onActiveChange={onDownloadActiveChange} />
+                <AudioTrimEditor key={`${job.id}:${JSON.stringify(job.options)}`}
+                  duration={job.preview?.input_duration_seconds ?? 0} visual={job.preview?.visual} options={job.options ?? {}}
+                  disabled={busy || !!downloading}
+                  onDirtyChange={(dirty) => setDirtyTrims((current) => {
+                    const next = new Set(current);
+                    if (dirty) next.add(job.id); else next.delete(job.id);
+                    return next;
+                  })}
+                  onSave={async (value) => {
+                    setBusy(true);
+                    try {
+                      const updated = parseJob(await mutate(`/audio-preparations/${job.id}/trim`, {
+                        method: "PATCH", body: JSON.stringify(value),
+                      }));
+                      setJobs((current) => current.map((item) => item.id === updated.id ? updated : item));
+                    } finally { setBusy(false); }
+                  }} />
+                <button className="primary" type="button" onClick={() => void start(job)}
+                  disabled={busy || dirtyTrims.has(job.id) || downloading || copyIncompatible}>Запустить обработку</button>
+              </>}
+              {(!terminal.has(job.status) || exporting) &&
+                <button type="button" onClick={() => void cancel(job)} disabled={busy || job.cancel_requested}>Отменить</button>}
+              {job.recoverable_output && <button type="button" onClick={() => void recoverOutput(job)} disabled={busy}>Восстановить готовый файл</button>}
+              {job.status === "completed" && <div className="actions">
+                {output?.download_ready && (output.regeneration_required
+                  ? <AudioResultDownload jobId={job.id} csrf={csrf} onCsrf={onCsrf} initialActive={job.download_active}
+                    onActiveChange={onDownloadActiveChange} />
+                  : <a className="button-like primary" href={`/api/audio-preparations/${job.id}/download`}>
+                    {isReadyView && readyFormat ? `Скачать ${readyFormat}` : "Скачать файл"}</a>)}
+                {!isReadyView && canHandoff && <button className="primary" type="button" disabled={handoffBlocked(job)}
+                  onClick={() => void useOutput(job, "transcribe")}>Использовать для транскрибации</button>}
+                {canSave && <button type="button" onClick={() => void saveResultToDrive(job)} disabled={busy || exporting || downloading}>
+                  {exporting ? "Сохраняем в Google Drive…" : job.output_folder ? "Повторить сохранение в Google Drive" : "Сохранить в Google Drive"}
+                </button>}
+                {safeDriveUrl && !output?.download_ready &&
+                  <a className="button-like primary" href={safeDriveUrl} target="_blank" rel="noreferrer">Открыть в Google Drive</a>}
+                {canHandoff && <ActionMenu label={`Другие действия: ${job.title}`} disabled={busy || pendingHandoff !== null} items={[
+                  { id: "reuse", label: "Использовать в новой обработке",
+                    disabled: (exporting || downloading) && !output?.source_id && !driveUrl,
+                    onSelect: () => { void useOutput(job, "reuse"); } },
+                  ...(safeDriveUrl && output?.download_ready ? [{ id: "drive", label: "Открыть в Google Drive", href: safeDriveUrl }] : []),
+                ]} />}
+              </div>}
+              {job.progress.stage === "google_drive_export_failed" && <p className="error">{
+                job.error_code === "output_copy_changed" ? errorLabel(job.error_code)
+                  : job.error_code === "source_unavailable" ? "Готовый файл недоступен для сохранения. Проверьте срок хранения файла или повторите позже."
+                    : "Сохранение не подтверждено. Проверьте подключение Google Drive и повторите: Studio проверит существующую копию перед загрузкой. Готовый файл можно скачать."
+              }</p>}
+              {job.status === "completed" && downloading &&
+                <p className="muted">Скачайте файл или закройте скачивание, чтобы начать сохранение в Google Drive.</p>}
+              {job.status === "completed" && safeDriveUrl && output?.download_ready && <p className="notice" role="status">
+                Копия результата сохранена в Google Drive. <a href={safeDriveUrl} target="_blank" rel="noreferrer">Открыть копию в Google Drive</a>
+              </p>}
+              {job.output_folder && output && <p className="muted">Папка копии: {job.output_folder.name}</p>}
+              {!isReadyView && output?.regeneration_required && <p className="muted">Для скачивания и сохранения файл собирается из исходников по сохранённым параметрам. Доступен, пока исходники хранятся в Studio или доступны в Google Drive. Повторное использование передаёт копию из Google Drive; если её нет, выберите папку для сохранения.</p>}
+              {pendingHandoff?.jobId === job.id && <p role="status">Сохраняем копию в Google Drive для передачи результата…</p>}
+              {!isReadyView && output && !output.download_ready && (safeDriveUrl
+                ? <p className="notice">Копия результата сохранена в Google Drive. Откройте её или используйте для транскрибации. Исходники недоступны для повторной сборки.</p>
+                : <p className="error">Исходники больше недоступны. Добавьте файлы заново, чтобы собрать результат.</p>)}
+              {job.status === "failed" && <div className="audio-recovery" role="alert">
+                <p className="error">{errorLabel(job.error_code)}</p>
+                <p>Исходные файлы: {job.inputs.map((input) => input.filename).join(", ") || "выбранные записи"}. Если файлов несколько, точный повреждённый файл не установлен: проверьте их по отдельности.</p>
+                {!needsRecovery && <button type="button" disabled={busy} onClick={chooseDifferentSource}>Выбрать другой файл</button>}
+              </div>}
+              {!pollingStopped.has(job.status) && <div className="actions">
+                <button type="button" className="secondary" disabled={busy} aria-label={`Открыть прогресс: ${job.title}`}
+                  onClick={() => openJobView(job.id, "progress")}>Открыть прогресс</button>
+              </div>}
+              {needsRecovery && <div className="actions">
+                <button type="button" className="secondary" disabled={busy} aria-label={`Проверить исходник: ${job.title}`}
+                  onClick={() => openJobView(job.id, "recovery")}>Проверить исходник</button>
+              </div>}
+              {!readyJob && job.status === "completed" && output && !needsRecovery && <div className="actions">
+                <button type="button" className="secondary" disabled={busy} aria-label={`Открыть результат: ${job.title}`}
+                  onClick={() => openJobView(job.id, "ready")}>Открыть результат</button>
+              </div>}
+            </article>;
+          })}
+        </section>
+      {readyJob && <section className="card audio-preparation-card audio-ready-storage">
+        <h2>Где хранится файл</h2>
+        {readyHasDriveCopy && !readyJob.output?.download_ready ? <p>Результат доступен в Google Drive.</p>
+          : readyJob.output?.regeneration_required ? <p>Studio собирает файл при скачивании из сохранённых версий исходников. При изменении или истечении срока хранения потребуется выбрать доступную запись.</p>
+            : <p>Файл хранится в Studio до окончания срока хранения.</p>}
+        {readyHasDriveCopy && readyJob.output?.download_ready && <p>Копия результата сохранена в Google Drive.</p>}
+        {readyJob.output?.regeneration_required && !canExportAudio(readyJob) &&
+          <button type="button" className="secondary" onClick={() => openJobView(readyJob.id, "recovery")}>Проверить исходник</button>}
+      </section>}
+      </div>}
+      {readyJob ? (
+        <footer className="workspace-action-bar audio-job-focus-actions">
+          <button type="button" className="secondary" onClick={closeJobView}>К подготовке</button>
+          {canHandoffAudio(readyJob) && <button type="button" className="primary" disabled={handoffBlocked(readyJob)}
+            onClick={() => void useOutput(readyJob, "transcribe")}>Использовать для транскрибации</button>}
+        </footer>
+      ) : selectingInput ? (
         <footer className="workspace-action-bar">
           <button type="button" disabled={busy} onClick={returnToPreparation}>К подготовке</button>
         </footer>
@@ -1121,6 +1453,7 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
           </button>
         </footer>
       )}
-    </div>
+      </div>
+    </>
   );
 }

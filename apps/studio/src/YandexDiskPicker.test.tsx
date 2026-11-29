@@ -88,4 +88,37 @@ describe("Disk picker", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(selected).toHaveBeenCalledWith(null);
   });
+
+  it("removes a selected file from a different folder before registering the final selection", async () => {
+    const selected = vi.fn();
+    const child = { ...folder, path: "disk:/Ноябрь", name: "Ноябрь" };
+    const added = { ...file("added.flac"), path: "disk:/Ноябрь/added.flac" };
+    const removed = file("removed.flac");
+    const fetch = vi.fn(async (url: RequestInfo | URL, options?: RequestInit) => {
+      const { path } = JSON.parse(String(options?.body));
+      if (String(url).endsWith("/select")) {
+        expect(path).toBe(added.path);
+        return json({ ...added, id: "6f5d76f9-1ced-44a4-abf5-9ff96092687e" });
+      }
+      return json({
+        folder: path === folder.path ? folder : child,
+        items: path === folder.path ? [removed, child] : [added],
+        next_offset: null,
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<YandexDiskPicker mode="sources" csrf="csrf" onCsrf={() => {}} onFinish={selected} />);
+    fireEvent.click(await screen.findByRole("button", { name: /removed.flac/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Ноябрь.*Открыть/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /added.flac.*Выбрать/ }));
+    fireEvent.click(screen.getByText("Выбранные файлы (2)", { selector: "summary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Убрать файл «removed.flac»" }));
+    expect(screen.getByText("Выбранные файлы (1)", { selector: "summary" })).toHaveFocus();
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/select"))).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Выбрать файлы (1)" }));
+    await waitFor(() => expect(selected).toHaveBeenCalledWith({
+      resources: [expect.objectContaining({ path: added.path })],
+      folder: null,
+    }));
+  });
 });

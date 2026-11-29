@@ -1607,7 +1607,9 @@ describe("Studio PWA", () => {
       return base?.(url, init) ?? json({ ok: true });
     });
     renderApp(); await openProjectsPage(); await chooseExistingSource(1, "Лекция 1"); await chooseResultFolder(1);
-    await userEvent.selectOptions(screen.getByLabelText("Провайдер транскрибации"), "nemotron");
+    await userEvent.click(screen.getByLabelText("Провайдер транскрибации"));
+    await userEvent.click(screen.getByRole("button", { name: "Локально · NVIDIA Nemotron" }));
+    await userEvent.click(screen.getByRole("button", { name: "Готово", exact: true }));
     await screen.findByRole("option", { name: /ПК 1/ });
     expect(screen.queryByText(/Добавьте активный ключ NVIDIA/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Проверить задачи (1)" })).toBeDisabled();
@@ -1795,8 +1797,8 @@ describe("Studio PWA", () => {
     expect(
       screen.queryByRole("form", { name: "Композитор пакетных задач" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Микрофон или аудиовход")).not.toBeChecked();
-    expect(screen.getByLabelText("Звук вкладки или экрана")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Захват" })).toHaveTextContent("Звук вкладки");
+    expect(screen.queryByLabelText("Устройство ввода")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Начать" })).toBeEnabled();
     expect(
       screen.getByText(/до ручной очистки; звук не сохраняется/i),
@@ -5573,10 +5575,9 @@ describe("Studio PWA", () => {
     await openProjectsPage();
     await chooseExistingSource(1, "Лекция 1");
     await chooseResultFolder(1);
-    await userEvent.selectOptions(
-      screen.getByLabelText("Язык транскрибации"),
-      "detect",
-    );
+    await userEvent.click(screen.getByLabelText("Язык транскрибации"));
+    await userEvent.click(screen.getByRole("button", { name: "Определить автоматически" }));
+    await userEvent.click(screen.getByRole("button", { name: "Готово", exact: true }));
     const diarizationToggle = screen.getByLabelText("Разделять на спикеров");
     expect(
       screen.getByText("Разделение спикеров: выключено"),
@@ -5628,6 +5629,7 @@ describe("Studio PWA", () => {
       ),
     ).toBe(false);
 
+    await userEvent.click(screen.getByRole("button", { name: "Изменить план" }));
     await userEvent.type(
       screen.getByLabelText("Название документа задачи 1"),
       " Уточнение",
@@ -5842,7 +5844,7 @@ describe("Studio PWA", () => {
     );
     expect(preview).toHaveTextContent("Часть файла: Начало — 10:10");
     expect(preview).toHaveTextContent("Документ: Часть один");
-    expect(preview).toHaveTextContent("Папка: Safe folder 2");
+    expect(preview).toHaveTextContent("Папка: Google Drive · Safe folder 2");
     expect(preview).toHaveTextContent("План требует проверки длительности");
     expect(preview).toHaveTextContent("Часть файла: 10:10 — 15:15");
     expect(preview).toHaveTextContent("Часть файла: 15:20 — конец");
@@ -6988,8 +6990,10 @@ describe("Studio PWA", () => {
       await userEvent.selectOptions(profileSelect, "cred-active");
     }
     const languageSelect = screen.getByLabelText("Язык транскрибации");
-    expect(languageSelect).toHaveValue("ru");
-    await userEvent.selectOptions(languageSelect, "en");
+    expect(languageSelect).toHaveTextContent("Русский");
+    await userEvent.click(languageSelect);
+    await userEvent.click(screen.getByRole("button", { name: "Английский", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Готово", exact: true }));
     const diarizationToggle = screen.getByLabelText("Разделять на спикеров");
     expect(diarizationToggle).not.toBeChecked();
     await userEvent.click(diarizationToggle);
@@ -7094,6 +7098,7 @@ describe("Studio PWA", () => {
         name: "Отменить",
       }),
     );
+    await userEvent.click(screen.getByRole("button", { name: "Отменить задание", exact: true }));
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
         "/api/jobs/job-1/cancel",
@@ -10100,14 +10105,16 @@ describe("Studio PWA", () => {
 
     await openFocusedJobsList();
     const cancelButton = screen.getByRole("button", { name: "Отменить" });
+    await userEvent.click(cancelButton);
+    const confirm = screen.getByRole("button", { name: "Отменить задание", exact: true });
     act(() => {
-      cancelButton.click();
-      cancelButton.click();
+      confirm.click();
+      confirm.click();
     });
 
     await waitFor(() => expect(cancelCalls).toBe(1));
-    expect(cancelButton).toBeDisabled();
-    expect(cancelButton).toHaveAttribute("aria-busy", "true");
+    expect(confirm).toBeDisabled();
+    expect(confirm).toHaveAttribute("aria-busy", "true");
 
     await act(async () => {
       cancelResolvers[0]?.(
@@ -10121,6 +10128,7 @@ describe("Studio PWA", () => {
     await waitFor(() => expect(retryButton).toBeEnabled());
 
     await userEvent.click(retryButton);
+    await userEvent.click(screen.getByRole("button", { name: "Отменить задание", exact: true }));
     await waitFor(() => expect(cancelCalls).toBe(2));
     cancelResolvers[1]?.(
       await json({
@@ -10174,6 +10182,7 @@ describe("Studio PWA", () => {
 
     await openFocusedJobsList();
     await userEvent.click(screen.getByRole("button", { name: "Отменить" }));
+    await userEvent.click(screen.getByRole("button", { name: "Отменить задание", exact: true }));
 
     expect(
       await screen.findByText("Не удалось отменить задачу. Повторите позже."),
@@ -10289,6 +10298,45 @@ describe("Studio PWA", () => {
         body: JSON.stringify({ confirm_clear: true }),
       }),
     );
+  });
+
+  it("clears only the confirmed history selection", async () => {
+    installFocusedOutputFixture({ jobStatus: "completed", terminalDismissedAt: "2026-07-02T00:04:00Z" });
+    const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+    const fallback = mockFetch.getMockImplementation();
+    const mutations: Array<{ path: string; body: unknown }> = [];
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (String(url).includes("/history/") && init?.method === "POST") {
+        mutations.push({ path: String(url), body: JSON.parse(String(init.body)) });
+        return json({ ok: true, hidden_job_count: 1, selected_job_count: 1 });
+      }
+      if (mutations.length && String(url).endsWith("/api/projects/p1/jobs") && !init?.method) {
+        return json({ jobs: [] });
+      }
+      return fallback?.(url, init) ?? json({});
+    });
+
+    await openFocusedJobsList();
+    await userEvent.click(screen.getByText(/Недавние транскрибации/));
+    expect(screen.getByRole("button", { name: "Очистить выбранное · 0" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Выбрать «Focused output job»" }));
+    const trigger = screen.getByRole("button", { name: "Очистить выбранное · 1" });
+    await userEvent.click(trigger);
+    const review = screen.getByRole("region", { name: "Очистить выбранные записи?" });
+    expect(review).toHaveTextContent("Focused output job");
+    expect(review).toHaveTextContent("Файлы в Google Drive и на Яндекс Диске останутся доступны.");
+    expect(screen.getByRole("button", { name: "Отмена" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(mutations).toEqual([]);
+    const restoredTrigger = screen.getByRole("button", { name: "Очистить выбранное · 1" });
+    expect(restoredTrigger).toHaveFocus();
+    await userEvent.click(restoredTrigger);
+    await userEvent.click(screen.getByRole("button", { name: "Удалить выбранное · 1" }));
+    expect(await screen.findByText(/История обновлена. Удалено из журнала: 1/)).toBeInTheDocument();
+    expect(mutations).toEqual([{
+      path: expect.stringMatching(/\/api\/projects\/p1\/history\/hide$/),
+      body: { confirm_clear: true, job_ids: ["job-focused"] },
+    }]);
   });
 
   it("keeps a dismissed recovery task visible after history clear", async () => {
@@ -10625,6 +10673,7 @@ describe("Studio PWA", () => {
       name: "\u041e\u0442\u043c\u0435\u043d\u0438\u0442\u044c",
     });
     await userEvent.click(cancelButton);
+    await userEvent.click(screen.getByRole("button", { name: "Отменить задание", exact: true }));
     await waitFor(() => expect(cancelCalls).toBe(1));
 
     await userEvent.click(
@@ -10654,6 +10703,7 @@ describe("Studio PWA", () => {
     expect(await screen.findByText(failureMessage)).toBeInTheDocument();
 
     await userEvent.click(restoredCancelButton);
+    await userEvent.click(screen.getByRole("button", { name: "Отменить задание", exact: true }));
     await waitFor(() => expect(cancelCalls).toBe(2));
     expect(screen.queryByText(failureMessage)).not.toBeInTheDocument();
     await userEvent.click(
@@ -10926,7 +10976,7 @@ describe("Studio PWA", () => {
     );
   });
 
-  it("uses the server duration policy for the long-recording confirmation", async () => {
+  it("shows the measured duration and requires fresh explicit long-recording consent", async () => {
     const retryResponse = {
       job_id: "job-focused",
       job_status: "failed",
@@ -10947,6 +10997,16 @@ describe("Studio PWA", () => {
     });
     const baseFetch = fetch as unknown as ReturnType<typeof vi.fn>;
     const defaultFetch = baseFetch.getMockImplementation();
+    const confirmedTokens: string[] = [];
+    const replacement = {
+      ...retryResponse,
+      long_duration_preflight: {
+        ...retryResponse.long_duration_preflight,
+        nominal_cost: null, rate_per_hour: null, currency: null, effective_date: null, source: null,
+        provider: "gemini",
+        confirmation_token: "b".repeat(64),
+      },
+    };
     baseFetch.mockImplementation((url: string, init?: RequestInit) => {
       if (String(url).endsWith("/api/sources/upload-policy") && !init?.method)
         return json({
@@ -10959,35 +11019,48 @@ describe("Studio PWA", () => {
           supported_mime_prefixes: ["audio/", "video/"],
           supported_mime_types: ["application/ogg"],
         });
-      if (
-        String(url).endsWith("/api/jobs/job-focused/retry") &&
-        init?.method === "POST"
-      )
-        return json({ ...retryResponse, job_status: "queued" });
+      if (String(url).endsWith("/api/jobs/job-focused/retry")) {
+        if (init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          expect(body.confirm_long_duration_cost).toBe(true);
+          confirmedTokens.push(body.long_duration_confirmation_token);
+          if (confirmedTokens.length === 1) return json({ detail: { reason: "long_duration_confirmation_required" } }, false, 409);
+          return json({
+            ...replacement, job_status: "queued", missing_output_count: 0,
+            retry_safe_source_count: 0, long_duration_preflight: null,
+          });
+        }
+        return json(confirmedTokens.length > 0 ? replacement : retryResponse);
+      }
       return defaultFetch?.(url, init) ?? json({});
     });
 
     await openFocusedJobsList();
     await userEvent.click(screen.getByRole("button", { name: "Открыть" }));
-    await userEvent.click(
-      await screen.findByRole("button", {
-        name: "Повторить безопасную обработку",
-      }),
-    );
+    const retry = await screen.findByRole("button", { name: "Повторить безопасную обработку" });
+    await userEvent.click(retry);
+    const review = await screen.findByRole("region", { name: "Подтверждение запуска" });
+    expect(screen.getByRole("heading", { name: "Подтвердите обработку длинной записи" })).toHaveFocus();
+    expect(within(review).getByText("5 ч")).toBeVisible();
+    expect(within(review).getByText("1,1 USD")).toBeVisible();
+    expect(within(review).getByText(/Порог подтверждения для записи — 2 ч/)).toBeVisible();
+    expect(confirmedTokens).toEqual([]);
+    await userEvent.click(within(review).getByRole("button", { name: "Назад" }));
+    expect(retry).toHaveFocus();
+    expect(confirmedTokens).toEqual([]);
+    expect(window.confirm).not.toHaveBeenCalled();
 
-    expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringContaining("Номинальная оценка: 1,1 USD"),
-    );
-    await waitFor(() =>
-      expect(
-        baseFetch.mock.calls.some(
-          ([url, init]) =>
-            url === "/api/jobs/job-focused/retry" &&
-            init?.method === "POST" &&
-            JSON.parse(String(init.body)).confirm_long_duration_cost === true && JSON.parse(String(init.body)).long_duration_confirmation_token === "a".repeat(64),
-        ),
-      ).toBe(true),
-    );
+    await userEvent.click(retry);
+    await userEvent.click(screen.getByRole("button", { name: "Подтвердить и запустить" }));
+    await screen.findByText(/Денежная оценка неизвестна/);
+    expect(confirmedTokens).toEqual(["a".repeat(64)]);
+    await userEvent.click(await screen.findByRole("button", { name: "Повторить безопасную обработку" }));
+    const fresh = await screen.findByRole("region", { name: "Подтверждение запуска" });
+    expect(within(fresh).getByText("Неизвестен")).toBeVisible();
+    expect(within(fresh).getByText("Облачное распознавание · Google Gemini")).toBeVisible();
+    await userEvent.click(within(fresh).getByRole("button", { name: "Подтвердить и запустить" }));
+    await waitFor(() => expect(confirmedTokens).toEqual(["a".repeat(64), "b".repeat(64)]));
+    expect(await screen.findAllByText("Безопасный повтор поставлен в очередь.")).not.toHaveLength(0);
   });
   it("confirms timed-out cancellation with an authoritative job read and no second POST", async () => {
     installFocusedOutputFixture({ jobStatus: "queued" });
@@ -11047,6 +11120,7 @@ describe("Studio PWA", () => {
       await userEvent.click(
         screen.getByRole("button", { name: "Отменить" }),
       );
+      await userEvent.click(screen.getByRole("button", { name: "Отменить задание", exact: true }));
 
       expect(
         await screen.findByText(

@@ -2,12 +2,13 @@ from typing import Annotated, Literal
 import hashlib, json, logging, re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 from fastapi import Depends, FastAPI, HTTPException, Path as PathParam, Query, Request, Response, WebSocket, status
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, Response as FastAPIResponse, FileResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictBool, StrictInt, field_validator, model_validator
-from sqlalchemy import and_, text, func, or_, select
+from sqlalchemy import and_, text, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from .audit import audit
@@ -582,6 +583,17 @@ class ConfirmedClearIn(BaseModel):
     def clear_must_be_confirmed(cls, value):
         if value is not True:
             raise ValueError("Подтвердите очистку")
+        return value
+
+
+class ConfirmedHistorySelectionIn(ConfirmedClearIn):
+    job_ids: list[UUID] = Field(min_length=1, max_length=50)
+
+    @field_validator("job_ids")
+    @classmethod
+    def jobs_must_be_distinct(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("Записи не должны повторяться")
         return value
 
 
@@ -3735,6 +3747,12 @@ def list_project_jobs(
         raise HTTPException(422, "Invalid jobs cursor") from None
     attention_required=history_attention_required_expression()
     query=db.query(TranscriptionJob).options(selectinload(TranscriptionJob.speakers), selectinload(TranscriptionJob.sources).selectinload(TranscriptionJobSource.source)).filter(TranscriptionJob.project_id==p.id, TranscriptionJob.owner_user_id==user.id)
+    query = query.filter(or_(
+        TranscriptionJob.history_hidden_at.is_(None),
+        TranscriptionJob.terminal_dismissed_at.is_(None),
+        TranscriptionJob.status.in_([JobStatus.queued, JobStatus.processing]),
+        attention_required,
+    ))
     if p.history_reset_at is not None:
         query=query.filter(or_(TranscriptionJob.status.in_([JobStatus.queued, JobStatus.processing]), TranscriptionJob.finished_at > p.history_reset_at, attention_required))
     if position:
@@ -3778,6 +3796,42 @@ def clear_project_history(project_id: str, data: ConfirmedClearIn, request: Requ
     audit(db,"history.cleared",actor_user_id=user.id,subject_user_id=user.id)
     db.commit()
     return {"ok": True, "reset_at": reset_at.isoformat(), "hidden_job_count": hidden_job_count, "preserved_job_count": preserved_job_count}
+
+@app.post("/api/projects/{project_id}/history/hide")
+def hide_project_history_selection(
+    project_id: str, data: ConfirmedHistorySelectionIn, request: Request,
+    pair=Depends(require_csrf), db: Session=Depends(get_db),
+):
+    _, user = require_recent_auth(pair, request=request, db=db)
+    project = owned_project_or_404(db, user, project_id)
+    limiter.check("history:clear:" + user.id, 10, 3600)
+    job_ids = [str(value) for value in data.job_ids]
+    eligible = (
+        TranscriptionJob.project_id == project.id,
+        TranscriptionJob.owner_user_id == user.id,
+        TranscriptionJob.id.in_(job_ids),
+        TranscriptionJob.status.in_([JobStatus.completed, JobStatus.failed, JobStatus.cancelled]),
+        TranscriptionJob.terminal_dismissed_at.is_not(None),
+        ~history_attention_required_expression(),
+    )
+    changed = db.scalars(
+        update(TranscriptionJob).where(*eligible, TranscriptionJob.history_hidden_at.is_(None))
+        .values(history_hidden_at=utcnow(), updated_at=TranscriptionJob.updated_at)
+        .returning(TranscriptionJob.id)
+    ).all()
+    if len(changed) != len(job_ids):
+        confirmed = db.scalar(select(func.count()).select_from(TranscriptionJob).where(
+            *eligible, TranscriptionJob.history_hidden_at.is_not(None)
+        ))
+        if confirmed != len(job_ids):
+            db.rollback()
+            raise HTTPException(409, detail={"reason": "history_selection_changed"})
+    if changed:
+        audit(db, "history.selection_hidden", actor_user_id=user.id, subject_user_id=user.id,
+              hidden_count=len(changed))
+    db.commit()
+    return {"ok": True, "selected_job_count": len(job_ids), "hidden_job_count": len(changed)}
+
 
 @app.get("/api/projects/{project_id}/jobs/progress")
 def get_project_job_progress(response: Response, project_id: str, job_id: list[str]=Query(default=[]), pair=Depends(current_session), db: Session=Depends(get_db)):

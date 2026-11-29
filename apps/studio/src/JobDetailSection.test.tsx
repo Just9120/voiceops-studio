@@ -211,7 +211,7 @@ describe("JobDetailSection", () => {
     );
 
     expect(onRetry).toHaveBeenCalledOnce();
-    expect(onRetry).toHaveBeenCalledWith("job-1");
+    expect(onRetry).toHaveBeenCalledWith("job-1", expect.any(HTMLButtonElement));
   });
 
   it("explains an ordinary safe provider rejection before retry", () => {
@@ -265,7 +265,7 @@ describe("JobDetailSection", () => {
     } })} onRetry={onRetry} />);
     expect(screen.getByRole("region", { name: "Действия после ошибки" })).toHaveTextContent("без повторного вызова ElevenLabs");
     await userEvent.click(screen.getByRole("button", { name: "Собрать и сохранить результат" }));
-    expect(onRetry).toHaveBeenCalledWith(job.id);
+    expect(onRetry).toHaveBeenCalledWith(job.id, expect.any(HTMLButtonElement));
     expect(screen.queryByRole("button", { name: "Начать транскрибацию заново" })).not.toBeInTheDocument();
   });
 
@@ -299,7 +299,7 @@ describe("JobDetailSection", () => {
         name: "Продолжить оставшиеся части",
       }),
     );
-    expect(onRetry).toHaveBeenCalledWith("job-1");
+    expect(onRetry).toHaveBeenCalledWith("job-1", expect.any(HTMLButtonElement));
   });
 
   it("distinguishes an expired-checkpoint full provider restart", () => {

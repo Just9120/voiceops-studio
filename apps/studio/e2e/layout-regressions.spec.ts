@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -133,8 +134,152 @@ async function fixtures(page: Page) {
 }
 
 for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
+  test(`Recording actions and queued cancellation share the visible selection and confirmation ${viewport.width}`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({colorScheme: viewport.width === 768 ? 'dark' : 'light'});
+    await fixtures(page);
+    const recorded = {...history[0], title:'Разбор дорожной карты', source_count:0};
+    const queued = {...history[1], title:'Запись в очереди', status:'queued', terminal_dismissed_at:null, finished_at:null,
+      primary_output_url:undefined, source_count:0};
+    const cancelled = {...queued, status:'cancelled', cancelled_at:history[1].updated_at, finished_at:history[1].updated_at};
+    let cancelPosts = 0;
+    await page.route('**/api/projects/*/jobs*', route =>
+      route.fulfill({json:{jobs:[recorded, cancelPosts ? cancelled : queued], next_cursor:null}}));
+    await page.route('**/api/jobs/synthetic-job-0', route => route.fulfill({json:recorded}));
+    await page.route('**/api/jobs/synthetic-job-1', route => route.fulfill({json:cancelPosts ? cancelled : queued}));
+    await page.route('**/api/jobs/synthetic-job-1/cancel', route => {
+      expect(route.request().method()).toBe('POST');
+      cancelPosts += 1;
+      return route.fulfill({json:cancelled});
+    });
+    await page.goto('/transcriptions');
+    await page.getByRole('tab', {name:'История',exact:true}).click();
+    const recordingMenu = page.getByRole('button', {name:'Действия с записью: Разбор дорожной карты',exact:true});
+    const menuIcon = recordingMenu.locator('[aria-hidden="true"]');
+    await expect(menuIcon).toHaveCSS('mask-image', /\/icons\/studio\/more-horizontal\.svg/);
+    await expect(menuIcon).toHaveCSS('width', '24px');
+    await expect(menuIcon).toHaveCSS('height', '24px');
+    const checkbox = page.getByRole('checkbox', {name:'Выбрать «Разбор дорожной карты»',exact:true});
+    await recordingMenu.focus();
+    await page.keyboard.press('ArrowDown');
+    const historyMenu = page.getByRole('menu', {name:'Действия с записью: Разбор дорожной карты',exact:true});
+    await expect(historyMenu.getByRole('menuitem', {name:'Открыть запись'})).toBeFocused();
+    await expect(historyMenu.getByRole('menuitem', {name:'Закрыть'})).toBeInViewport();
+    await historyMenu.getByRole('menuitem', {name:'Закрыть'}).click({trial:true});
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(checkbox).toBeChecked();
+    await expect(recordingMenu).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(historyMenu.getByRole('menuitem', {name:'Снять выбор'})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(recordingMenu).toBeFocused();
+    await recordingMenu.click();
+    await historyMenu.getByRole('menuitem', {name:'Снять выбор'}).click();
+    await expect(checkbox).not.toBeChecked();
+    await expect(page.getByRole('button', {name:'Очистить выбранное · 0'})).toBeDisabled();
+    await recordingMenu.click();
+    await historyMenu.getByRole('menuitem', {name:'Открыть запись'}).click();
+    const recordDetails = page.getByRole('dialog', {name:'Разбор дорожной карты',exact:true});
+    await expect(recordDetails).toBeVisible();
+    await recordDetails.getByRole('button', {name:'Закрыть детали'}).click();
+    await expect(recordingMenu).toBeFocused();
+    await noHorizontalOverflow(page);
+
+    await page.getByRole('tab', {name:'Обычная транскрибация',exact:true}).click();
+    const jobMenu = page.getByRole('button', {name:'Действия задания: Запись в очереди',exact:true});
+    await jobMenu.click();
+    await page.getByRole('menuitem', {name:'Отменить задание…',exact:true}).click();
+    const heading = page.getByRole('heading', {name:'Отменить транскрибацию?',exact:true});
+    await expect(heading).toBeFocused();
+    const continueButton = page.getByRole('button', {name:'Продолжить обработку',exact:true});
+    const confirmButton = page.getByRole('button', {name:'Отменить задание',exact:true});
+    await expect(continueButton).toBeInViewport();
+    await expect(confirmButton).toBeInViewport();
+    expect(cancelPosts).toBe(0);
+    await continueButton.click();
+    await expect(jobMenu).toBeFocused();
+    expect(cancelPosts).toBe(0);
+    await jobMenu.click();
+    await page.getByRole('menuitem', {name:'Отменить задание…',exact:true}).click();
+    await confirmButton.click();
+    await expect(heading).toHaveCount(0);
+    await expect(page.getByText('Задача отменена.', {exact:true}).first()).toBeVisible();
+    expect(cancelPosts).toBe(1);
+  });
+}
+
+for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
+  test(`Long recording consent stays visible and sends one confirmed token ${viewport.width}`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({colorScheme:viewport.width === 768 ? 'dark' : 'light'});
+    await fixtures(page);
+    const job = {...history[0], status:'failed', title:'Длинная синтетическая запись',
+      terminal_dismissed_at:null, primary_output_url:undefined, error_code:'media_duration_confirmation_required',
+      sources:[{id:'synthetic-long-source', project_id:project.id, source_type:'local_upload',
+        original_filename:'synthetic.wav', mime_type:'audio/wav', size_bytes:1000, upload_status:'uploaded',
+        uploaded_at:history[0].created_at, expires_at:null, deleted_at:null, delete_reason:null,
+        created_at:history[0].created_at, updated_at:history[0].updated_at, position:0, job_source_status:'queued'}]};
+    const token = 'c'.repeat(64);
+    const retry = {job_id:job.id, job_status:'failed', available:true, reason:'available',
+      attempt_count:1, max_attempts:3, missing_output_count:1, retry_safe_source_count:1,
+      resumable_provider_part_count:0, provider_total_part_count:0, provider_failure_code:null,
+      long_duration_preflight:{source_duration_seconds:16800, selected_duration_seconds:15120,
+        nominal_cost:'1.26', currency:'USD', rate_per_hour:'0.30', effective_date:'2026-10-06',
+        source:'elevenlabs_public_api_pricing', provider:'elevenlabs', additional_source_count:0,
+        maximum_seconds_per_source:21600, basis:'measured_duration_x_immutable_public_tariff',
+        invoice_debit:false, confirmation_token:token}};
+    const accepted = {...retry, job_status:'queued', missing_output_count:0, retry_safe_source_count:0, long_duration_preflight:null};
+    const posts: unknown[] = [];
+    await page.route('**/api/projects/*/jobs*', route => route.fulfill({json:{
+      jobs:posts.length ? [{...job, status:'queued', error_code:null}] : [job], next_cursor:null,
+    }}));
+    await page.route('**/api/jobs/synthetic-job-0', route =>
+      route.fulfill({json:posts.length ? {...job, status:'queued', error_code:null} : job}));
+    await page.route('**/api/jobs/synthetic-job-0/retry', route => {
+      if (route.request().method() === 'POST') {
+        posts.push(route.request().postDataJSON());
+        return route.fulfill({json:accepted});
+      }
+      return route.fulfill({json:posts.length ? accepted : retry});
+    });
+    const dialogs: string[] = [];
+    page.on('dialog', dialog => { dialogs.push(dialog.type()); return dialog.dismiss(); });
+    await page.goto('/transcriptions');
+    await page.getByRole('region', {name:'Текущие транскрибации'}).getByRole('button', {name:'Открыть',exact:true}).click();
+    const trigger = page.getByRole('button', {name:'Повторить безопасную обработку',exact:true});
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const consent = page.getByRole('region', {name:'Подтверждение запуска',exact:true});
+    const heading = page.getByRole('heading', {name:'Подтвердите обработку длинной записи',exact:true});
+    await expect(heading).toBeFocused();
+    await expect(consent.getByText('4 ч 12 мин')).toBeVisible();
+    await expect(consent.getByText('1,26 USD')).toBeVisible();
+    await expect(consent.getByText('Облачное распознавание · ElevenLabs')).toBeVisible();
+    const back = consent.getByRole('button', {name:'Назад',exact:true});
+    const launch = consent.getByRole('button', {name:'Подтвердить и запустить',exact:true});
+    for (const action of [back, launch]) await expect(action).toBeInViewport();
+    await noHorizontalOverflow(page);
+    expect(posts).toEqual([]);
+    await back.focus();
+    await page.keyboard.press('Enter');
+    await expect(trigger).toBeFocused();
+    expect(posts).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect(heading).toBeFocused();
+    await launch.press('Enter');
+    await expect(consent).toHaveCount(0);
+    await expect(page.getByText('Безопасный повтор поставлен в очередь.').first()).toBeVisible();
+    expect(posts).toEqual([{confirm_remaining_provider_cost:false, confirm_long_duration_cost:true, long_duration_confirmation_token:token}]);
+    expect(dialogs).toEqual([]);
+  });
+}
+
+for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
   test(`original audio trim survives reload without page overflow ${viewport.width}`, async ({page}) => {
     await page.setViewportSize(viewport);
+    await page.emulateMedia({colorScheme: viewport.width === 768 ? 'dark' : 'light'});
     await fixtures(page);
     const audio = {id:'synthetic-trim', project_id:project.id, title:'Synthetic interval', status:'preview_ready',
       progress:{stage:'preview_ready',percent:100}, source_ids:[], input_count:1, inputs:[],
@@ -152,6 +297,28 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await page.goto('/audio');
     const editor=page.getByRole('group',{name:'Обрезка аудио'});
     await expect(editor).toBeVisible();
+    const format = editor.getByRole('button', {name:'Формат результата',exact:true});
+    const fieldIcon = format.locator('[aria-hidden="true"]');
+    await expect(fieldIcon).toHaveCSS('mask-image', /\/icons\/studio\/chevron-down\.svg/);
+    await expect(fieldIcon).toHaveCSS('width', '24px');
+    await expect(fieldIcon).toHaveCSS('height', '24px');
+    await format.focus();
+    await page.keyboard.press('Enter');
+    const picker = page.getByRole('dialog', {name:'Формат фрагмента'});
+    await expect(picker.getByRole('button', {name:'WAV',pressed:true})).toBeFocused();
+    const pickerBounds = (await picker.boundingBox())!;
+    expect(pickerBounds.x).toBeGreaterThanOrEqual(0);
+    expect(pickerBounds.x + pickerBounds.width).toBeLessThanOrEqual(viewport.width);
+    expect(pickerBounds.y + pickerBounds.height).toBeLessThanOrEqual(viewport.height);
+    await picker.getByRole('button', {name:'FLAC'}).click();
+    await page.keyboard.press('Escape');
+    await expect(format).toBeFocused();
+    await expect(format).toContainText('WAV');
+    await page.keyboard.press('Enter');
+    await picker.getByRole('button', {name:'FLAC'}).click();
+    await picker.getByRole('button', {name:'Готово'}).click();
+    await expect(format).toContainText('FLAC');
+    await expect(format).toBeFocused();
     await editor.getByLabel('Начало',{exact:true}).fill('600');
     await editor.getByLabel('Конец',{exact:true}).fill('5400');
     await editor.getByLabel('Масштаб шкалы').selectOption('4');
@@ -160,13 +327,44 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await expect(editor.getByLabel('Конец',{exact:true})).toHaveValue('01:29:59.99');
     await noHorizontalOverflow(page);
     await editor.getByRole('button',{name:'Применить границы',exact:true}).click();
-    expect(requests).toEqual([{start_seconds:600,end_seconds:5399.99,output_format:'wav'}]);
+    expect(requests).toEqual([{start_seconds:600,end_seconds:5399.99,output_format:'flac'}]);
     await page.reload();
     await expect(editor.getByLabel('Начало',{exact:true})).toHaveValue('00:10:00');
     await expect(editor.getByLabel('Конец',{exact:true})).toHaveValue('01:29:59.99');
+    await expect(format).toContainText('FLAC');
     await noHorizontalOverflow(page);
   });
 }
+
+test('Batch selection preserves disabled providers and multiple dictionaries', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await fixtures(page);
+  await page.route('**/api/stt/dictionaries',route=>route.fulfill({json:{dictionaries:[
+    {id:'synthetic-work',name:'Рабочие термины',active:true,entries:[{kind:'term',value:'pipeline'}],updated_at:'2026-11-29T10:00:00Z'},
+    {id:'synthetic-lecture',name:'Лекции',active:true,entries:[{kind:'term',value:'рефлексия'}],updated_at:'2026-11-29T10:00:00Z'},
+  ]}}));
+  await page.goto('/transcriptions');
+  const provider = page.getByRole('button', {name:'Провайдер транскрибации',exact:true});
+  await provider.click();
+  const providerPicker = page.getByRole('dialog', {name:'Провайдер',exact:true});
+  await expect(providerPicker.getByRole('button', {name:'ElevenLabs',pressed:true})).toBeFocused();
+  await expect(providerPicker.getByRole('button', {name:/Т-Банк VoiceKit/})).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(provider).toBeFocused();
+  const dictionaries = page.getByRole('button', {name:'Словари',exact:true});
+  await dictionaries.click();
+  const picker = page.getByRole('dialog', {name:'Словарь',exact:true});
+  await picker.getByRole('button', {name:'Рабочие термины'}).click();
+  await picker.getByRole('button', {name:'Лекции',exact:true}).click();
+  await expect(picker.getByRole('button', {pressed:true})).toHaveCount(2);
+  await picker.getByRole('button', {name:'Готово'}).click();
+  await expect(dictionaries).toContainText('Рабочие термины, Лекции');
+  await dictionaries.click();
+  await picker.getByRole('button', {name:'Без словаря'}).click();
+  await picker.getByRole('button', {name:'Готово'}).click();
+  await expect(dictionaries).toContainText('Без словаря');
+  await noHorizontalOverflow(page);
+});
 
 test('local WAV result survives route navigation and a truncated WAV requests a healthy copy', async ({page}) => {
   await fixtures(page);
@@ -235,6 +433,91 @@ test('production media policy permits same-origin and local blob playback', asyn
 });
 
 for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, {width: 390, height: 844}]) {
+  test(`Batch review preserves the draft and submits only the checked plan ${viewport.width}`, async ({page}) => {
+    const sourceId = 'synthetic-prepared-source';
+    await page.addInitScript((sourceId) => sessionStorage.setItem('studio-form-draft:v1:batch:synthetic-layout', JSON.stringify({
+      rows: [{
+        id: 'synthetic-row', source_id: sourceId, output_folder: {folder_id: 'synthetic-root', name: 'Мой диск'},
+        segmentation_enabled: true, segments: [{
+          id: 'synthetic-segment', title: 'Интервью', start_boundary: '18:20', end_boundary: '46:20',
+          ends_at_source_end: false, output_folder: null,
+        }],
+      }],
+    })), sourceId);
+    await page.setViewportSize(viewport);
+    await fixtures(page);
+    await page.route('**/api/projects/*/sources', route => route.fulfill({json: {sources: [{
+      id: sourceId, project_id: project.id, source_type: 'local_upload', original_filename: 'synthetic.wav',
+      mime_type: 'audio/wav', size_bytes: 24000000, drive_file_url: null, upload_status: 'uploaded',
+      uploaded_at: project.created_at, expires_at: null, deleted_at: null, delete_reason: null,
+      created_at: project.created_at, updated_at: project.updated_at, prepared_audio: {
+        job_id: '00000000-0000-4000-8000-000000000101', input_duration_ms: 3600000, output_duration_ms: 1680000,
+        pauses_removed: true, original_timeline_available: true,
+      },
+    }], next_cursor: null}}));
+    const checked: unknown[] = [];
+    const created: unknown[] = [];
+    let returnMismatchedClip = false;
+    await page.route('**/api/projects/*/jobs/batch/preflight', async route => {
+      const body = route.request().postDataJSON();
+      checked.push(body);
+      await route.fulfill({json: {
+        provider: body.provider ?? 'elevenlabs', model: 'scribe_v2', operating_mode: body.operating_mode ?? 'standard',
+        dictionary_term_count: 0, language_mode: body.language, diarization_enabled: body.options.diarize,
+        existing_result_authority: {status: 'partial', reason_code: 'unlinked_catalog_entries_excluded'},
+        items: body.items.map((item: {title: string; media_clip_start_seconds: number; media_clip_end_seconds: number}, position: number) => ({
+          position, title: item.title, media_clip: {
+            start_seconds: item.media_clip_start_seconds, end_seconds: item.media_clip_end_seconds + Number(returnMismatchedClip),
+          },
+          source: {name: 'synthetic.wav', source_type: 'local_upload', mime_type: 'audio/wav', size_bytes: 24000000, duration_seconds: 1680},
+          output_destination: {name: 'Мой диск'},
+          existing_result_match: {status: 'no_match', accepted_output_count: 0, resolution: 'not_required'},
+          provider_attempt_authority: {status: 'available', reason_code: null, attention_job_id: null},
+          planned_outcome: 'process',
+        })),
+        summary: {process_count: 1, skip_count: 0, blocked_count: 0}, confirmation_required: true,
+      }});
+    });
+    await page.route('**/api/projects/*/jobs/batch', async route => {
+      created.push(route.request().postDataJSON());
+      await route.fulfill({json: {jobs: [], created_count: 1, replayed: false}});
+    });
+    await page.goto('/transcriptions');
+    const check = page.getByRole('button', {name: 'Проверить задачи (1)'});
+    const review = page.getByRole('heading', {name: 'Проверка плана', exact: true});
+    const confirm = page.getByRole('button', {name: 'Подтвердить и создать (1)'});
+    const clipEnd = page.getByLabel('Конец фрагмента 1 задачи 1');
+    await expect(check).toBeEnabled();
+    await check.click();
+    await expect(review).toBeVisible();
+    await expect(review).toBeFocused();
+    await expect(clipEnd).toBeHidden();
+    await expect(page.getByText('Часть файла: 18:20 — 46:20')).toBeVisible();
+    await expect(page.getByText('Папка: Google Drive · Мой диск')).toBeVisible();
+    await expect(page.locator('.batch-review-timeline-ticks')).toContainText('1:00:00');
+    await expect(confirm).toBeEnabled();
+    await noHorizontalOverflow(page);
+    expect(created).toEqual([]);
+    await page.getByRole('button', {name: 'Изменить план'}).click();
+    await expect(page.getByRole('heading', {name: 'Подготовка задач'})).toBeFocused();
+    await expect(clipEnd).toHaveValue('46:20');
+    await clipEnd.fill('47:00');
+    returnMismatchedClip = true;
+    await check.click();
+    await expect(page.getByText('Не удалось проверить план.', {exact: false})).toBeVisible();
+    await expect(confirm).toHaveCount(0);
+    expect(created).toEqual([]);
+    returnMismatchedClip = false;
+    await check.click();
+    await expect(page.getByText('Часть файла: 18:20 — 47:00')).toBeVisible();
+    await confirm.click();
+    await expect.poll(() => created).toEqual([checked[2]]);
+    expect(checked).toHaveLength(3);
+    expect(created[0]).toMatchObject({items: [{
+      source_id: sourceId, output_folder_id: 'synthetic-root', media_clip_start_seconds: 1100, media_clip_end_seconds: 2820,
+    }]});
+  });
+
   test(`fragment boundaries and folder disclosure ${viewport.width}`, async ({page}) => {
     await page.addInitScript(() => sessionStorage.setItem('studio-form-draft:v1:batch:synthetic-layout', JSON.stringify({rows:[{
       id:'synthetic-row', source_id:'', output_folder:{folder_id:'synthetic-root',name:'Мой диск'}, segmentation_enabled:false,
@@ -266,11 +549,85 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
     await page.screenshot({path:`../../.tmp/review-fixes-20261018/fragments-${viewport.width}.png`, fullPage:true});
   });
 
+  test(`overview shows measured progress and navigable rows ${viewport.width}`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({colorScheme: viewport.width === 768 ? 'dark' : 'light'});
+    await fixtures(page);
+    const task = {...history[0], title:'Интервью — исследование', status:'processing', terminal_dismissed_at:null,
+      finished_at:null, primary_output_url:undefined, source_count:0, source_names:[]};
+    const doc = {...history[1], title:'Лекция — введение', source_count:0, source_names:[]};
+    const missing = {...history[2], title:'Созвон без ссылки', primary_output_url:undefined, source_count:0, source_names:[]};
+    await page.route('**/api/projects/*/jobs*', route => route.fulfill({json:{jobs:[task, doc, missing], next_cursor:null}}));
+    await page.route('**/api/jobs/synthetic-job-0', route => route.fulfill({json:task}));
+    await page.route('**/api/projects/*/audio-preparations', route => route.fulfill({json:{jobs:[{
+      id:'synthetic-overview', project_id:project.id, status:'processing', title:'Подготовка записи', source_ids:[],
+      progress:{percent:60, stage:'audio_processing', work:{
+        stage:'audio_processing', completed:3, total:5, unit:'parts', started_at:history[0].created_at,
+        updated_at:history[0].updated_at, sequence:3, generation:1,
+      }}, output:null,
+    }]}}));
+    await page.route('**/api/local-execution/devices', route => route.fulfill({json:{devices:[{
+      id:'00000000-0000-4000-8000-000000000004', label:'Рабочий ПК', credential_revision:1, online:true,
+      ready:true, runtime_status:'ready', runtime_version:'0.1.9', model:'NVIDIA-Nemotron-3.5-Transcribe-30B-A4B',
+      model_revision:'a'.repeat(40), last_seen_at:new Date().toISOString(), revoked_at:null,
+    }]}}));
+    await page.goto('/');
+    const inProgress = page.getByRole('article', {name:'В работе'});
+    const workItem = inProgress.getByRole('button', {name:/Интервью — исследование/});
+    await expect(workItem).toBeVisible();
+    await expect(inProgress.getByRole('progressbar', {name:'Подготовка: Подготовка записи'})).toHaveAttribute('value','60');
+    await expect(inProgress.getByText(/Обработано 3 части из 5/)).toBeVisible();
+    const recent = page.getByRole('article', {name:'Недавние документы'});
+    const link = recent.getByRole('link', {name:'Открыть документ: Лекция — введение'});
+    await expect(link).toHaveAttribute('href',doc.primary_output_url);
+    await expect(link).toHaveAttribute('rel','noopener noreferrer');
+    expect(await link.evaluate(node => getComputedStyle(node,'::after').maskImage)).toContain('/icons/studio/chevron-right.svg');
+    expect(await link.evaluate(node => getComputedStyle(node,'::after').rotate)).toBe('-90deg');
+    const fallback = recent.getByRole('button', {name:'Открыть задачу: Созвон без ссылки'});
+    await expect(fallback).toContainText('Ссылка не подтверждена');
+    await expect(recent.getByRole('link')).toHaveCount(1);
+    const google = page.getByRole('group', {name:'Google Drive',exact:true}).getByRole('button', {name:/^Google Drive/});
+    const device = page.getByRole('group', {name:'Windows Companion',exact:true}).getByRole('button', {name:/^Windows Companion/});
+    await expect(google).toContainText('Подключён');
+    await expect(device).toContainText('Доступен · Рабочий ПК');
+    await noHorizontalOverflow(page);
+    await workItem.click();
+    await expect(page).toHaveURL(/#job-synthetic-job-0$/);
+    await expect(page.getByRole('button', {name:'Действия задания: ' + task.title,exact:true})).toBeVisible();
+    await page.goBack();
+    await google.click();
+    await expect(page).toHaveURL(/\/settings\/connections#connection-google-drive$/);
+    await expect(page.locator('#connection-google-drive')).toBeFocused();
+    await page.goBack();
+    await device.click();
+    await expect(page).toHaveURL(/\/settings\/devices$/);
+  });
+
   test(`layout overview history audio and menus ${viewport.width}`, async ({page}) => {
     await page.clock.setFixedTime(new Date('2026-10-20T12:00:00Z'));
     await page.setViewportSize(viewport); await fixtures(page); await page.goto('/');
     const navigation = page.getByRole('navigation', {name: 'Основная навигация'});
     await expect(navigation).toBeVisible();
+    for (const [label, asset] of [
+      ['Обзор', 'grid.svg'], ['Подготовка аудио', 'activity.svg'],
+      ['Транскрибации', 'file-text.svg'], ['Настройки', 'settings.svg'],
+    ]) {
+      const icon = navigation.getByRole('button', {name: label, exact:true}).locator('[aria-hidden="true"]');
+      if (viewport.width <= 900) {
+        await expect(icon).toBeHidden();
+      } else {
+        await expect(icon).toBeVisible();
+        await expect(icon).toHaveCSS('mask-image', new RegExp('/icons/studio/' + asset));
+        await expect(icon).toHaveCSS('width', '18px');
+        await expect(icon).toHaveCSS('height', '18px');
+      }
+    }
+    if (viewport.width > 900) {
+      const iconOffsets = await navigation.locator('.app-nav-icon').evaluateAll(icons =>
+        icons.map(icon => Math.round(icon.getBoundingClientRect().left)));
+      expect(new Set(iconOffsets).size).toBe(1);
+      expect((await navigation.locator('.app-nav-wide-label').boundingBox())!.height).toBeLessThan(22);
+    }
     if (viewport.width <= 900) {
       const buttons = await navigation.getByRole('button').evaluateAll(nodes =>
         nodes.map(node => {
@@ -424,6 +781,289 @@ test('a reset link is usable in an already authenticated browser without retaini
 });
 
 for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
+  test(`manual speaker markup stays within the selected document at ${viewport.width}px`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await fixtures(page);
+    const profile = {
+      id:'synthetic-profile',display_name:'Ольга',role:'Ведущая',active:true,
+      created_at:'2026-10-11T12:00:00Z',updated_at:'2026-10-11T12:00:00Z',
+    };
+    const first = {id:'synthetic-speaker-1',label:'Speaker 1',sample_available:true,profile:null};
+    const second = {...first,id:'synthetic-speaker-2',label:'Speaker 2',sample_available:false};
+    let assignmentCount = 0;
+    let sampleRequests = 0;
+    let assigned = false;
+    await page.route('**/api/speaker-profiles', route => route.fulfill({json:{profiles:[profile]}}));
+    await page.route('**/api/jobs/synthetic-job-0', route => route.fulfill({
+      json:{...history[0],diarization_enabled:true,speaker_identities:[assigned ? {...first,profile} : first, second],
+        sources:[{id:'synthetic-input',project_id:project.id,original_filename:'synthetic.wav',mime_type:'audio/wav',
+          source_type:'local_upload',upload_status:'uploaded',job_source_status:'queued',position:0,size_bytes:844,
+          delete_reason:null,uploaded_at:profile.created_at,deleted_at:null,expires_at:null,
+          created_at:profile.created_at,updated_at:profile.updated_at}]},
+    }));
+    await page.route('**/api/jobs/synthetic-job-0/speakers/*/sample', route => {
+      sampleRequests += 1;
+      expect(route.request().url()).toContain('/synthetic-speaker-1/');
+      const wav = Buffer.alloc(844,128);
+      wav.write('RIFF',0);
+      wav.writeUInt32LE(836,4);
+      wav.write('WAVEfmt ',8);
+      wav.writeUInt32LE(16,16);
+      wav.writeUInt16LE(1,20);
+      wav.writeUInt16LE(1,22);
+      wav.writeUInt32LE(8000,24);
+      wav.writeUInt32LE(8000,28);
+      wav.writeUInt16LE(1,32);
+      wav.writeUInt16LE(8,34);
+      wav.write('data',36);
+      wav.writeUInt32LE(800,40);
+      return route.fulfill({contentType:'audio/wav',body:wav,headers:{'cache-control':'no-store'}});
+    });
+    await page.route('**/api/jobs/synthetic-job-0/speakers/*/assignment', route => {
+      assignmentCount += 1;
+      expect(route.request().method()).toBe('PUT');
+      expect(route.request().url()).toContain('/synthetic-speaker-1/');
+      expect(route.request().postDataJSON()).toEqual({profile_id:profile.id});
+      assigned = true;
+      return route.fulfill({json:{speaker:{...first,profile},document_changed:true}});
+    });
+    await page.goto('/transcriptions?mode=history');
+    const card = page.locator('article[data-job-id="synthetic-job-0"]');
+    const open = card.getByRole('button',{name:'Показать результаты и детали',exact:true});
+    await open.click();
+    const detail = page.getByRole('dialog',{name:'Запись 1',exact:true});
+    await detail.getByRole('button',{name:'Настроить имена спикеров'}).click();
+    const editor = page.getByRole('dialog',{name:'Имена и роли спикеров',exact:true});
+    await expect(editor.getByRole('heading',{name:'Разметка'})).toBeFocused();
+    await expect(editor.getByRole('link',{name:'Открыть документ',exact:true})).toHaveCount(0);
+    const speakers = editor.getByRole('combobox',{name:'Спикер',exact:true});
+    await expect(speakers).toBeVisible();
+    await speakers.selectOption(second.id);
+    await expect(editor.getByText('Фрагмент записи недоступен.')).toBeVisible();
+    await expect(editor.getByRole('button',{name:'Прослушать фрагмент'})).toHaveCount(0);
+    await speakers.selectOption(first.id);
+    const confirm = editor.getByRole('button',{name:'Подтвердить разметку'});
+    await expect(confirm).toBeDisabled();
+    await editor.getByRole('combobox',{name:'Профиль',exact:true}).selectOption(profile.id);
+    const chosenProfile = editor.locator('.speaker-markup-profile');
+    await expect(chosenProfile.getByText('Ольга',{exact:true})).toBeVisible();
+    await expect(chosenProfile.getByText('Ведущая',{exact:true})).toBeVisible();
+    expect(assignmentCount).toBe(0);
+    await editor.getByRole('button',{name:'Прослушать фрагмент'}).click();
+    await expect(editor.locator('audio')).toHaveAttribute('src',/^blob:/);
+    await expect(confirm).toBeInViewport({ratio:1});
+    await confirm.click();
+    await expect(editor.getByText(/Имя и роль применены/)).toBeVisible();
+    expect(assignmentCount).toBe(1);
+    expect(sampleRequests).toBe(1);
+    await noHorizontalOverflow(page);
+    await editor.getByRole('button',{name:'Назад к документу'}).click();
+    await expect(detail.getByRole('button',{name:'Настроить имена спикеров'})).toBeFocused();
+    await expect(detail.locator('audio')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(open).toBeFocused();
+  });
+}
+
+for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
+  test(`document maintenance preserves the folder and requires explicit apply at ${viewport.width}px`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await fixtures(page);
+    const connection = {
+      connected:true,status:'active',google_email:'layout@example.test',scopes:'docs',
+      connected_at:'2026-10-11T12:00:00Z',revoked_at:null,configured:true,
+      account_match:true,scope_ready:true,ready:true,reconnect_required:false,
+    };
+    await page.route('**/api/google/maintenance/connection', route => route.fulfill({json:connection}));
+    await page.route('**/api/transcript-maintenance/runs?*', route => route.fulfill({json:{run:null}}));
+    const runId = '00000000-0000-4000-8000-000000000041';
+    const applyId = '00000000-0000-4000-8000-000000000042';
+    const timestamp = '2026-10-11T12:00:00Z';
+    const run = {
+      workflow:'standardization',status:'succeeded',current_stage:'completed',selection_mode:'folder_tree',
+      target_name:'Мой диск',progress:{completed:2,total:2},error:null,created_at:timestamp,
+      started_at:timestamp,finished_at:timestamp,
+    };
+    const item = {position:0,name:'Синтетический документ',source_creation_status:'authoritative',action:'standardize_document',reason_code:null};
+    const unchanged = {position:1,name:'Изменённый документ',source_creation_status:'authoritative',action:'blocked',reason_code:'catalog_document_revision_changed'};
+    const selection_summary = {google_document_count:2,nested_folder_count:0,skipped_non_document_count:0,pages_scanned:1,unreadable_document_count:0};
+    const result = {workflow:'standardization',target_standard:'transcript_doc',selection_summary};
+    let checks = 0;
+    let applies = 0;
+    await page.route('**/api/transcript-maintenance/standardization/dry-run', route => {
+      checks += 1;
+      expect(route.request().postDataJSON()).toMatchObject({folder_id:'synthetic-root',selection_mode:'folder_tree'});
+      if (checks === 1) return route.fulfill({status:403,json:{detail:{reason:'catalog_google_reauthorization_required'}}});
+      return route.fulfill({status:202,json:{...run,id:runId,operation:'dry_run',preview_run_id:null,
+        result:{...result,operation:'dry_run',items:[{...item,standard_status:'outdated'}, {...unchanged,standard_status:'outdated'}],
+          summary:{standardize_document_count:1,unchanged_count:0,blocked_count:1}}}});
+    });
+    await page.route('**/api/transcript-maintenance/standardization/apply', route => {
+      applies += 1;
+      expect(route.request().postDataJSON()).toMatchObject({confirm_apply:true,preview_run_id:runId});
+      return route.fulfill({status:202,json:{...run,id:applyId,operation:'apply',preview_run_id:runId,
+        result:{...result,operation:'apply',items:[{...item,outcome:'standardized'}, {...unchanged,outcome:'blocked'}],
+          summary:{standardized_count:1,already_current_count:0,blocked_count:1}}}});
+    });
+    await page.goto('/transcriptions?mode=maintenance');
+    const operation = page.getByRole('region',{name:'Привести документы к текущему формату'});
+    await operation.getByRole('button',{name:'Выбрать папку',exact:true}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'Выбрать эту папку',exact:true}).click();
+    const check = operation.getByRole('button',{name:'Проверить документы'});
+    await check.click();
+    const access = page.getByRole('heading',{level:1,name:'Нужен доступ к Google Drive'});
+    await expect(access).toBeFocused();
+    await expect(page.getByRole('button',{name:'Сохранить манифест в Google Drive'})).toBeHidden();
+    await expect(operation.getByRole('button',{name:'К подключениям'})).toBeVisible();
+    expect(applies).toBe(0);
+    await page.reload();
+    await expect(check).toBeEnabled();
+    await expect(operation.getByText(/Корневая папка/)).toContainText('Мой диск');
+    expect(checks).toBe(1);
+    await check.click();
+    await expect(page.getByRole('heading',{level:1,name:'Результат проверки'})).toBeFocused();
+    await expect(operation.getByText(/Проверяемая папка/)).toContainText('Мой диск');
+    const apply = operation.getByRole('button',{name:'Обновить документы (1)',exact:true});
+    await expect(apply).toBeEnabled();
+    expect(applies).toBe(0);
+    page.once('dialog', dialog => dialog.dismiss());
+    await apply.click();
+    expect(applies).toBe(0);
+    page.once('dialog', dialog => dialog.accept());
+    await apply.click();
+    await expect(page.getByRole('heading',{level:1,name:'Обслуживание завершено'})).toBeFocused();
+    await expect(operation.getByText('Изменённый документ',{exact:true})).toBeVisible();
+    await expect(operation.getByText(/Документ изменился после проверки/)).toBeVisible();
+    const results = operation.getByRole('region',{name:'Проверенные документы'});
+    expect(await results.locator('.catalog-migration-table-wrap').evaluate(element =>
+      element.scrollWidth <= element.clientWidth + 1,
+    )).toBe(true);
+    expect(applies).toBe(1);
+    await noHorizontalOverflow(page);
+    const back = operation.getByRole('button',{name:'К документам',exact:true});
+    await expect(back).toBeInViewport({ratio:1});
+    expect(await operation.evaluate(element => {
+      const area = element.closest('.transcript-maintenance-panel')!;
+      return Math.abs(area.getBoundingClientRect().width - element.getBoundingClientRect().width) < 2;
+    })).toBe(true);
+    await back.click();
+    await expect(operation.getByRole('button',{name:'Сменить папку',exact:true})).toBeFocused();
+    await expect(page.getByRole('heading',{level:1,name:'Обслуживание документов'})).toBeVisible();
+    await page.getByRole('button',{name:'К истории',exact:true}).click();
+    await expect(page).toHaveURL(/mode=history$/);
+  });
+}
+
+test('manifest export confirms the chosen folder before saving JSON', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await fixtures(page);
+  let exports = 0;
+  await page.route('**/api/transcript-catalog/export', route => {
+    exports += 1;
+    expect(route.request().postDataJSON()).toEqual({folder_id:'synthetic-root'});
+    return route.fulfill({json:{ok:true,entry_count:2,web_view_url:'https://drive.google.com/file/d/synthetic-manifest/view'}});
+  });
+  await page.goto('/transcriptions?mode=maintenance');
+  const trigger = page.getByRole('button',{name:'Сохранить манифест в Google Drive'});
+  const choose = async () => {
+    await trigger.click();
+    await page.getByRole('dialog').getByRole('button',{name:'Выбрать эту папку',exact:true}).click();
+    await expect(page.getByRole('heading',{level:1,name:'Экспорт манифеста'})).toBeFocused();
+  };
+  await choose();
+  await expect(page.getByRole('region',{name:'Экспорт',exact:true}).getByText('Мой диск')).toBeVisible();
+  await expect(page.getByText(/Внешние документы останутся на диске/)).toBeVisible();
+  expect(exports).toBe(0);
+  await page.getByRole('button',{name:'Назад',exact:true}).click();
+  await expect(trigger).toBeFocused();
+  expect(exports).toBe(0);
+  await choose();
+  const save = page.getByRole('button',{name:'Сохранить JSON',exact:true});
+  await expect(save).toBeInViewport({ratio:1});
+  await save.click();
+  await expect(page.getByRole('link',{name:'Открыть сохранённый манифест',exact:true})).toHaveAttribute(
+    'href','https://drive.google.com/file/d/synthetic-manifest/view',
+  );
+  await expect(page.getByText(/Записей: 2/)).toBeVisible();
+  await expect(save).toHaveCount(0);
+  expect(exports).toBe(1);
+  await noHorizontalOverflow(page);
+});
+
+for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
+  test(`history review reconfirms an unchanged selection at ${viewport.width}px`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await fixtures(page);
+    let authorized = false;
+    let hidden = false;
+    const attempts: unknown[] = [];
+    let projectWideClears = 0;
+    const activeJob = {...history[0], id:'synthetic-active', title:'Активная запись', status:'processing', primary_output_url:undefined, terminal_dismissed_at:null};
+    await page.route('**/api/projects/*/jobs*', route => route.fulfill({
+      json:{jobs:[activeJob, ...history.filter(job => !hidden || job.id !== history[0].id)], next_cursor:null},
+    }));
+    await page.route('**/api/projects/*/history/clear', route => {
+      projectWideClears++;
+      return route.abort();
+    });
+    await page.route('**/api/projects/*/history/hide', route => {
+      attempts.push(route.request().postDataJSON());
+      if (!authorized) return route.fulfill({status:403,json:{detail:{reason:'recent_reauthentication_required'}}});
+      hidden = true;
+      return route.fulfill({json:{ok:true,selected_job_count:1,hidden_job_count:1}});
+    });
+    await page.route('**/api/auth/reauth', route => {
+      expect(route.request().postDataJSON()).toEqual({password:'synthetic-only'});
+      authorized = true;
+      return route.fulfill({json:{ok:true}});
+    });
+    await page.goto('/transcriptions?mode=history');
+    const historyTab = page.getByRole('tab',{name:'История',exact:true});
+    await expect(historyTab).toHaveAttribute('aria-selected','true');
+    await expect(page.getByRole('checkbox',{name:'Выбрать «Активная запись»',exact:true})).toHaveCount(0);
+    await page.getByRole('checkbox',{name:'Выбрать «Запись 1»',exact:true}).check();
+    const openReview = page.getByRole('button',{name:'Очистить выбранное · 1',exact:true});
+    await openReview.click();
+    const title = page.getByRole('heading',{level:1,name:'Очистить выбранные записи?'});
+    const review = page.getByRole('region',{name:'Очистить выбранные записи?'});
+    await expect(title).toBeVisible();
+    await expect(page.getByText('Выбрано записей: 1 из 12.')).toBeVisible();
+    await expect(review.getByRole('listitem')).toContainText('Запись 1');
+    await expect(review.getByText('Внешние документы сохранятся')).toBeVisible();
+    const cancel = review.getByRole('button',{name:'Отмена',exact:true});
+    const confirm = review.getByRole('button',{name:'Удалить выбранное · 1',exact:true});
+    await expect(cancel).toBeFocused();
+    await expect(confirm).toBeInViewport({ratio:1});
+    expect(await confirm.evaluate(button => innerHeight - button.getBoundingClientRect().bottom)).toBeLessThanOrEqual(24);
+    await expect(page.locator('.transcription-analytics')).toBeHidden();
+    await noHorizontalOverflow(page);
+    await page.keyboard.press('Escape');
+    await expect(openReview).toBeFocused();
+    expect(attempts).toHaveLength(0);
+    await openReview.click();
+    await confirm.click();
+    const password = review.getByLabel('Пароль',{exact:true});
+    await expect(password).toBeFocused();
+    await expect(confirm).toHaveCount(0);
+    await password.fill('synthetic-only');
+    await review.getByRole('button',{name:'Подтвердить личность',exact:true}).click();
+    await expect(review.getByText(/Личность подтверждена/)).toBeVisible();
+    await expect(cancel).toBeFocused();
+    expect(attempts).toHaveLength(1);
+    await confirm.click();
+    await expect(page.getByText(/История обновлена. Удалено из журнала: 1/)).toBeVisible();
+    await expect(page.locator('#history-results')).toBeFocused();
+    const expected = {confirm_clear:true,job_ids:[history[0].id]};
+    expect(attempts).toEqual([expected,expected]);
+    expect(projectWideClears).toBe(0);
+    await page.reload();
+    await expect(page.getByRole('heading',{level:1,name:'История транскрибаций'})).toBeVisible();
+    await expect(page.getByRole('checkbox',{name:'Выбрать «Запись 2»',exact:true})).toBeVisible();
+    await expect(page.getByRole('checkbox',{name:'Выбрать «Запись 1»',exact:true})).toHaveCount(0);
+  });
+}
+
+for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
   test(`Yandex folder picker remains usable and returns focus at ${viewport.width}px`, async ({page}) => {
     await page.setViewportSize(viewport);
     await fixtures(page);
@@ -481,6 +1121,96 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
   });
 }
 
+
+for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
+  test(`deep Google Drive path keeps dialog actions visible at ${viewport.width}px`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await fixtures(page);
+    const folderName = (index: number) => `Уровень ${index} · ${'Длинное название папки '.repeat(6).trim()}`;
+    await page.route('https://www.googleapis.com/drive/v3/**', route => {
+      const url = new URL(route.request().url());
+      const headers = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-headers': 'authorization',
+        'access-control-allow-methods': 'GET, OPTIONS',
+      };
+      const folder = (id: string, name: string) => ({
+        id, name, mimeType: 'application/vnd.google-apps.folder', capabilities: {canAddChildren: true},
+      });
+      if (route.request().method() === 'OPTIONS') return route.fulfill({status: 204, headers});
+      if (url.pathname.endsWith('/files/root')) return route.fulfill({headers, json: folder('root', 'Мой диск')});
+      if (url.pathname.endsWith('/drives')) return route.fulfill({headers, json: {drives: []}});
+      const parent = (url.searchParams.get('q') || '').match(/'(root|depth-\d+)' in parents/)?.[1];
+      const next = parent === 'root' ? 1 : Number(parent?.split('-')[1]) + 1;
+      const files = next >= 1 && next <= 8 ? [folder(`depth-${next}`, folderName(next))] : [];
+      return route.fulfill({headers, json: {files}});
+    });
+    await page.goto('/transcriptions');
+    const trigger = page.getByRole('button', {name:'Выбрать папку результата для задачи 1'});
+    await trigger.click();
+    const picker = page.getByRole('dialog', {name:'Выберите папку для результатов'});
+    const path = picker.getByRole('navigation', {name:'Путь'});
+    const choose = picker.getByRole('button', {name:'Выбрать эту папку'});
+    for (let index = 1; index <= 8; index++) {
+      await picker.getByRole('button', {name:`Открыть папку «${folderName(index)}»`}).click();
+      await expect(path.locator('[aria-current="page"]')).toBeFocused();
+    }
+    await expect(path.locator('[aria-current="page"]')).toHaveAttribute('title', folderName(8));
+    await expect(choose).toBeInViewport({ratio:1});
+    await expect(picker.getByRole('button', {name:'Отмена'})).toBeInViewport({ratio:1});
+    await noHorizontalOverflow(page);
+    expect(await path.evaluate(element => {
+      const container = element.getBoundingClientRect();
+      const current = element.querySelector('[aria-current="page"]')!.getBoundingClientRect();
+      return container.height < 80 && element.scrollLeft > 0 && current.right <= container.right;
+    })).toBe(true);
+    await page.keyboard.press('Shift+Tab');
+    await expect(path.getByRole('button', {name:folderName(7)})).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(picker).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+}
+
+test('Yandex selection can be reviewed across folders on mobile', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await fixtures(page);
+  const root = {path:'disk:/', name:'Мой диск', is_folder:true, fingerprint:'f'.repeat(64), mime_type:null, size_bytes:null, modified:null};
+  const child = {...root, path:'disk:/Ноябрь', name:'Ноябрь'};
+  const first = {...root, name:'Первая запись.wav', path:'disk:/Первая запись.wav', is_folder:false, mime_type:'audio/wav', size_bytes:4096};
+  const second = {...first, name:'Вторая запись.wav', path:'disk:/Ноябрь/Вторая запись.wav'};
+  await page.route('**/api/yandex/resources/list', route => {
+    const atRoot = route.request().postDataJSON().path === root.path;
+    return route.fulfill({json:{folder:atRoot ? root : child, items:atRoot ? [first, child] : [second], next_offset:null}});
+  });
+  let registrations = 0;
+  await page.route('**/api/yandex/resources/select', route => {
+    registrations += 1;
+    return route.abort();
+  });
+  await page.goto('/transcriptions');
+  await page.getByRole('button', {name:'Из Яндекс Диска', exact:true}).first().click();
+  const picker = page.getByRole('dialog', {name:'Выберите записи на Яндекс Диске'});
+  await picker.getByRole('button', {name:/Первая запись/}).click();
+  await picker.getByRole('button', {name:/Ноябрь.*Открыть/}).click();
+  await picker.getByRole('button', {name:/Вторая запись/}).click();
+  const selection = picker.locator('summary').filter({hasText:'Выбранные файлы'});
+  await expect(selection).toHaveText('Выбранные файлы (2)');
+  await selection.focus();
+  await page.keyboard.press('Enter');
+  await expect(picker.getByRole('button', {name:'Выбрать файлы (2)'})).toBeInViewport({ratio:1});
+  const remove = picker.getByRole('button', {name:'Убрать файл «Первая запись.wav»'});
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  await expect(selection).toBeFocused();
+  await expect(picker.getByRole('button', {name:'Выбрать файлы (1)'})).toBeInViewport({ratio:1});
+  await expect(picker.getByRole('button', {name:'Отмена'})).toBeInViewport({ratio:1});
+  await expect(picker.getByRole('button', {name:'Убрать файл «Вторая запись.wav»'})).toBeVisible();
+  await noHorizontalOverflow(page);
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  expect(registrations).toBe(0);
+});
 
 for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
   test(`local PC settings preserve usable actions and one-time keys at ${viewport.width}px`, async ({page}) => {
@@ -570,6 +1300,109 @@ test('Narrow navigation keeps Russian labels and keyboard focus within the contr
   }
 });
 
+for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {width: 1280, height: 720}]) {
+  test(`Companion opens offline device and installer details ${viewport.width}`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await fixtures(page);
+    const installer = Buffer.from('synthetic installer fixture');
+    const digest = createHash('sha256').update(installer).digest('hex');
+    await page.route('**/api/local-execution/companion-release', route => route.fulfill({
+      json: {version: '0.1.9', sha256: digest, bytes: installer.length, signed: false},
+    }));
+    await page.route(`**/api/local-execution/companion-release/${digest}/download`, route => route.fulfill({
+      headers: {'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="VoiceOpsCompanion-Setup-fixture.bin"'},
+      body: installer,
+    }));
+    await page.route('**/api/local-execution/devices', route => route.fulfill({json: {devices: [{
+      id: '00000000-0000-4000-8000-000000000001', label: 'Домашний ПК', credential_revision: 1,
+      online: false, ready: false, runtime_status: 'unknown', runtime_version: '0.1.9',
+      model: null, last_seen_at: '2026-11-26T15:12:00Z', revoked_at: null,
+    }]}}));
+    await page.goto('/settings/devices');
+    const listHeading = page.getByRole('heading', {name: 'Windows Companion', level: 1});
+    await page.getByRole('button', {name: 'Открыть состояние компьютера Домашний ПК'}).click();
+    const offlineHeading = page.getByRole('heading', {name: 'Домашний ПК', exact: true, level: 1});
+    await expect(offlineHeading).toBeFocused();
+    await expect(page.getByRole('heading', {name: 'Компьютер не на связи'})).toBeVisible();
+    await expect(page.locator('time')).toHaveAttribute('datetime', '2026-11-26T15:12:00Z');
+    await noHorizontalOverflow(page);
+    await page.getByRole('button', {name: 'К списку компьютеров'}).click();
+    await expect(listHeading).toBeFocused();
+    const pending = page.waitForEvent('download');
+    await page.getByRole('link', {name: 'Скачать установщик Windows'}).click();
+    const file = await pending;
+    expect(file.suggestedFilename()).toBe('VoiceOpsCompanion-Setup-fixture.bin');
+    expect(readFileSync(await file.path())).toEqual(installer);
+    await file.delete();
+    const downloadHeading = page.getByRole('heading', {name: 'Скачивание установщика', level: 1});
+    await expect(downloadHeading).toBeFocused();
+    await expect(page.locator('.companion-file-details code')).toHaveText(digest);
+    await expect(page.getByText('Установщик без цифровой подписи')).toBeVisible();
+    await noHorizontalOverflow(page);
+    await page.getByRole('button', {name: 'К сведениям о файле'}).click();
+    await expect(page.getByRole('heading', {name: 'Сведения об установщике', level: 1})).toBeFocused();
+    await expect(page.getByRole('link', {name: 'Скачать установщик Windows'})).toHaveAttribute('href',
+      `/api/local-execution/companion-release/${digest}/download`);
+    await page.getByRole('button', {name: 'К списку компьютеров'}).click();
+    await expect(listHeading).toBeFocused();
+  });
+}
+
+for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
+  test(`Parakeet profile prepares an exact local draft without starting transcription ${viewport.width}`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({colorScheme: viewport.width === 768 ? 'dark' : 'light'});
+    await fixtures(page);
+    const model = 'parakeet-tdt-0.6b-v3.q8_0';
+    const revision = '541d1f99c6b0c3cd0b11a95167540bb8edefd82b';
+    const prior = 'b'.repeat(40);
+    const device = '00000000-0000-4000-8000-000000000004';
+    const title = 'Parakeet TDT 0.6B v3';
+    const sideEffects: string[] = [];
+    await page.route('**/api/local-execution/devices', route => route.fulfill({json:{devices:[{
+      id:device, label:'Рабочий ПК', credential_revision:1, online:true, ready:true, runtime_status:'ready',
+      runtime_version:'0.1.9', model, model_revision:revision, last_seen_at:new Date().toISOString(), revoked_at:null,
+    }]}}));
+    await page.route('**/api/local-execution/devices/*/inventory', route => route.fulfill({json:{inventory:{
+      cpu:'Synthetic CPU', cpu_threads:8, ram_bytes:16 * 1073741824, disk_free_bytes:12 * 1073741824,
+      gpus:[], execution:['cpu'], installed:[model], probes:[],
+      model_versions:[{model, revision, verified:true, probe:{model,audio_seconds:60,elapsed_seconds:8}},
+        {model, revision:prior, verified:true, probe:null}],
+    }}}));
+    await page.route('**/api/local-execution/catalog?*', route => route.fulfill({json:{items:[{
+      id:'nvidia/parakeet-tdt-0.6b-v3', source_url:'https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3',
+      hub_revision:revision, license:'cc-by-4.0', access:'public', languages:['ru','en'], downloads:10, likes:1,
+      studio:{name:title, model, revision, languages:['ru','en'], diarization:false, word_timestamps:true, download_bytes:713975456},
+    }],next_cursor:null}}));
+    await page.route('**/api/projects/*/jobs/batch*', route => { sideEffects.push(route.request().url()); return route.abort(); });
+    await page.route('**/api/local-execution/devices/*/model-install', route => { sideEffects.push(route.request().url()); return route.abort(); });
+    await page.goto('/settings/devices');
+    await page.getByText('Каталог локальных речевых моделей',{exact:true}).click();
+    await page.getByRole('combobox',{name:'Компьютер для подбора'}).selectOption(device);
+    await page.getByRole('button',{name:'Найти модели'}).click();
+    const item = page.getByRole('button',{name:title,exact:true});
+    await item.click();
+    const heading = page.getByRole('heading',{name:title,level:1});
+    await expect(heading).toBeFocused();
+    await expect(page.getByRole('region',{name:'Совместимость'}).getByText('60.0 с аудио за 8.0 с')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Использовать в транскрипции'})).toBeInViewport();
+    await noHorizontalOverflow(page);
+    await page.getByRole('button',{name:'К каталогу'}).click();
+    await expect(item).toBeFocused();
+    const modelMenu = page.getByRole('button',{name:`Действия модели: ${title}`});
+    await modelMenu.click();
+    await page.getByRole('menuitem',{name:'Управление версиями'}).click();
+    await expect(page.getByRole('region',{name:'Управление версиями'}).getByText(prior.slice(0,12))).toBeVisible();
+    const use = page.getByRole('button',{name:'Использовать в транскрипции'});
+    await expect(use).toBeEnabled();
+    await use.click();
+    await expect(page).toHaveURL(/\/transcriptions/);
+    await expect(page.getByRole('combobox',{name:'Компьютер для распознавания'})).toHaveValue(device);
+    await expect(page.getByText(/Parakeet поддерживает выбранный фрагмент до 24 минут/)).toBeVisible();
+    expect(sideEffects).toEqual([]);
+  });
+}
+
 test('Live caption popup displays only its own channel and project', async ({page}) => {
   await fixtures(page);
   await page.goto('/transcriptions');
@@ -625,6 +1458,273 @@ test('Composer actions and validation remain reachable in a short mobile viewpor
   await expect(message).toBeVisible();
   await noHorizontalOverflow(page);
 });
+
+for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {width: 1280, height: 720}]) {
+  test(`Live saved session export uses confirmed timing and clears only the selected draft ${viewport.width}`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.clock.setFixedTime(new Date('2026-10-12T12:00:00Z'));
+    await fixtures(page);
+    const sessionId = 'synthetic_live_session_01';
+    const otherId = 'synthetic_live_session_02';
+    const timed = {client_session_id: sessionId, revision: 3, updated_at: '2026-10-12T10:02:00Z',
+      expires_at: '2026-10-15T10:02:00Z', partial: '', committed_segments: ['Проверка согласованной сессии.'],
+      segment_metadata: [{id: 'speech.1', session_id: sessionId, start_seconds: 14, end_seconds: 17, speaker: 1}]};
+    const other = {client_session_id: otherId, revision: 2, updated_at: '2026-10-12T09:00:00Z',
+      expires_at: '2026-10-15T09:00:00Z', partial: '', committed_segments: ['Другая локальная запись.'], segment_metadata: [null]};
+    const summary = (session: typeof timed | typeof other) => ({
+      client_session_id: session.client_session_id, revision: session.revision, updated_at: session.updated_at,
+      committed_segment_count: session.committed_segments.length, committed_character_count: session.committed_segments[0].length,
+      partial_character_count: 0,
+    });
+    const deleted: string[] = [];
+    let failedClear = true;
+    let capabilityRequests = 0;
+    await page.route('**/api/projects/*/realtime/capability', route => {
+      capabilityRequests++;
+      return route.abort();
+    });
+    await page.route('**/api/projects/*/realtime/drafts?*', route =>
+      route.fulfill({json: {sessions: (deleted.length === 0 ? [timed, other] : [other]).map(summary), next_cursor: null}}));
+    await page.route(`**/api/projects/*/realtime/drafts/${sessionId}`, async route => {
+      if (route.request().method() !== 'DELETE') return route.fulfill({json: {draft: timed}});
+      if (failedClear) return route.fulfill({status: 503, json: {detail: 'synthetic_unavailable'}});
+      deleted.push(sessionId);
+      await route.fulfill({json: {ok: true}});
+    });
+    await page.route(`**/api/projects/*/realtime/drafts/${otherId}`, route => route.fulfill({json: {draft: other}}));
+    await page.goto('/transcriptions');
+    await page.getByRole('tab', {name: /Live/}).click();
+    await page.locator('.live-session-history > summary').click();
+    const openSession = page.getByRole('button', {name: 'Открыть сессию'});
+    await expect(openSession).toHaveCount(2);
+    await openSession.first().click();
+    const saved = page.getByRole('heading', {name: 'Сохранённая Live-сессия', exact: true});
+    await expect(saved).toBeFocused();
+    await expect(page.getByText('0:14 · Спикер 1')).toBeVisible();
+    await expect(page.getByText('Проверка согласованной сессии.')).toBeVisible();
+    await noHorizontalOverflow(page);
+    await page.getByRole('button', {name: 'Экспортировать', exact: true}).click();
+    const formats = page.getByRole('heading', {name: 'Экспорт Live-текста', exact: true});
+    await expect(formats).toBeFocused();
+    await expect(page.getByRole('button', {name: /^SRT/})).toBeEnabled();
+    await noHorizontalOverflow(page);
+    await page.getByRole('button', {name: /^DOCX/}).click();
+    await expect(page.getByRole('heading', {name: 'Файл DOCX подготовлен'})).toBeFocused();
+    const docxPending = page.waitForEvent('download');
+    await page.getByRole('button', {name: 'Скачать файл'}).click();
+    const docx = await docxPending;
+    expect(docx.suggestedFilename()).toMatch(/\.docx$/);
+    expect(readFileSync(await docx.path()).subarray(0, 4).toString('hex')).toBe('504b0304');
+    await docx.delete();
+    await page.getByRole('button', {name: 'Выбрать другой формат'}).click();
+    await expect(formats).toBeFocused();
+    await page.getByRole('button', {name: /^SRT/}).click();
+    await expect(page.getByRole('heading', {name: 'Файл SRT подготовлен'})).toBeFocused();
+    const srtPending = page.waitForEvent('download');
+    await page.getByRole('button', {name: 'Скачать файл'}).click();
+    const srt = await srtPending;
+    const subtitles = readFileSync(await srt.path(), 'utf8');
+    expect(subtitles).toContain('00:00:14,000 --> 00:00:17,000');
+    expect(subtitles).toContain('Проверка согласованной сессии.');
+    expect(subtitles).not.toContain('Другая локальная запись.');
+    await srt.delete();
+    await page.getByRole('button', {name: 'К тексту', exact: true}).click();
+    await expect(saved).toBeFocused();
+    const clear = page.getByRole('button', {name: 'Очистить сессию', exact: true});
+    await clear.click();
+    const clearHeading = page.getByRole('heading', {name: 'Очистить выбранную сессию?', level: 1});
+    await expect(clearHeading).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(clear).toBeFocused();
+    expect(deleted).toEqual([]);
+    await clear.click();
+    await clear.click();
+    await expect(page.getByRole('alert').filter({hasText: 'Очистка всех копий черновика не подтверждена'})).toBeVisible();
+    await page.getByRole('button', {name: 'Назад', exact: true}).click();
+    await expect(page.getByText('Проверка согласованной сессии.')).toBeVisible();
+    failedClear = false;
+    await clear.click();
+    await clear.click();
+    await expect(clearHeading).toHaveCount(0);
+    await expect(openSession).toHaveCount(1);
+    expect(deleted).toEqual([sessionId]);
+    await openSession.click();
+    await expect(page.getByText('Другая локальная запись.')).toBeVisible();
+    await page.getByRole('button', {name: 'Экспортировать', exact: true}).click();
+    await expect(page.getByRole('button', {name: /^SRT/})).toBeDisabled();
+    await expect(page.getByRole('button', {name: /^VTT/})).toBeDisabled();
+    await expect(page.getByRole('button', {name: /^DOCX/})).toBeEnabled();
+    expect(capabilityRequests).toBe(0);
+  });
+}
+
+async function fixtureLiveCapabilityCatalog(page: Page) {
+  await page.route('**/api/stt/providers?*', route => route.fulfill({json: {providers: [{
+    provider: 'elevenlabs', display_name: 'ElevenLabs', byok_enabled: true, modes: [{
+      mode: 'realtime', model: 'scribe_v2_realtime', transport: 'websocket', languages: ['ru','en','detect'],
+      diarization: false, dictionaries: false, file_constraints: {max_bytes: null, max_duration_seconds: 1800, audio_channels: [1]},
+      health: {available: true, consecutive_failures: 0, retry_after_seconds: null},
+    }],
+  }]}}));
+}
+
+test('Live source without audio releases video and returns to settings without a provider request', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.addInitScript(() => {
+    const local = window as Window & { syntheticCapture?: MediaStream; captureOptions?: DisplayMediaStreamOptions };
+    Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {configurable: true, value: async (options: DisplayMediaStreamOptions) => {
+      local.captureOptions = options;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 8;
+      local.syntheticCapture = canvas.captureStream(1);
+      return local.syntheticCapture;
+    }});
+  });
+  await fixtures(page);
+  await fixtureLiveCapabilityCatalog(page);
+  let capabilityRequests = 0;
+  await page.route('**/api/projects/*/realtime/capability', route => {
+    capabilityRequests++;
+    return route.abort();
+  });
+  await page.goto('/transcriptions');
+  await page.getByRole('tab', {name: /Live/}).click();
+  const start = page.getByRole('button', {name: 'Начать', exact: true});
+  await expect(start).toBeEnabled();
+  const capture = page.getByRole('button', {name: 'Захват', exact:true});
+  await capture.click();
+  const capturePicker = page.getByRole('dialog', {name: 'Захват', exact:true});
+  await expect(capturePicker.getByRole('button', {name:'Звук вкладки',pressed:true})).toBeFocused();
+  await capturePicker.getByRole('button', {name: 'Звук окна или экрана', exact:true}).click();
+  await capturePicker.getByRole('button', {name: 'Готово'}).click();
+  await expect(capture).toBeFocused();
+  await start.click();
+  await expect(page.getByRole('heading', {name: 'Источник недоступен', level: 1})).toBeFocused();
+  await expect(page.getByRole('alert').filter({hasText: 'Браузер не передал звук выбранной вкладки'})).toBeVisible();
+  expect(await page.evaluate(() => (window as Window & {syntheticCapture?: MediaStream}).syntheticCapture?.getTracks().map(track => track.readyState))).toEqual(['ended']);
+  expect(await page.evaluate(() => (window as Window & {captureOptions?: DisplayMediaStreamOptions}).captureOptions?.video)).toEqual({displaySurface:'window'});
+  await noHorizontalOverflow(page);
+  await page.getByRole('button', {name: 'Выбрать источник', exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'Live-транскрибация', level: 1})).toBeFocused();
+  await expect(capture).toContainText('Звук окна или экрана');
+  await expect(start).toBeEnabled();
+  expect(capabilityRequests).toBe(0);
+});
+
+for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {width: 1280, height: 720}]) {
+  test(`Active Live workspace continues or releases capture after full-page confirmation ${viewport.width}`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.addInitScript(() => {
+      const local = window as Window & { syntheticCapture?: MediaStream };
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {configurable: true, value: async () => {
+        const audio = new AudioContext();
+        const output = audio.createMediaStreamDestination();
+        const tone = audio.createOscillator();
+        tone.connect(output);
+        tone.start();
+        await audio.resume();
+        local.syntheticCapture = output.stream;
+        output.stream.getAudioTracks().forEach(track => {
+          const stop = track.stop.bind(track);
+          track.stop = () => {
+            const wasLive = track.readyState === 'live';
+            stop();
+            if (wasLive) void audio.close();
+          };
+        });
+        return output.stream;
+      }});
+    });
+    await fixtures(page);
+    await fixtureLiveCapabilityCatalog(page);
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket('**/*', socket => {
+      if (new URL(socket.url()).hostname === 'api.elevenlabs.io') sockets.push(socket);
+      else socket.close();
+    });
+    let capabilityRequests = 0;
+    await page.route('**/api/projects/*/realtime/capability', route => {
+      capabilityRequests++;
+      return route.fulfill({json: {
+        model_id: 'scribe_v2_realtime', audio_format: 'pcm_16000', commit_strategy: 'vad', expires_in_seconds: 60,
+        websocket_url: 'wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&token=synthetic&audio_format=pcm_16000&commit_strategy=vad',
+      }});
+    });
+    const writes = new Set<string>();
+    const deletes: string[] = [];
+    await page.route('**/api/projects/*/realtime/drafts/*', route => {
+      const sessionId = new URL(route.request().url()).pathname.split('/').at(-1)!;
+      if (route.request().method() === 'DELETE') {
+        deletes.push(sessionId);
+        return route.fulfill({json: {ok: true}});
+      }
+      if (route.request().method() === 'PUT') {
+        writes.add(sessionId);
+        return route.fulfill({json: {draft: {...route.request().postDataJSON(), client_session_id: sessionId}}});
+      }
+      return route.fallback();
+    });
+    await page.goto('/transcriptions');
+    await page.getByRole('tab', {name: /Live/}).click();
+    await page.getByRole('button', {name:'Захват',exact:true}).click();
+    const capturePicker = page.getByRole('dialog', {name:'Захват',exact:true});
+    await capturePicker.getByRole('button', {name:'Микрофон',exact:true}).click();
+    await capturePicker.getByRole('button', {name:'Готово'}).click();
+    const recognition = page.getByRole('button', {name:'Провайдер и язык',exact:true});
+    await recognition.click();
+    const recognitionPicker = page.getByRole('dialog', {name:'Распознавание',exact:true});
+    await expect(recognitionPicker.getByRole('button', {name:'ElevenLabs · Русский',pressed:true})).toBeFocused();
+    await recognitionPicker.getByRole('button', {name:'ElevenLabs · Английский'}).click();
+    await recognitionPicker.getByRole('button', {name:'Готово'}).click();
+    await expect(recognition).toContainText('ElevenLabs · Английский');
+    const start = page.getByRole('button', {name: 'Начать', exact: true});
+    const stop = page.getByRole('button', {name: 'Остановить', exact: true});
+    const liveText = page.getByRole('heading', {name: 'Текст в реальном времени'});
+    await start.click();
+    await expect.poll(() => sockets.length).toBe(1);
+    sockets[0].send(JSON.stringify({message_type: 'session_started'}));
+    sockets[0].send(JSON.stringify({
+      message_type: 'committed_transcript_with_timestamps', text: 'Первая реплика записи.', start_seconds: 14, end_seconds: 17,
+    }));
+    sockets[0].send(JSON.stringify({message_type: 'partial_transcript', text: 'Следующая фраза'}));
+    await expect(liveText).toBeVisible();
+    await expect(page.getByText('Первая реплика записи.')).toBeInViewport();
+    await expect(page.getByText('Следующая фраза', {exact: true})).toBeInViewport();
+    await expect(stop).toBeInViewport();
+    await expect(page.getByRole('button', {name: 'Открыть окно субтитров'})).toBeInViewport();
+    await expect.poll(() => writes.size).toBe(1);
+    await noHorizontalOverflow(page);
+    const clear = page.getByRole('button', {name: 'Очистить', exact: true});
+    const clearTitle = page.getByRole('heading', {name: 'Очистить выбранную сессию?', level: 1});
+    const keep = page.getByRole('checkbox', {name: 'Оставить захват открытым'});
+    const confirm = page.getByRole('button', {name: 'Очистить сессию', exact: true});
+    await clear.click();
+    await expect(clearTitle).toBeFocused();
+    await expect(keep).not.toBeChecked();
+    expect(deletes).toEqual([]);
+    await noHorizontalOverflow(page);
+    await keep.check();
+    await confirm.click();
+    await expect(stop).toBeFocused();
+    await expect(page.getByText('Первая реплика записи.')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as Window & {syntheticCapture?: MediaStream}).syntheticCapture?.getAudioTracks()[0].readyState)).toBe('live');
+    await expect.poll(() => deletes.length).toBe(1);
+    sockets[0].send(JSON.stringify({
+      message_type: 'committed_transcript_with_timestamps', text: 'Запись продолжается.', start_seconds: 25, end_seconds: 27,
+    }));
+    await expect(page.getByText('Запись продолжается.')).toBeVisible();
+    await expect.poll(() => writes.size).toBe(2);
+    await clear.click();
+    await expect(keep).not.toBeChecked();
+    await confirm.click();
+    await expect(clearTitle).toHaveCount(0);
+    await expect(start).toBeFocused();
+    expect(await page.evaluate(() => (window as Window & {syntheticCapture?: MediaStream}).syntheticCapture?.getAudioTracks()[0].readyState)).toBe('ended');
+    expect(deletes).toEqual([...writes]);
+    expect(capabilityRequests).toBe(1);
+    expect(sockets).toHaveLength(1);
+  });
+}
 
 test('Live local recovery migrates legacy text and isolates independently cleared sessions', async ({page}) => {
   await page.goto('/about.html');

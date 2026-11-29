@@ -47,6 +47,7 @@ export function JobCard({
   onSpeakerUpdated,
   selected = false,
   onSelect,
+  historyActions,
 }: {
   job: TranscriptionJob;
   detail: JobDetailState | undefined;
@@ -58,7 +59,7 @@ export function JobCard({
   onCancel: (jobId: string) => void | Promise<void>;
   cancelPending?: boolean;
   onCheckReconciliation: (jobId: string) => void | Promise<void>;
-  onRetry: (jobId: string) => void | Promise<void>;
+  onRetry: (jobId: string, trigger: HTMLButtonElement) => void;
   pinnedTerminal?: boolean;
   attentionRequired?: boolean;
   dismissPending?: boolean;
@@ -75,10 +76,13 @@ export function JobCard({
   onSpeakerUpdated?: (jobId: string) => void | Promise<void>;
   selected?: boolean;
   onSelect?: (selected: boolean) => void;
+  historyActions?: { selected: boolean; disabled: boolean; onSelect: (selected: boolean) => void };
 }) {
   const detailedJob = detail?.job;
   const terminal = ["completed", "failed", "cancelled"].includes(job.status);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [speakerView, setSpeakerView] = useState(false);
+  const attentionDetails = useRef<HTMLDetailsElement>(null);
   const openRef = useRef(onOpen);
   openRef.current = onOpen;
   useEffect(() => {
@@ -103,12 +107,24 @@ export function JobCard({
     return () => { window.cancelAnimationFrame(frame); window.removeEventListener("hashchange", openRequested); };
   }, [job.id]);
   const ready = job.status === "completed";
+  const title = jobTitle(job);
   const primaryUrl = job.primary_output_url ?? outputs?.data?.outputs.find((output) => output.link_available)?.web_view_url ?? null;
+  const folderUrl = job.output_folder?.web_view_url;
+  const folderActions = folderUrl && isApprovedOutputUrl(folderUrl)
+    ? [{ id: "folder", label: "Открыть папку результата", href: folderUrl }]
+    : [];
+  const canCancel = job.status === "queued" || (job.status === "processing" && !job.cancel_requested_at);
+  const openRecord = () => {
+    if (attentionDetails.current) attentionDetails.current.open = true;
+    else if (ready) setDetailsOpen(true);
+    void onOpen(job.id);
+  };
   const [linkedJobId, setLinkedJobId] = useState("");
   const selectedCandidate = attentionCandidates.some((candidate) => candidate.id === linkedJobId);
   const closeDetails = () => {
     if (window.location.hash === `#job-${job.id}`) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
     setDetailsOpen(false);
+    setSpeakerView(false);
   };
   const confirmNoResult = () => {
     if (window.confirm(
@@ -119,43 +135,44 @@ export function JobCard({
   };
   const body = (
     <>
-      {!terminal && <JobProgressPipeline jobId={job.id} state={progress} />}
-      {!ready && <JobCardActions
-        job={job}
-        onOpen={onOpen}
-        onCancel={onCancel}
-        cancelPending={cancelPending}
-      />}
-      {detail?.loading && <p role="status">Загрузка деталей задачи…</p>}
-      {detail?.error && <p className="error">{detail.error}</p>}
-      {outputs?.loading && <p role="status">Загрузка результатов…</p>}
-      {outputs?.error && <p className="error">{outputs.error}</p>}
-      {!attentionRequired && reconciliation?.data?.available && (
-        <OutputReconciliationNotice
-          outputProvider={job.output_provider}
-          jobId={job.id}
-          state={reconciliation}
-          onCheck={onCheckReconciliation}
-        />
-      )}
-      {outputs?.data && <JobOutputsSection jobId={job.id} data={outputs.data} primaryUrl={ready ? primaryUrl : null} />}
-      {detailedJob && (
-        <>
-          <JobDetailSection
-            job={detailedJob}
-            outputs={outputs?.data ?? null}
-            retry={retry}
-            onRetry={onRetry}
+      <div className="job-detail-content" hidden={speakerView}>
+        {!terminal && <JobProgressPipeline jobId={job.id} state={progress} />}
+        {!ready && <JobCardActions
+          job={job}
+          onOpen={onOpen}
+          onCancel={onCancel}
+          cancelPending={cancelPending}
+        />}
+        {detail?.loading && <p role="status">Загрузка деталей задачи…</p>}
+        {detail?.error && <p className="error">{detail.error}</p>}
+        {outputs?.loading && <p role="status">Загрузка результатов…</p>}
+        {outputs?.error && <p className="error">{outputs.error}</p>}
+        {!attentionRequired && reconciliation?.data?.available && (
+          <OutputReconciliationNotice
+            outputProvider={job.output_provider}
+            jobId={job.id}
+            state={reconciliation}
+            onCheck={onCheckReconciliation}
           />
-          {csrf && onCsrf && onSpeakerUpdated && (
-            <SpeakerIdentityPanel
+        )}
+        {outputs?.data && <JobOutputsSection jobId={job.id} data={outputs.data} primaryUrl={ready ? primaryUrl : null} />}
+        {detailedJob && (
+            <JobDetailSection
               job={detailedJob}
-              csrf={csrf}
-              onCsrf={onCsrf}
-              onJobUpdated={() => onSpeakerUpdated(detailedJob.id)}
+              outputs={outputs?.data ?? null}
+              retry={retry}
+              onRetry={onRetry}
             />
-          )}
-        </>
+        )}
+      </div>
+      {detailedJob && csrf && onCsrf && onSpeakerUpdated && (
+        <SpeakerIdentityPanel
+          job={detailedJob}
+          csrf={csrf}
+          onCsrf={onCsrf}
+          onJobUpdated={() => onSpeakerUpdated(detailedJob.id)}
+          onViewChange={ready ? setSpeakerView : undefined}
+        />
       )}
     </>
   );
@@ -169,15 +186,30 @@ export function JobCard({
     >
       {onSelect && <label className="check-row"><input type="checkbox" checked={selected} onChange={(e) => onSelect(e.target.checked)} aria-label={`Выбрать задачу: ${jobTitle(job)}`} />Выбрать</label>}
       <JobCardSummary job={job} />
+      {!terminal && <div className="job-actions">
+        <ActionMenu label={`Действия задания: ${title}`} title={title} items={[
+          { id: "state", label: "Открыть состояние", onSelect: openRecord },
+          ...(canCancel ? [{ id: "cancel", label: "Отменить задание…", danger: true,
+            disabled: cancelPending, onSelect: () => void onCancel(job.id) }] : []),
+        ]} />
+      </div>}
+      {historyActions && <div className="job-actions">
+        <ActionMenu label={`Действия с записью: ${title}`} title={title} items={[
+          { id: "open", label: "Открыть запись", onSelect: openRecord },
+          { id: "select", label: historyActions.selected ? "Снять выбор" : "Выбрать запись",
+            disabled: historyActions.disabled, onSelect: () => historyActions.onSelect(!historyActions.selected) },
+          ...folderActions,
+        ]} />
+      </div>}
       {ready && <div className="job-actions">
         {!detailsOpen && isApprovedOutputUrl(primaryUrl) && <ResourceExternalLink href={primaryUrl!} label="Открыть документ" ariaLabel="Открыть документ" />}
         <button type="button" aria-expanded={detailsOpen} onClick={() => {
           setDetailsOpen(!detailsOpen);
           if (!detailsOpen && (!detail?.job || !outputs?.data) && !detail?.loading) void onOpen(job.id);
         }}>{detailsOpen ? "Скрыть детали" : "Показать результаты и детали"}</button>
-        {job.output_folder?.web_view_url && isApprovedOutputUrl(job.output_folder.web_view_url) && <ActionMenu
+        {!historyActions && folderActions.length > 0 && <ActionMenu
           label={`Другие действия: ${jobTitle(job)}`}
-          items={[{id: "folder", label: "Открыть папку результата", href: job.output_folder.web_view_url}]} />}
+          items={folderActions} />}
       </div>}
       {pinnedTerminal && (
         <div
@@ -284,12 +316,13 @@ export function JobCard({
         </div>
       )}
       {attentionRequired ? (
-        <details className="attention-job-details">
+        <details className="attention-job-details" ref={attentionDetails}>
           <summary>Показать детали старой ошибки</summary>
           {body}
         </details>
-      ) : ready ? detailsOpen && <DetailDrawer title={jobTitle(job)} onClose={closeDetails}
-        actions={isApprovedOutputUrl(primaryUrl) && <ResourceExternalLink href={primaryUrl!} label="Открыть документ" ariaLabel="Открыть документ" />}>
+      ) : ready ? detailsOpen && <DetailDrawer title={speakerView ? "Имена и роли спикеров" : jobTitle(job)} onClose={closeDetails}
+        layout={speakerView ? "speaker-markup" : undefined}
+        actions={!speakerView && isApprovedOutputUrl(primaryUrl) && <ResourceExternalLink href={primaryUrl!} label="Открыть документ" ariaLabel="Открыть документ" />}>
         {body}
       </DetailDrawer> : body}
     </article>
