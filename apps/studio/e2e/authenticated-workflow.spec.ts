@@ -1273,14 +1273,20 @@ test('processing cancellation records a request without claiming completion', as
     .first();
   await expect(processingCard.getByText('Статус: Обрабатывается')).toBeVisible();
 
+  const cancelTrigger = processingCard.getByRole('button', { name: 'Запросить отмену' });
+  await cancelTrigger.click();
+  const review = page.getByRole('region', { name: 'Что произойдёт' });
+  await expect(review.getByText('Задание будет отменено')).toBeVisible();
+  await review.getByRole('button', { name: 'Продолжить обработку' }).click();
+  await expect(cancelTrigger).toBeFocused();
+  expect(integrationRequests).toEqual([]);
+  await cancelTrigger.click();
   const cancelResponsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
       response.url().endsWith('/cancel'),
   );
-  await processingCard
-    .getByRole('button', { name: 'Запросить отмену' })
-    .click();
+  await review.getByRole('button', { name: 'Отменить задание', exact: true }).click();
 
   const cancelResponse = await cancelResponsePromise;
   expect(cancelResponse.status()).toBe(200);
@@ -1411,12 +1417,15 @@ test('queued cancellation performs one bounded API mutation', async ({
     .first();
   await expect(queuedCard.getByText('Статус: В очереди')).toBeVisible();
 
+  await queuedCard.getByRole('button', { name: 'Отменить' }).click();
+  const review = page.getByRole('region', { name: 'Что произойдёт' });
+  await expect(review.getByText('Задание будет отменено')).toBeVisible();
   const cancelResponsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
       response.url().endsWith('/cancel'),
   );
-  await queuedCard.getByRole('button', { name: 'Отменить' }).click();
+  await review.getByRole('button', { name: 'Отменить задание', exact: true }).click();
 
   const cancelResponse = await cancelResponsePromise;
   expect(cancelResponse.status()).toBe(200);

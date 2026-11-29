@@ -1601,12 +1601,13 @@ function jobMutationKey(kind: JobMutationKind, jobId: string) {
   return `${kind}:${jobId}`;
 }
 type HistoryReviewHeader = { projectId: string; title: string; description: string };
-type BatchReviewHeader = HistoryReviewHeader & { longMediaFromHistory?: boolean };
+type BatchReviewHeader = HistoryReviewHeader & { longMediaFromHistory?: boolean; focusRequest?: symbol };
 type LongMediaReview = {
   jobId: string;
   quote: LongMediaPreflight;
   historyOnly: boolean;
   trigger: HTMLButtonElement;
+  focusRequest: symbol;
 };
 
 function PreparationPanel({
@@ -1821,7 +1822,7 @@ function PreparationPanel({
   const [reconciliations, setReconciliations] = useState<Record<string, OutputReconciliationState>>({});
   const [retries, setRetries] = useState<Record<string, JobRetryState>>({});
   const [longMediaReview, setLongMediaReview] = useState<LongMediaReview | null>(null);
-  const [cancelReview, setCancelReview] = useState<{ jobId: string; trigger: HTMLElement | null } | null>(null);
+  const [cancelReview, setCancelReview] = useState<{ jobId: string; trigger: HTMLElement | null; focusRequest: symbol } | null>(null);
   const decisionReturnFocus = useRef<HTMLElement | null>(null);
   const [progress, setProgress] = useState<Record<string, JobProgressState>>({});
   const [historyClearOpen, setHistoryClearOpen] = useState(false);
@@ -2428,11 +2429,13 @@ function PreparationPanel({
       projectId: project.id,
       title: "Отменить транскрибацию?",
       description: "Текущий этап остановится в безопасной точке.",
+      focusRequest: activeCancelReview.focusRequest,
     } : activeLongMedia ? {
       projectId: project.id,
       title: "Подтвердите обработку длинной записи",
       description: "Проверьте длительность, провайдера и ожидаемый расход перед запуском.",
       longMediaFromHistory: historyOnly,
+      focusRequest: activeLongMedia.focusRequest,
     } : reviewingBatch ? {
       projectId: project.id, title: batchReviewTitle, description: batchReviewDescription,
     } : null);
@@ -4362,7 +4365,7 @@ function PreparationPanel({
   function requestJobRetry(jobId: string, trigger: HTMLButtonElement) {
     const quote = retries[jobId]?.data?.long_duration_preflight;
     if (detail[jobId]?.job?.error_code === "media_duration_confirmation_required" && quote) {
-      setLongMediaReview({ jobId, quote, historyOnly, trigger });
+      setLongMediaReview({ jobId, quote, historyOnly, trigger, focusRequest: Symbol() });
       return;
     }
     void retryJob(jobId);
@@ -4511,7 +4514,7 @@ function PreparationPanel({
 
   function requestCancellation(jobId: string) {
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setCancelReview({ jobId, trigger });
+    setCancelReview({ jobId, trigger, focusRequest: Symbol() });
   }
 
   function closeCancelReview() {
@@ -7563,7 +7566,7 @@ function ProjectsPage({
   const maintenanceTitle = currentMaintenanceScreen?.title;
   useEffect(() => {
     if (maintenanceTitle || currentBatchReview?.title) transcriptionHeading.current?.focus();
-  }, [maintenanceTitle, currentBatchReview?.title]);
+  }, [maintenanceTitle, currentBatchReview?.title, currentBatchReview?.focusRequest]);
   const liveScreenTitle = currentLiveScreen?.title;
   const liveScreenNeedsFocus = currentLiveScreen?.focus ?? false;
   useEffect(() => {

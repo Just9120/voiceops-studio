@@ -267,8 +267,8 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await expect(trigger).toBeFocused();
     expect(posts).toEqual([]);
     await page.keyboard.press('Enter');
-    await launch.focus();
-    await page.keyboard.press('Enter');
+    await expect(heading).toBeFocused();
+    await launch.press('Enter');
     await expect(consent).toHaveCount(0);
     await expect(page.getByText('Безопасный повтор поставлен в очередь.').first()).toBeVisible();
     expect(posts).toEqual([{confirm_remaining_provider_cost:false, confirm_long_duration_cost:true, long_duration_confirmation_token:token}]);
