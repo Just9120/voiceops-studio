@@ -248,13 +248,15 @@ def plan(api: GitHub, event: dict) -> None:
                 mode, reason = "docs", "recognized Markdown-only changes; lightweight checks required"
         else:
             root = studio = True
-    rehearsal = False
+    rehearsal = storage = False
     if root and event_name == "pull_request":
         base = event.get("pull_request", {}).get("base", {}).get("sha")
         if not base or not SHA.fullmatch(base):
             raise ValueError("release rehearsal base unavailable")
-        rehearsal = requires_release_rehearsal(git("diff", "--name-only", base, "HEAD").splitlines())
-    output(root=root, studio=studio, mode=mode, rehearsal=rehearsal)
+        pr_paths = git("diff", "--name-only", base, "HEAD").splitlines()
+        rehearsal = requires_release_rehearsal(pr_paths)
+        storage = "scripts/rehearse_studio_postgres_major.py" in pr_paths
+    output(root=root, studio=studio, mode=mode, rehearsal=rehearsal, storage=storage)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
         file.write(f"## Validation selection\n\n{reason}. Root: {root}; Studio: {studio}.\n")
 

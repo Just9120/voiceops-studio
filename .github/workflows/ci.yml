@@ -34,6 +34,7 @@ jobs:
       studio: ${{ steps.plan.outputs.studio }}
       mode: ${{ steps.plan.outputs.mode }}
       rehearsal: ${{ steps.plan.outputs.rehearsal }}
+      storage: ${{ steps.plan.outputs.storage }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,6 +134,10 @@ jobs:
           fi
           ffmpeg -version
           ffprobe -version
+
+      - name: Rehearse exact Studio PostgreSQL major upgrade
+        if: needs.selection.outputs.storage == 'true'
+        run: python scripts/rehearse_studio_postgres_major.py
 
       - name: Run pytest
         # >2000 tests include repeated real PG migration/restore operations.

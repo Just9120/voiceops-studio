@@ -152,7 +152,10 @@ class OwnedNetwork:
 
 
 class OwnedPostgres:
-    def __init__(self, image_id, nonce, role, network=None):
+    def __init__(self, image_id, nonce, role, network=None, *, data_mount="/var/lib/postgresql/data"):
+        if data_mount not in {"/var/lib/postgresql/data", "/var/lib/postgresql"}:
+            raise DrillFailure("drill_postgres_data_mount_invalid")
+        self.data_mount = data_mount
         self.image_id, self.nonce, self.role = image_id, nonce, role
         self.network = network
         self.container_id = None
@@ -184,7 +187,7 @@ class OwnedPostgres:
             "--network", self.network.name if self.network else "none",
             "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--user", "999:999", "--memory", "384m", "--cpus", "1", "--pids-limit", "128",
-            "--tmpfs", f"/var/lib/postgresql/data:{data}", "--tmpfs", "/var/run/postgresql:rw,uid=999,gid=999,mode=0700",
+            "--tmpfs", f"{self.data_mount}:{data}", "--tmpfs", "/var/run/postgresql:rw,uid=999,gid=999,mode=0700",
             "--tmpfs", "/tmp:rw,size=16777216,mode=1777", "--env", "POSTGRES_HOST_AUTH_METHOD=trust",
             "--env", "POSTGRES_USER=studio_drill", "--env", "POSTGRES_DB=studio_drill",
                 self.image_id, "postgres", "-c", "shared_buffers=16MB", "-c", "max_connections=10"]).decode().strip()

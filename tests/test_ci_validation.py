@@ -195,7 +195,7 @@ def test_manual_ci_preserves_full_and_studio_profiles(monkeypatch, tmp_path, pro
     ci.plan(None, {"inputs": {"profile": profile}} if profile else {})
     result = dict(line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines())
     assert result == {
-        "root": str(expect_root).lower(), "studio": "true", "mode": expected_mode, "rehearsal": "false",
+        "root": str(expect_root).lower(), "studio": "true", "mode": expected_mode, "rehearsal": "false", "storage": "false",
     }
 
 
@@ -211,7 +211,16 @@ def test_studio_profile_input_cannot_narrow_pull_request_checks(monkeypatch, tmp
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     monkeypatch.setattr(ci, "git", lambda *args: "apps/studio-api/alembic/versions/0048.py")
     ci.plan(None, {"inputs": {"profile": "studio"}, "pull_request": {"base": {"sha": BASE}}})
-    assert (tmp_path / "output").read_text() == "root=true\nstudio=true\nmode=full\nrehearsal=true\n"
+    assert (tmp_path / "output").read_text() == "root=true\nstudio=true\nmode=full\nrehearsal=true\nstorage=false\n"
+
+
+def test_postgres_major_rehearsal_is_bound_to_required_root_checks(monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setattr(ci, "git", lambda *args: "scripts/rehearse_studio_postgres_major.py")
+    ci.plan(None, {"pull_request": {"base": {"sha": BASE}}})
+    assert (tmp_path / "output").read_text() == "root=true\nstudio=true\nmode=full\nrehearsal=false\nstorage=true\n"
 
 
 def test_deployment_requires_exact_current_main_push_validation(monkeypatch, tmp_path):
