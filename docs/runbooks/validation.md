@@ -43,13 +43,15 @@ CI process budget полной Python suite —300s с diagnostic SIGABRT и har
 
 ### LocalCI на личном Windows-хосте
 
-Для `voiceops-studio/pr-preflight` подготовь test merge с первым родителем exact `main` и вторым родителем exact PR head. Сначала выполни через действующий общий launcher команду проверки профиля.
+Общий LocalCI опционален. Если среда доступна и для задания достаточно места, для `voiceops-studio/pr-preflight` подготовь test merge с первым родителем exact `main` и вторым родителем exact PR head. Проверь профиль через действующий общий launcher.
 
 ~~~text
 python ci.py start --project voiceops-studio --profile pr-preflight --source <candidate-repo> --base <base-sha> --head <head-sha> --revision <test-merge-sha> --selector test-merge --check-profile
 ~~~
 
-`MATCH` подтверждает совпадение привязки, входов и допущенных стадий. Затем запусти ту же команду без `--check-profile` и дождись `PASS` применимых проверок на этом test merge. Если launcher вернул `BLOCKED`, сохрани причину и точные изменившиеся входы. Владелец общего LocalCI сверяет команды, офлайн-зависимости и применимую привязку. Перед запуском повтори `--check-profile`. Успешный переносимый прогон в Windows не закрывает отсутствующий обязательный этап Linux/Docker. CI-only проверки и `ci-required` сохраняются.
+`MATCH` подтверждает совпадение привязки, входов и допущенных стадий. Для локального прогона повтори команду без `--check-profile` и зафиксируй результаты реально выполненных стадий. Если launcher вернул `BLOCKED`, зафиксируй причину и затронутые входы.
+
+При паузе, недоступности LocalCI или нехватке места в Windows или WSL укажи выбранный маршрут и причину в Validation Plan. До push на точном кандидате выполни отдельные обязательные проверки, включая `python scripts/ci_checks.py`, `git diff --check` и self-review применимого diff. До merge весь применимый PR-профиль с canonical selector должен пройти через GitHub Actions на актуальном test merge. Для обязательной стадии без допустимой среды зафиксируй открытый gate. `ci-required`, применимые review и защищённые проверки поставки сохраняются.
 
 На PR штатный checkout проверяет `refs/pull/<PR>/merge`. Успешный `ci-required` хранит небольшой `identity.json` в артефакте `ci-validation-identity-<run_attempt>` семь дней. Proof содержит checkout/tree/head/base, run и attempt, контекст workflow и отдельную фактическую среду каждой выбранной job. Селектор, aggregate и переносимые jobs, участвующие в reuse, используют явный образ `ubuntu-24.04`. FFmpeg/ffprobe, PostgreSQL, Redis и Chromium проверяются теми же jobs.
 
