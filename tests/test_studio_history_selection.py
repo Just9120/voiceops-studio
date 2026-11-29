@@ -7,9 +7,13 @@ import sys
 from types import SimpleNamespace
 from uuid import uuid4
 
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps/studio-api"))
@@ -143,3 +147,29 @@ def test_selected_cleanup_requires_explicit_confirmation_and_recent_auth(review)
     response = client.post(path, json={"confirm_clear": True, "job_ids": [target]})
     assert response.status_code == 409 and response.json()["detail"]["reason"] == "recent_reauthentication_required"
     assert target in visible_jobs(client)
+
+
+def test_history_selection_migration_preserves_legacy_rows_and_guards_visibility_on_downgrade():
+    config = Config(str(Path(__file__).resolve().parents[1] / "apps/studio-api/alembic.ini"))
+    scripts = ScriptDirectory.from_config(config)
+    revision = scripts.get_revision("0048_history_selection")
+    assert scripts.get_heads() == [revision.revision]
+    assert revision.down_revision == "0047_obs_import"
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE transcription_jobs (id TEXT PRIMARY KEY)"))
+            connection.execute(text("INSERT INTO transcription_jobs (id) VALUES ('legacy')"))
+            with Operations.context(MigrationContext.configure(connection)):
+                revision.module.upgrade()
+                revision.module.upgrade()
+                assert connection.execute(text("SELECT id, history_hidden_at FROM transcription_jobs")).one() == ("legacy", None)
+                connection.execute(text("UPDATE transcription_jobs SET history_hidden_at = '2026-11-29'"))
+                with pytest.raises(RuntimeError, match="History visibility selections require backup"):
+                    revision.module.downgrade()
+                assert connection.execute(text("SELECT history_hidden_at FROM transcription_jobs")).scalar_one() == "2026-11-29"
+                connection.execute(text("UPDATE transcription_jobs SET history_hidden_at = NULL"))
+                revision.module.downgrade()
+                assert connection.execute(text("SELECT id FROM transcription_jobs")).scalar_one() == "legacy"
+    finally:
+        engine.dispose()

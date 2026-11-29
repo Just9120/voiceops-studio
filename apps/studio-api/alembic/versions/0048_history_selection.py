@@ -16,4 +16,8 @@ def upgrade():
 
 
 def downgrade():
+    jobs = sa.table("transcription_jobs", sa.column("history_hidden_at"))
+    hidden = sa.select(1).select_from(jobs).where(jobs.c.history_hidden_at.is_not(None)).limit(1)
+    if op.get_bind().execute(hidden).first():
+        raise RuntimeError("History visibility selections require backup before reverting this migration")
     op.drop_column("transcription_jobs", "history_hidden_at")
