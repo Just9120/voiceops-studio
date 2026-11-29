@@ -71,26 +71,31 @@ export function AppearancePanel({
               onClick={() => onThemeChange(value)}
             >
               <span>{label}</span>
-              <span className="muted">{theme === value ? "Выбрана" : "Применить тему"}</span>
+              {theme === value && <span className="studio-appearance-selected" aria-hidden="true">✓</span>}
             </button>
           ))}
         </div>
         {theme === "oled" ? (
-          <div className="studio-appearance-options" role="group" aria-label="Акцент OLED">
-            {accents.map(({ label, value }) => (
-              <button
-                key={value}
-                type="button"
-                className="studio-appearance-option"
-                aria-label={label}
-                aria-pressed={accent === value}
-                disabled={accentDisabled}
-                onClick={() => onAccentChange(value)}
-              >
-                <span>{label}</span>
-                <span className="muted">{accent === value ? "Выбран" : "Применить акцент OLED"}</span>
-              </button>
-            ))}
+          <div className="studio-appearance-accent" role="group" aria-label="Акцент OLED">
+            <h3>Акцент</h3>
+            <div className="studio-accent-options">
+              {accents.map(({ label, value }) => (
+                <button
+                  key={value}
+                  type="button"
+                  className="studio-appearance-option studio-accent-option"
+                  data-color={value}
+                  aria-label={label}
+                  aria-pressed={accent === value}
+                  disabled={accentDisabled}
+                  onClick={() => onAccentChange(value)}
+                >
+                  <span className="studio-accent-swatch" aria-hidden="true" />
+                  <span>{label}</span>
+                  {accent === value && <span className="studio-appearance-selected" aria-hidden="true">✓</span>}
+                </button>
+              ))}
+            </div>
           </div>
         ) : (
           <>

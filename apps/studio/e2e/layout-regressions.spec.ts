@@ -134,6 +134,74 @@ async function fixtures(page: Page) {
 }
 
 for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
+  test(`Appearance choices, Telegram and Batch keep enough room ${viewport.width}`, async ({page}, testInfo) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({colorScheme: viewport.width === 768 ? 'light' : 'dark'});
+    await fixtures(page);
+    await page.route('**/api/notifications/preferences', route => route.fulfill({json:{
+      channels: {
+        web_push: {enabled:false, configured:false, subscription_count:0, vapid_public_key:null},
+        email: {enabled:false, configured:false},
+        telegram: {enabled:true, configured:true},
+      },
+      recent_deliveries: [],
+    }}));
+    await page.goto('/settings/appearance');
+    const themes = page.getByRole('group', {name:'Тема интерфейса', exact:true});
+    const light = themes.getByRole('button', {name:'Светлая', exact:true});
+    const dark = themes.getByRole('button', {name:'Тёмная', exact:true});
+    await expect(themes.getByRole('button')).toHaveCount(4);
+    const lightBox = (await light.boundingBox())!;
+    const darkBox = (await dark.boundingBox())!;
+    const settingsBox = (await page.locator('.settings-detail').boundingBox())!;
+    if (viewport.width === 390) {
+      expect(lightBox.x).toBeCloseTo(darkBox.x);
+      expect(darkBox.y).toBeGreaterThan(lightBox.y);
+    } else {
+      expect(lightBox.y).toBeCloseTo(darkBox.y);
+      expect(darkBox.x).toBeGreaterThan(lightBox.x);
+      expect(lightBox.width + darkBox.width).toBeLessThan(settingsBox.width - 40);
+    }
+    const oled = themes.getByRole('button', {name:'OLED', exact:true});
+    await oled.click();
+    await expect(oled).toHaveAttribute('aria-pressed','true');
+    const accents = page.getByRole('group', {name:'Акцент OLED', exact:true});
+    await expect(accents.getByRole('button')).toHaveCount(4);
+    await expect(accents.getByRole('button', {name:'Синий'})).toHaveAttribute('aria-pressed','true');
+    await noHorizontalOverflow(page);
+    await page.screenshot({path:testInfo.outputPath('appearance.png')});
+    await (viewport.width === 768 ? light : dark).click();
+
+    await page.getByRole('tab', {name:'Уведомления', exact:true}).click();
+    const telegram = page.locator('.notification-channel');
+    const title = telegram.getByRole('heading', {name:'Telegram', exact:true});
+    const toggle = telegram.getByRole('button', {name:'Выключить', exact:true});
+    await expect(toggle).toBeVisible();
+    const card = (await telegram.boundingBox())!;
+    const heading = (await title.boundingBox())!;
+    const button = (await toggle.boundingBox())!;
+    expect(heading.width).toBeGreaterThanOrEqual(100);
+    expect(heading.height).toBeLessThan(40);
+    expect(button.x + button.width).toBeLessThan(card.x + card.width);
+    await noHorizontalOverflow(page);
+    await page.screenshot({path:testInfo.outputPath('telegram.png')});
+
+    await page.getByRole('button', {name:'Транскрибации', exact:true}).click();
+    const composer = page.getByRole('form', {name:'Композитор пакетных задач', exact:true});
+    const source = composer.getByRole('combobox', {name:'Существующий файл для задачи 1', exact:true});
+    await expect(source).toBeVisible();
+    await source.scrollIntoViewIfNeeded();
+    const editor = (await composer.boundingBox())!;
+    const sourceBox = (await source.boundingBox())!;
+    const recognition = (await composer.getByRole('group', {name:'Распознавание', exact:true}).boundingBox())!;
+    expect(sourceBox.x - editor.x).toBeLessThan(52);
+    expect(sourceBox.width).toBeGreaterThanOrEqual(220);
+    if (viewport.width === 1280) expect(recognition.x).toBeGreaterThan(sourceBox.x + sourceBox.width);
+    else expect(recognition.y).toBeGreaterThan(sourceBox.y);
+    await noHorizontalOverflow(page);
+    await page.screenshot({path:testInfo.outputPath('batch.png')});
+  });
+
   test(`Credential picker and destructive confirmation fit the workspace ${viewport.width}`, async ({page}, testInfo) => {
     await page.setViewportSize(viewport);
     await page.emulateMedia({colorScheme: viewport.width === 768 ? 'dark' : 'light'});

@@ -2,6 +2,16 @@
 
 ## Current work и checkpoint
 
+### Вёрстка Оформления, Telegram и Batch
+
+29 ноября 2026 года, поручение владельца по аннотациям и двум дефектам визуального прогона production `d7f6c44`. Одна Goal, один PR от `d7f6c44`, ветка `codex/studio-layout-polish`, worktree `voiceops-personal-studio-fixes`. Контур — фронтенд Studio.
+
+| Критерий закрытия | Проверка |
+| --- | --- |
+| Четыре темы в компактной сетке на desktop и столбцом на mobile. Выбранная тема заметна, OLED-акценты показаны отдельно и имеют подписи. | Штатный Browser layout на 390/768/1280, переключение OLED, отметка выбора, отсутствие переполнения. |
+| Карточка Telegram показывает статус обычными строками и удерживает кнопку внутри карточки. Batch отдаёт форме задачи широкую колонку, на меньших ширинах блоки идут друг под другом. | Синтетический Browser layout на тех же размерах с проверкой геометрии и снимками всех трёх экранов. |
+| Поставка | До push lightweight, lint, Vitest, build, Browser layout и diff. До merge обязательный `ci-required`. Web CD и smoke по действующему [runbook](runbooks/studio-platform-ops.md). |
+
 ### Состояния Figma personal — ACTIVE
 
 Поручение владельца от 29 ноября 2026 года. База `9bcdc8e`, ветка `codex/figma-personal-states`, worktree `voiceops-personal-studio-fixes`. Один PR, обязательный CI и штатная поставка Web на VPS. Источник — согласованные макеты personal из [PC-17](spec/studio.md). Карта сверки содержит 106 пар состояний Desktop/Mobile и 4 фрейма прототипов. Существующие API, Windows Companion, темы и данные используются через действующие контракты.
