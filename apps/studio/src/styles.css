@@ -170,6 +170,10 @@
   color-scheme: dark;
 }
 :root[data-theme="oled"] {
+  --studio-oled-blue: #8aafff;
+  --studio-oled-teal: #71c9b4;
+  --studio-oled-violet: #bea6ff;
+  --studio-oled-rose: #f28fbf;
   --studio-bg: #000000;
   --studio-surface: #11161e;
   --studio-soft: #191f29;
@@ -191,13 +195,13 @@
   --studio-progress-active-ring: var(--studio-active-bg);
 }
 :root[data-theme="oled"][data-accent="teal"] {
-  --studio-primary: #71c9b4;
+  --studio-primary: var(--studio-oled-teal);
 }
 :root[data-theme="oled"][data-accent="violet"] {
-  --studio-primary: #bea6ff;
+  --studio-primary: var(--studio-oled-violet);
 }
 :root[data-theme="oled"][data-accent="rose"] {
-  --studio-primary: #f28fbf;
+  --studio-primary: var(--studio-oled-rose);
 }
 
 * {
@@ -1167,9 +1171,13 @@ code {
 .batch-composer-content:not([hidden]) {
   display: contents;
 }
-.batch-composer-notices:not([hidden]),
-.batch-composer-editable:not([hidden]) {
+.batch-composer-notices:not([hidden]) {
   display: contents;
+}
+.batch-composer-editable:not([hidden]) {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
 }
 .preparation[data-batch-review] > .transcription-analytics,
 .preparation[data-batch-review] > .sources[hidden] {
@@ -1665,6 +1673,7 @@ code {
 
 .studio-appearance-card {
   display: grid;
+  width: min(100%, 34rem);
   gap: 12px;
   padding: 16px;
   border-radius: 10px;
@@ -1677,13 +1686,15 @@ code {
 
 .studio-appearance-options {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 button.studio-appearance-option {
-  display: grid;
-  gap: 4px;
-  justify-items: start;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
@@ -1691,14 +1702,48 @@ button.studio-appearance-option {
   border-radius: 7px;
   background: var(--studio-soft);
   color: var(--studio-text);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 600;
   line-height: 1.3;
   text-align: left;
 }
 
 button.studio-appearance-option[aria-pressed="true"] {
+  border-color: var(--studio-primary);
   background: var(--studio-active-bg);
+}
+.studio-appearance-selected {
+  margin-inline-start: auto;
+  color: var(--studio-primary);
+}
+.studio-appearance-accent {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--studio-border);
+  padding-top: 12px;
+}
+.studio-accent-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+button.studio-accent-option {
+  width: auto;
+}
+.studio-accent-swatch {
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--studio-input-border);
+  background: var(--studio-swatch);
+}
+.studio-accent-option[data-color="blue"] { --studio-swatch: var(--studio-oled-blue); }
+.studio-accent-option[data-color="teal"] { --studio-swatch: var(--studio-oled-teal); }
+.studio-accent-option[data-color="violet"] { --studio-swatch: var(--studio-oled-violet); }
+.studio-accent-option[data-color="rose"] { --studio-swatch: var(--studio-oled-rose); }
+@media (max-width: 480px) {
+  .studio-appearance-options { grid-template-columns: minmax(0, 1fr); }
 }
 
 .studio-appearance-details,
@@ -4120,15 +4165,23 @@ button.studio-appearance-option[aria-pressed="true"] {
 
 .notification-channel-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
 }
 
 .notification-channel {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+}
+.notification-channel > div {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.notification-channel > button {
+  flex: none;
 }
 
 .notification-channel h3,
@@ -4241,9 +4294,6 @@ button.studio-appearance-option[aria-pressed="true"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .notification-channel-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 620px) {
@@ -4772,11 +4822,11 @@ button.studio-appearance-option[aria-pressed="true"] {
   margin: 0;
 }
 @media (min-width: 1280px) {
-  .composer {
+  .batch-composer-editable:not([hidden]) {
     grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
     align-items: start;
   }
-  .composer > :not(.composer-rows, .composer-recognition) {
+  .batch-composer-editable > :not(.composer-rows, .composer-recognition) {
     grid-column: 1 / -1;
   }
 }
@@ -4865,6 +4915,9 @@ button.studio-appearance-option[aria-pressed="true"] {
   }
   .notification-settings > :not(.notification-channel-grid,.notification-history) {
     grid-column: 1 / -1;
+  }
+  .notification-settings > .notification-history {
+    margin-top: 0;
   }
 }
 
