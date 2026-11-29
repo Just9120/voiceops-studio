@@ -418,8 +418,9 @@ def build_ffmpeg_command(
     for index, path in enumerate(input_paths):
         if index in tracks:
             track = tracks[index]
-            command.extend(["-ss", format(track.seek_sample / track.sample_rate, ".12f"),
-                            "-t", format(track.decoded_samples / track.sample_rate, ".12f")])
+            # The filter chain stops at decoded_samples. An input -t can
+            # discard the last packet before that exact sample limit is reached.
+            command.extend(["-ss", format(track.seek_sample / track.sample_rate, ".12f")])
         command.extend(["-i", str(path)])
     filters = []
     labels = []
