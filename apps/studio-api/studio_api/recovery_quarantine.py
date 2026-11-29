@@ -11,7 +11,7 @@ from .models import (
     GoogleConnection, GoogleConnectionStatus, GoogleOAuthState, JobStatus, JobNotificationDelivery, OperationalAlertDelivery,
     Project, ProviderCredential, Session, TranscriptMaintenanceRun, SecurityEmailDelivery, PasswordResetChallenge,
     TranscriptMaintenanceRunStatus, TranscriptionJob, TrustedDevice, User, UserStatus, YandexDiskConnection,
-    UserNotificationPreference, WebPushSubscription, LocalExecutionDevice,
+    UserNotificationPreference, WebPushSubscription, LocalExecutionDevice, ObsImportBinding,
 )
 
 
@@ -27,6 +27,9 @@ def quarantine_statements(now, *, available_tables=None):
         yield update(LocalExecutionDevice).where(LocalExecutionDevice.revoked_at.is_(None)).values(
             revoked_at=now, updated_at=now, token_hash="revoked", last_seen_at=None,
             credential_revision=LocalExecutionDevice.credential_revision + 1)
+    if available_tables is None or "obs_import_bindings" in available_tables:
+        yield update(ObsImportBinding).where(ObsImportBinding.revoked_at.is_(None)).values(
+            revoked_at=now, verifier_hash="revoked")
     yield update(GoogleOAuthState).where(GoogleOAuthState.used_at.is_(None)).values(used_at=now)
     yield update(PasswordResetChallenge).where(PasswordResetChallenge.used_at.is_(None)).values(used_at=now)
     yield update(SecurityEmailDelivery).where(SecurityEmailDelivery.state.in_(("pending", "claimed", "failed"))).values(

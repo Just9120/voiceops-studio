@@ -381,14 +381,14 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
   postgres:
-    image: postgres:17
+    image: postgres:19.0-trixie@sha256:3fb624f672a1cb628d0bdc0f533cffad31345421eedf16ab1f85ed1ea0d07d2e
     restart: unless-stopped
     environment:
       POSTGRES_DB: studio
       POSTGRES_USER: studio
       POSTGRES_PASSWORD_FILE: /run/secrets/studio_postgres_password
     secrets: [studio_postgres_password]
-    volumes: [studio-postgres-data:/var/lib/postgresql/data]
+    volumes: [studio-postgres-19-data:/var/lib/postgresql]
     networks:
       - studio-api-db
       - studio-worker-db
@@ -447,6 +447,7 @@ secrets:
 volumes:
   studio-companion-release:
   studio-postgres-data:
+  studio-postgres-19-data:
   studio-audio-delivery:
     driver: local
     driver_opts:

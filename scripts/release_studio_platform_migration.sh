@@ -413,6 +413,14 @@ postgres_image_id="$(
 )" || blocked "postgres_image_probe_failed"
 [[ "$postgres_image_id" =~ ^sha256:[0-9a-f]{64}$ ]] \
   || blocked "postgres_image_invalid"
+postgres_data_mount="$(
+  docker image inspect --format '{{range $path, $_ := .Config.Volumes}}{{println $path}}{{end}}' \
+    "$postgres_image_id" 2>/dev/null
+)" || blocked "postgres_volume_probe_failed"
+case "$postgres_data_mount" in
+  /var/lib/postgresql/data|/var/lib/postgresql) ;;
+  *) blocked "postgres_volume_layout_unsupported" ;;
+esac
 
 curl -fsS -o /dev/null --max-time 5 \
   http://127.0.0.1:8182/api/livez </dev/null \
@@ -567,7 +575,7 @@ if ! docker run --rm \
   --cap-drop ALL \
   --security-opt no-new-privileges \
   --pids-limit 32 \
-  --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,nodev,size=65536 \
+  --tmpfs "$postgres_data_mount:rw,noexec,nosuid,nodev,size=65536" \
   --mount "type=bind,src=${dump_files[0]},dst=/tmp/studio-postgres.dump,readonly" \
   --entrypoint pg_restore \
   "$postgres_image_id" \
