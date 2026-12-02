@@ -4,6 +4,7 @@ import io
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 import zipfile
 
 import pytest
@@ -183,26 +184,70 @@ def test_selection_exempts_only_known_prose(paths, expected):
     assert ci.select(paths) == expected
 
 
-@pytest.mark.parametrize("profile,expected_mode,expect_root", [
-    (None, "full", True),
-    ("standard", "full", True),
-    ("studio", "studio_manual", False),
-])
-def test_manual_ci_preserves_full_and_studio_profiles(monkeypatch, tmp_path, profile, expected_mode, expect_root):
+@pytest.mark.parametrize("profile", [None, "studio"])
+def test_manual_ci_runs_studio_diagnostics(monkeypatch, tmp_path, profile):
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     ci.plan(None, {"inputs": {"profile": profile}} if profile else {})
     result = dict(line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines())
     assert result == {
-        "root": str(expect_root).lower(), "studio": "true", "mode": expected_mode, "rehearsal": "false", "storage": "false",
+        "root": "false", "studio": "true", "mode": "studio_manual",
+        "rehearsal": "false", "storage": "false",
     }
 
 
-def test_bad_manual_profile_is_rejected(monkeypatch):
+@pytest.mark.parametrize("profile", ["skip", "standard"])
+def test_unsupported_manual_ci_profile_is_rejected(monkeypatch, profile):
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
     with pytest.raises(ValueError, match="unsupported manual CI profile"):
-        ci.plan(None, {"inputs": {"profile": "skip"}})
+        ci.plan(None, {"inputs": {"profile": profile}})
+
+
+def configure_full_regression(monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_REPOSITORY", ci.REPOSITORY)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("GITHUB_SHA", TARGET)
+    monkeypatch.setenv("FULL_REGRESSION_SHA", TARGET)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setattr(ci, "git", lambda *args: BASE if args == ("rev-parse", "HEAD^1") else TARGET)
+
+
+def test_full_regression_selects_all_suites_and_first_parent(monkeypatch, tmp_path):
+    configure_full_regression(monkeypatch, tmp_path)
+    ci.plan(API(), {"inputs": {"sha": TARGET}})
+    assert (tmp_path / "output").read_text().splitlines() == [
+        "root=true", "studio=true", "mode=full_regression", "rehearsal=true", "storage=true",
+        f"baseline={BASE}",
+    ]
+
+
+@pytest.mark.parametrize("name,value", [
+    ("GITHUB_EVENT_NAME", "pull_request"),
+    ("GITHUB_REPOSITORY", "other/fork"),
+    ("GITHUB_REF", "refs/heads/feature"),
+    ("GITHUB_SHA", HEAD),
+    ("FULL_REGRESSION_SHA", ""),
+    ("FULL_REGRESSION_SHA", "main"),
+    ("FULL_REGRESSION_SHA", HEAD),
+])
+def test_full_regression_rejects_unbound_dispatch(monkeypatch, tmp_path, name, value):
+    configure_full_regression(monkeypatch, tmp_path)
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError, match="exact current main SHA"):
+        ci.plan(API(), {"inputs": {"sha": value}})
+    assert not (tmp_path / "output").exists()
+
+
+def test_full_regression_rejects_stale_main_or_mismatched_checkout(monkeypatch, tmp_path):
+    configure_full_regression(monkeypatch, tmp_path)
+    with pytest.raises(ValueError, match="exact current main SHA"):
+        ci.plan(SimpleNamespace(request=lambda path: {"object": {"sha": HEAD}}), {})
+    monkeypatch.setattr(ci, "git", lambda *args: HEAD)
+    with pytest.raises(ValueError, match="exact current main SHA"):
+        ci.plan(API(), {})
 
 
 def test_studio_profile_input_cannot_narrow_pull_request_checks(monkeypatch, tmp_path):
@@ -230,7 +275,8 @@ def test_deployment_requires_exact_current_main_push_validation(monkeypatch, tmp
     api = API(); api.run.update(head_sha=TARGET, event="push")
     ci.deploy_gate(api, {"workflow_run": {"id": 42}})
     assert (tmp_path / "output").read_text() == f"revision={TARGET}\n"
-    for field, value in [("head_sha", HEAD), ("event", "pull_request"), ("head_branch", "feature"),
+    for field, value in [("head_sha", HEAD), ("event", "pull_request"), ("event", "workflow_dispatch"),
+                          ("path", ".github/workflows/full-regression.yml"), ("head_branch", "feature"),
                           ("conclusion", "failure"), ("status", "queued")]:
         bad = deepcopy(api); bad.run[field] = value
         with pytest.raises(ValueError, match="deployment denied"):
@@ -281,10 +327,20 @@ def test_workflows_keep_required_aggregate_and_gate_before_secret_jobs():
     suite = (ROOT / ".github/workflows/studio-ci.yml").read_text(encoding="utf-8")
     assert "  workflow_call:" in suite and "  workflow_dispatch:" not in suite
     cd = (ROOT / ".github/workflows/studio-platform-cd.yml").read_text(encoding="utf-8")
+    assert cd.startswith("name: Deploy\n")
     assert "workflow_run:" in cd and "workflows: [CI]" in cd and "  push:" not in cd
     assert cd.index("ci_validation.py deploy-gate") < cd.index("secrets.DEPLOY_HOST")
     assert cd.count("ref: ${{ needs.detect-components.outputs.revision }}") == 4
     assert "cancel-in-progress: false" in cd
+
+
+def test_full_regression_workflow_reuses_validation_without_release_inputs():
+    regression = (ROOT / ".github/workflows/full-regression.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ci.WORKFLOW).read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in regression and "uses: ./.github/workflows/ci.yml" in regression
+    assert "full_regression_sha:" in regression and "secrets:" not in regression
+    proof_step = workflow.split("- name: Record tested source identity", 1)[1]
+    assert proof_step.startswith("\n        if: inputs.full_regression_sha == ''\n")
 
 
 @pytest.mark.parametrize("workflow", ["studio-worker-status.yml", "studio-worker-drain.yml", "studio-processing-preflight.yml"])

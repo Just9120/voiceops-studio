@@ -8,12 +8,16 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: 'Run the hosted CI suite or only Studio and browser checks'
+        description: 'Run Studio and browser diagnostics'
         type: choice
         options:
-          - standard
           - studio
-        default: standard
+        default: studio
+  workflow_call:
+    inputs:
+      full_regression_sha:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -21,7 +25,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -35,6 +39,7 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       rehearsal: ${{ steps.plan.outputs.rehearsal }}
       storage: ${{ steps.plan.outputs.storage }}
+      baseline: ${{ steps.plan.outputs.baseline }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,6 +48,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          FULL_REGRESSION_SHA: ${{ inputs.full_regression_sha }}
         run: python scripts/ci_validation.py plan
       - name: Lightweight checks for every change
         run: python scripts/ci_checks.py
@@ -157,7 +163,7 @@ jobs:
       runner: ${{ steps.runner.outputs.runner }}
     env:
       STUDIO_DATABASE_URL: 'sqlite+pysqlite:///:memory:'
-      BASELINE: ${{ github.event.pull_request.base.sha }}
+      BASELINE: ${{ needs.selection.outputs.baseline || github.event.pull_request.base.sha }}
       CANDIDATE: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -194,6 +200,7 @@ jobs:
           VALIDATION_MODE: ${{ needs.selection.outputs.mode }}
           RUN_EVENT: ${{ github.event_name }}
           MANUAL_PROFILE: ${{ inputs.profile }}
+          FULL_REGRESSION_SHA: ${{ inputs.full_regression_sha }}
           ROOT_REQUIRED: ${{ needs.selection.outputs.root }}
           ROOT_RESULT: ${{ needs.checks.result }}
           STUDIO_REQUIRED: ${{ needs.selection.outputs.studio }}
@@ -208,6 +215,11 @@ jobs:
               test "$RUN_EVENT:$MANUAL_PROFILE" = workflow_dispatch:studio
               test "$REHEARSAL_REQUIRED" = false
               ;;
+            full_regression:true:true)
+              test "$RUN_EVENT" = workflow_dispatch
+              test -n "$FULL_REGRESSION_SHA"
+              test "$REHEARSAL_REQUIRED" = true
+              ;;
             *) exit 1 ;;
           esac
           case "$REHEARSAL_REQUIRED" in true|false) ;; *) exit 1 ;; esac
@@ -215,9 +227,11 @@ jobs:
           if [ "$STUDIO_REQUIRED" = true ]; then test "$STUDIO_RESULT" = success; else test "$STUDIO_RESULT" = skipped; fi
           if [ "$REHEARSAL_REQUIRED" = true ]; then test "$REHEARSAL_RESULT" = success; else test "$REHEARSAL_RESULT" = skipped; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.full_regression_sha == ''
         with:
           persist-credentials: false
       - name: Record tested source identity
+        if: inputs.full_regression_sha == ''
         env:
           VALIDATION_MODE: ${{ needs.selection.outputs.mode }}
           ROOT_RUNNER_JSON: ${{ needs.checks.outputs.runner }}
@@ -226,6 +240,7 @@ jobs:
           REHEARSAL_RUNNER_JSON: ${{ needs.release-rehearsal.outputs.runner }}
         run: python scripts/ci_validation.py proof --mode "$VALIDATION_MODE"
       - name: Retain bounded non-executable validation identity
+        if: inputs.full_regression_sha == ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ci-validation-identity-${{ github.run_attempt }}

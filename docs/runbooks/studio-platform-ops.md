@@ -1573,7 +1573,7 @@ grant allowlist after the migration commits and before API recreation. This is
 required because PostgreSQL gives `studio_worker` no implicit access to new
 tables. If an older release committed a migration but the exact worker image is
 unhealthy only because the new allowlist was not applied, keep the worker
-gracefully drained and dispatch `Studio Platform CD` from exact `main` with
+gracefully drained and dispatch `Deploy` from exact `main` with
 `component=migration` and `migration_target=worker_role`. The same disabled-by-
 default release gate and `studio-production-migration` approval apply. This
 recovery target performs only `configure_studio_worker_db_role.sh apply` plus
@@ -1858,7 +1858,7 @@ Tests use synthetic records and a fake Drive transport, not a real account.
 
 ## CI gate для component и edge delivery
 
-06Oct2026 F13/F63: automatic Studio Platform CD запускается после completed `CI` push main, не параллельно независимым push-trigger. `scripts/ci_validation.py deploy-gate` проверяет фиксированный repository, current main SHA, trusted same-repository push run и successful `ci-required`; failed/pending/fork/stale/unknown evidence блокирует jobs до deployment credentials. Проверка повторяется в каждом component job, в protected migration job после approval и в edge validation. Manual component/edge dispatch допустим только от exact current main с таким же successful push CI. Manual CI сам по себе не является release qualification.
+Automatic `Deploy` запускается после completed `CI` push main. `scripts/ci_validation.py deploy-gate` проверяет фиксированный repository, current main SHA, trusted same-repository push run и successful `ci-required`. Failed, pending, fork, stale и unknown evidence блокируют jobs до deployment credentials. Проверка повторяется в каждом component job, в protected migration job после approval и в edge validation. Manual component/edge dispatch допустим только от exact current main с таким же successful push CI. Диагностика Studio и ручной `Full regression` не заменяют этот gate.
 
 Detection checkout и четыре component checkout привязаны к validated revision. Automatic selection сравнивает candidate с первым родителем: web — apps/studio; API — apps/studio-api; Alembic — только существующий защищённый migration lane; worker остаётся manual-only. Stateful concurrency без cancellation, текущие forced-command identities, backup/restore gates, schema/image compatibility, remote main freshness и health/readiness guards не изменяются. После merge с API dependencies worker сначала штатно drain, затем отдельный validated-main worker dispatch и identity/readiness/status checks. Миграция/edge требуют существующего `studio-production-migration` reviewer gate; code-review gate не добавляется.
 

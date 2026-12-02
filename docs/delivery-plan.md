@@ -2,6 +2,19 @@
 
 ## Current work и checkpoint
 
+### VOICEOPS-UNIFICATION — ACTIVE
+
+Основание — поручение владельца реализовать согласованный план одной Goal через два последовательных PR. Проверенный `origin/main` — `2a0d4f542a1d44a5279259ba76c94559dfe1d180`. Первый worktree `.tmp/voiceops-unification-ci`, ветка `codex/voiceops-unification-ci`. Пользовательский detached checkout с восемью правками документов сохранён. На GitHub `main` защищён проверкой `ci-required`. Эталоны AGENTS и CI/CD на Google Drive сверены по редакциям 2026-12-02.
+
+| Этап | Scope и результат | Validation Plan |
+| --- | --- | --- |
+| PR 1 · правила и Actions | Синхронизировать два эталона, развести штатные CI, Deploy и Full regression. Сохранить required check, профиль Studio и защищённые маршруты поставки. | REQUIRED до push: readiness LocalCI, focused selector/reuse/deploy tests, lightweight, diff и review из worktree. При недоступности LocalCI — штатный PR CI. REQUIRED до merge: `ci-required` точного test merge. После merge: точный main CI, readback профилей и безопасный результат Deploy. Full regression запускается по отдельному поручению. |
+| PR 2 · активные имена и Contabo | Перейти на VoiceOps в Colab, путях, Compose и томах. Сохранить PostgreSQL, доступы и существующие артефакты. Перепривязать checkout, Codex, PWA и отображаемые имена Google Cloud. | REQUIRED до merge: применимый LocalCI/PR CI, проверка immutable pins и изолированный перенос со сверкой PostgreSQL и Companion. REQUIRED после merge: согласованное окно, рабочие версии Web/API/worker, health/smoke, восстановление новой копии CloudKeep, семь суток резерва и разрешённая очистка с readback. |
+
+База `studio`, API-контракты, провайдер ElevenLabs, исторические записи, действующие Google identity и PWA origin сохраняют своё назначение. Production переключение и удаление ресурсов выполняются по отдельным явным разрешениям владельца. Если источник CloudKeep нужно изменить, его переключает владелец. DoD — оба PR в `main`, проверенная production поставка и восстановление копии, принятые локальные и облачные изменения, отсутствие прежних имён в активных проектных путях после очистки. Следующий шаг — реализация и точный локальный preflight PR 1.
+
+PR 1 подготовлен локально. Эталоны и runbooks синхронизированы. `Full regression` использует те же suites и проверяет ref, checkout и SHA текущего `main`. Ручная регрессия не создаёт evidence для Deploy. Селектор и триггеры проверены 91 целевым pytest, YAML и локальные вызовы workflows провалидированы, lightweight и whitespace checks прошли. Открыты проверка допуска LocalCI на точном test merge, обязательный GitHub CI, merge и post-merge readback.
+
 ### Вёрстка Оформления, Telegram и Batch
 
 29 ноября 2026 года, поручение владельца по аннотациям и двум дефектам визуального прогона production `d7f6c44`. Одна Goal, один PR от `d7f6c44`, ветка `codex/studio-layout-polish`, worktree `voiceops-personal-studio-fixes`. Контур — фронтенд Studio.
