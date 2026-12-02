@@ -39,11 +39,13 @@ CI process budget полной Python suite —300s с diagnostic SIGABRT и har
 
 Обязательный итоговый check — `ci-required` workflow `CI`, источник GitHub Actions. Он всегда запускается и требует PASS всех применимых jobs: `checks`, а для Studio scope — reusable `studio-validation / studio` и `studio-validation / browser-e2e`; affected migrations/runtime-role/drill changes дополнительно требуют `release-rehearsal`. Selection failure, неизвестная комбинация outputs, failed/cancelled applicable job не становятся green aggregate. Required protection на main включает PR, strict up-to-date checks, admin enforcement, запрет force/delete; обязательное человеческое review не добавляется. Фактическое применение settings и readback — primary records текущей Goal, до них enforcement остаётся PENDING.
 
-`CI` запускается на любом PR, push main и вручную. `Studio PWA CI` вызывается из него как reusable workflow. Ручной запуск в `CI` предлагает `profile=standard` (root и Studio) или `profile=studio` (Studio и browser). `python scripts/ci_validation.py plan` освобождает от executable suites только известные Markdown-only изменения docs/README/AGENTS; lightweight `scripts/ci_checks.py` остаётся обязательным. Workflows, scripts, deploy, apps, tests и dependency inputs выбирают полный root плюс Studio. Root-only executable changes проверяются root suite. При unknown base выполняются обе suite. Ручная проверка Studio не даёт подтверждения для reuse PR или допуска к поставке. Services, assertions, isolated PG migration/restore и browser checks сохранены.
+`CI` запускается на PR и push в `main`. Ручной профиль `studio` запускает Studio и browser. `python scripts/ci_validation.py plan` освобождает от executable suites только известные Markdown-only изменения docs/README/AGENTS. Lightweight `scripts/ci_checks.py` остаётся обязательным. Workflows, scripts, deploy, apps, tests и dependency inputs выбирают полный root плюс Studio. Root-only executable changes проверяет root suite. При unknown base выполняются обе suite. Допуск к Deploy выдаёт проверенный push CI точного `main`.
+
+По отдельному запросу запусти `Full regression` через GitHub Actions на текущем `main`. Укажи полный SHA в поле `sha`. Профиль сверяет ref, checkout и GitHub `main`, проводит весь root/Studio/browser набор и обе репетиции на синтетических данных. Release rehearsal использует первый родитель проверяемого коммита как baseline. Ручная регрессия и диагностика Studio самостоятельны и результатов для Deploy не дают.
 
 ### LocalCI на личном Windows-хосте
 
-Общий LocalCI опционален. Если среда доступна и для задания достаточно места, для `voiceops-studio/pr-preflight` подготовь test merge с первым родителем exact `main` и вторым родителем exact PR head. Проверь профиль через действующий общий launcher.
+Перед первым push проверь готовность LocalCI и профиля `voiceops-studio/pr-preflight`. Подготовь test merge с первым родителем exact `main` и вторым родителем exact PR head. Проверь профиль через действующий launcher. При временном сбое повтори проверку один раз. Если профиль готов и ресурсы достаточны, запусти применимые стадии.
 
 ~~~text
 python ci.py start --project voiceops-studio --profile pr-preflight --source <candidate-repo> --base <base-sha> --head <head-sha> --revision <test-merge-sha> --selector test-merge --check-profile
@@ -314,10 +316,11 @@ Snapshot: workflows на origin/main `3e65322e12ba3d1ac2bc9f3ec7ecc412a6e3090b`,
 
 | Workflow | Trigger / назначение | Production capability |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` — CI | PR/main; manual standard/Studio. PostgreSQL/Redis, Alembic, lightweight, pytest | Нет |
+| `.github/workflows/ci.yml` — CI | PR/main и ручная Studio-диагностика. PostgreSQL/Redis, Alembic, lightweight, pytest | Нет |
+| `.github/workflows/full-regression.yml` — Full regression | Только отдельный ручной запрос, точный SHA текущего main | Нет |
 | `.github/workflows/studio-ci.yml` — Studio PWA CI | Reusable call из CI; studio и authenticated browser-e2e | Нет |
 | `.github/workflows/dependency-audit.yml` — Dependency audit | Weekly/manual npm/Python advisory audit | Нет; не regular PR gate |
-| `.github/workflows/studio-platform-cd.yml` — Studio Platform CD | После успешного CI exact main; сравнение с работающими версиями, web/API, gated migration, ручные операции | Да |
+| `.github/workflows/studio-platform-cd.yml` — Deploy | После успешного CI exact main; сравнение с работающими версиями, web/API, gated migration, ручные операции | Да |
 | `.github/workflows/studio-migration-environment-probe.yml` | Manual main; no-op Environment reviewer probe | Только Environment gate; без checkout/secrets/SSH |
 | `.github/workflows/studio-edge-cd.yml` — Studio Edge CD | Manual exact main SHA; security-header release | Да, gated |
 | `.github/workflows/studio-processing-preflight.yml` | Manual expected SHA; processing readiness | Read-only SSH |

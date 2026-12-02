@@ -222,6 +222,9 @@ def required_runner_jobs(paths: list[str]) -> set[str]:
 def plan(api: GitHub, event: dict) -> None:
     mode, reason, reused = "full", "applicable suites", None
     event_name = os.environ["GITHUB_EVENT_NAME"]
+    regression_sha = os.environ.get("FULL_REGRESSION_SHA", "")
+    rehearsal = storage = False
+    baseline = None
     if event_name == "push":
         try:
             reused = verify_reuse(api, os.environ["GITHUB_SHA"])
@@ -229,13 +232,26 @@ def plan(api: GitHub, event: dict) -> None:
                 reason = "full suites: equivalent successful PR/source/runner proof not established"
         except (ValueError, KeyError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
             reason = "reuse evidence unavailable: full validation"
-    if event_name == "workflow_dispatch":
-        profile = (event.get("inputs") or {}).get("profile", "standard")
-        if profile not in {"standard", "studio"}:
+    if regression_sha or "sha" in (event.get("inputs") or {}):
+        if (
+            event_name != "workflow_dispatch"
+            or os.environ.get("GITHUB_REPOSITORY") != REPOSITORY
+            or os.environ.get("GITHUB_REF") != "refs/heads/main"
+            or not SHA.fullmatch(regression_sha)
+            or os.environ.get("GITHUB_SHA") != regression_sha
+            or git("rev-parse", "HEAD").strip() != regression_sha
+            or api.request(f"/repos/{REPOSITORY}/git/ref/heads/main")["object"]["sha"] != regression_sha
+        ):
+            raise ValueError("full regression requires the exact current main SHA")
+        baseline = git("rev-parse", "HEAD^1").strip()
+        root = studio = rehearsal = storage = True
+        mode, reason = "full_regression", f"full regression of main {regression_sha}"
+    elif event_name == "workflow_dispatch":
+        profile = (event.get("inputs") or {}).get("profile", "studio")
+        if profile != "studio":
             raise ValueError("unsupported manual CI profile")
-        root, studio = profile == "standard", True
-        if profile == "studio":
-            mode, reason = "studio_manual", "manual Studio validation"
+        root, studio = False, True
+        mode, reason = "studio_manual", "manual Studio validation"
     elif reused:
         root = studio = False
         mode, reason = "reused", f"equivalent full PR validation run {reused[0]} attempt {reused[1]}"
@@ -248,7 +264,6 @@ def plan(api: GitHub, event: dict) -> None:
                 mode, reason = "docs", "recognized Markdown-only changes; lightweight checks required"
         else:
             root = studio = True
-    rehearsal = storage = False
     if root and event_name == "pull_request":
         base = event.get("pull_request", {}).get("base", {}).get("sha")
         if not base or not SHA.fullmatch(base):
@@ -257,6 +272,8 @@ def plan(api: GitHub, event: dict) -> None:
         rehearsal = requires_release_rehearsal(pr_paths)
         storage = "scripts/rehearse_studio_postgres_major.py" in pr_paths
     output(root=root, studio=studio, mode=mode, rehearsal=rehearsal, storage=storage)
+    if baseline is not None:
+        output(baseline=baseline)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
         file.write(f"## Validation selection\n\n{reason}. Root: {root}; Studio: {studio}.\n")
 

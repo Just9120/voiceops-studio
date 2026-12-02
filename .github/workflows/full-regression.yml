@@ -1,0 +1,20 @@
+name: Full regression
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Full SHA of the current main commit'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  validation:
+    uses: ./.github/workflows/ci.yml
+    with:
+      full_regression_sha: ${{ inputs.sha }}
