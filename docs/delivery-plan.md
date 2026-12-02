@@ -15,6 +15,8 @@
 
 PR 1 подготовлен локально. Эталоны и runbooks синхронизированы. `Full regression` использует те же suites и проверяет ref, checkout и SHA текущего `main`. Ручная регрессия не создаёт evidence для Deploy. Селектор и триггеры проверены 91 целевым pytest, YAML и локальные вызовы workflows провалидированы, lightweight и whitespace checks прошли. Открыты проверка допуска LocalCI на точном test merge, обязательный GitHub CI, merge и post-merge readback.
 
+PR #372, исходный кандидат `6eaf8df`. LocalCI `5905c39434724debbc21f333402d5519` подтвердил семь применимых стадий. GitHub CI `46853616571` подтвердил сборку Studio и browser E2E. Job `143364464132` достиг общего таймаута после скачивания FFmpeg за 11 мин 16 с и 67% pytest. Таймаут job теперь 25 минут, у подготовки media tools отдельный лимит 14 минут, лимит pytest 300 с сохранён. Нужен новый `ci-required` на исправленном кандидате.
+
 ### Вёрстка Оформления, Telegram и Batch
 
 29 ноября 2026 года, поручение владельца по аннотациям и двум дефектам визуального прогона production `d7f6c44`. Одна Goal, один PR от `d7f6c44`, ветка `codex/studio-layout-polish`, worktree `voiceops-personal-studio-fixes`. Контур — фронтенд Studio.

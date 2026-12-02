@@ -65,7 +65,8 @@ jobs:
       runner: ${{ steps.runner.outputs.runner }}
     # The media suite uses FFmpeg from the runner's APT repositories.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Leave time for the media download, storage rehearsal and the bounded pytest step.
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:17
@@ -133,6 +134,7 @@ jobs:
         run: alembic -c apps/studio-api/alembic.ini upgrade head
 
       - name: Require real media tools for the existing root suite
+        timeout-minutes: 14
         run: |
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
             sudo apt-get update -qq
