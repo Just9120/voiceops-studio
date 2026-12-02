@@ -17,6 +17,12 @@ PR 1 подготовлен локально. Эталоны и runbooks син�
 
 PR #372, исходный кандидат `6eaf8df`. LocalCI `5905c39434724debbc21f333402d5519` подтвердил семь применимых стадий. GitHub CI `46853616571` подтвердил сборку Studio и browser E2E. Job `143364464132` достиг общего таймаута после скачивания FFmpeg за 11 мин 16 с и 67% pytest. Таймаут job теперь 25 минут, у подготовки media tools отдельный лимит 14 минут, лимит pytest 300 с сохранён. Нужен новый `ci-required` на исправленном кандидате.
 
+PR #372 поставлен в `e7f2676`. Исправленный exact PR CI `46856634737`, main CI `46857651150` и Deploy `46857800979` SUCCESS. Deploy штатно пропустил runtime-компоненты. LocalCI синхронизирован с main. Браузерная метка API-ключа GCP изменена на VoiceOps Studio — Web API с readback ID и restrictions. OAuth ожидает доступ к Branding и Clients под владельцем.
+
+PR 2 — `codex/voiceops-unification-runtime`, base `e7f2676106c053271212f6c088c50360c6aa0943`, worktree `.tmp/voiceops-unification-runtime`. Colab runtime pin `65d608eac4529a9e482b9b25c7941845364f7d22` должен остаться предком main после merge. До production merge требуются exact-head CI с репетицией переноса и согласованная пауза автоматического Deploy. Очистка после семи суток и приёмки backup требует отдельного допуска.
+
+PR 2 подготовлен. Кандидат меняет deployment namespace, явные persistent volumes, обёртки, canonical Colab entrypoints и SHA-256. На Windows прошли 406 целевых pytest, lightweight, Python syntax и diff checks. Репетиция PostgreSQL major и отдельная репетиция холодной копии PostgreSQL 19/Companion обязательны на Linux job этого PR. Production пока использует прежнюю схему развёртывания.
+
 ### Вёрстка Оформления, Telegram и Batch
 
 29 ноября 2026 года, поручение владельца по аннотациям и двум дефектам визуального прогона production `d7f6c44`. Одна Goal, один PR от `d7f6c44`, ветка `codex/studio-layout-polish`, worktree `voiceops-personal-studio-fixes`. Контур — фронтенд Studio.

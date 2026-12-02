@@ -63,7 +63,7 @@ def signed_release(tmp_path):
     wrapper = tmp_path / "wrapper"
     source = (ROOT / "deploy/studio/studio-migration-release-wrapper.sh").read_text()
     source = source.replace('PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"', f'PATH="{fake_bin}:$PATH"')
-    source = source.replace('DEPLOY_DIR="/opt/elevenlabs-studio"', f'DEPLOY_DIR="{repo}"')
+    source = source.replace('DEPLOY_DIR="/opt/voiceops-studio"', f'DEPLOY_DIR="{repo}"')
     source = source.replace('INSTALLED_PATH="/usr/local/sbin/studio-migration-release-wrapper"', f'INSTALLED_PATH="{wrapper}"')
     source = source.replace('SIGNING_DIRECTORY="/etc/studio-migration-release"', f'SIGNING_DIRECTORY="{trust}"')
     source = source.replace('/run/lock/studio-migration-release.lock', str(tmp_path / "release.lock"))

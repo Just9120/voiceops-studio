@@ -21,17 +21,17 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import elevenlabs_realtime as realtime
+import voiceops_realtime as realtime
 
 
 def test_realtime_runtime_is_standalone_from_batch_runtime() -> None:
-    source = (ROOT / "elevenlabs_realtime.py").read_text(encoding="utf-8")
-    assert "import elevenlabs_api" not in source
-    assert "from elevenlabs_api" not in source
+    source = (ROOT / "voiceops_realtime.py").read_text(encoding="utf-8")
+    assert "import voiceops_batch" not in source
+    assert "from voiceops_batch" not in source
 
 
 def test_realtime_notebook_is_thin_launcher_without_outputs() -> None:
-    nb_path = ROOT / "notebooks" / "elevenlabs_realtime_colab.ipynb"
+    nb_path = ROOT / "notebooks" / "voiceops_realtime_colab.ipynb"
     notebook = json.loads(nb_path.read_text(encoding="utf-8"))
     code = "\n".join(
         "".join(cell.get("source", []))
@@ -43,8 +43,8 @@ def test_realtime_notebook_is_thin_launcher_without_outputs() -> None:
     assert "raw.githubusercontent.com" in code
     assert "download_verified" in code
     assert "hashlib.sha256" in code
-    assert "elevenlabs_realtime.py" in code
-    assert "elevenlabs_api.py" not in code
+    assert "voiceops_realtime.py" in code
+    assert "voiceops_batch.py" not in code
     for cell in notebook.get("cells", []):
         assert cell.get("outputs", []) == []
         assert cell.get("execution_count") is None
@@ -313,7 +313,7 @@ def test_generated_shell_and_javascript_still_include_realtime_controls() -> Non
 
 
 def test_launch_path_displays_proxy_link_without_separate_javascript_display() -> None:
-    source = (ROOT / "elevenlabs_realtime.py").read_text(encoding="utf-8")
+    source = (ROOT / "voiceops_realtime.py").read_text(encoding="utf-8")
 
     assert "def launch_realtime_colab_proxy()" in source
     assert "from IPython.display import HTML, display" in source
@@ -795,7 +795,7 @@ def test_generated_proxy_realtime_javascript_passes_node_syntax_check(tmp_path: 
 
 
 def test_proxy_frontend_javascript_uses_deterministic_config_loader() -> None:
-    source = (ROOT / "elevenlabs_realtime.py").read_text(encoding="utf-8")
+    source = (ROOT / "voiceops_realtime.py").read_text(encoding="utf-8")
     function_source = source[
         source.index("def build_realtime_frontend_javascript") : source.index(
             "def build_realtime_frontend_html"
@@ -970,7 +970,7 @@ def test_error_message_mapping_has_russian_known_cases() -> None:
 
 
 def test_realtime_proxy_source_has_no_google_docs_drive_manifest_or_speaker_calls() -> None:
-    source = (ROOT / "elevenlabs_realtime.py").read_text(encoding="utf-8")
+    source = (ROOT / "voiceops_realtime.py").read_text(encoding="utf-8")
 
     disallowed_patterns = [
         r"build\(\s*['\"]drive['\"]",

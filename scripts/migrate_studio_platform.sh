@@ -4,7 +4,7 @@ set -euo pipefail
 PREFIX="[studio-platform-migration]"
 COMPOSE_FILE="deploy/studio/compose.platform.yml"
 ENV_FILE="deploy/studio/.env"
-API_IMAGE="elevenlabs-studio-api:local"
+API_IMAGE="voiceops-studio-api:local"
 
 fail() {
   printf '%s BLOCKED reason=%s\n' "$PREFIX" "$1" >&2

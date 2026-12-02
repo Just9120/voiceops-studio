@@ -48,7 +48,7 @@ def test_studio_ci_uses_exact_browser_and_content_addressed_image_caches() -> No
     assert "DOCKER_BUILD_RECORD_UPLOAD: 'false'" in STUDIO_CI
     assert STUDIO_CI.count("load: true") == 2
     for component in ("web", "api"):
-        assert f"tags: elevenlabs-studio-{component}:test" in STUDIO_CI
+        assert f"tags: voiceops-studio-{component}:test" in STUDIO_CI
         assert f"cache-from: type=gha,scope=studio-{component}" in STUDIO_CI
         assert (
             "cache-to: ${{ github.event_name != 'pull_request' && "

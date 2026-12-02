@@ -14,19 +14,19 @@ fail() { printf '[studio-platform-component-deploy] ERROR: %s\n' "$*" >&2; exit 
 case "$1" in
   web)
     SERVICE="studio-web"
-    IMAGE_REF="elevenlabs-studio-web:local"
+    IMAGE_REF="voiceops-studio-web:local"
     HEALTH_URL="http://127.0.0.1:8181/healthz"
     SUCCESS_MARKER="STUDIO_PLATFORM_WEB_DEPLOY_OK"
     ;;
   api)
     SERVICE="studio-api"
-    IMAGE_REF="elevenlabs-studio-api:local"
+    IMAGE_REF="voiceops-studio-api:local"
     HEALTH_URL="http://127.0.0.1:8182/api/readyz"
     SUCCESS_MARKER="STUDIO_PLATFORM_API_DEPLOY_OK"
     ;;
   worker)
     SERVICE="studio-worker"
-    IMAGE_REF="elevenlabs-studio-worker:local"
+    IMAGE_REF="voiceops-studio-worker:local"
     HEALTH_URL="docker-health"
     SUCCESS_MARKER="STUDIO_PLATFORM_WORKER_DEPLOY_OK"
     ;;
@@ -224,7 +224,7 @@ if [[ "$SERVICE" == "studio-worker" ]]; then
         fi
         previous_image="$(docker inspect --format '{{.Image}}' "$existing_worker" 2>/dev/null || true)"
         [[ -n "$previous_image" ]] || fail "STUDIO_WORKER_DEPLOY_BLOCKED reason=previous_worker_image_unavailable"
-        docker tag "$previous_image" elevenlabs-studio-worker:rollback-candidate || fail "STUDIO_WORKER_DEPLOY_BLOCKED reason=rollback_candidate_preserve_failed"
+        docker tag "$previous_image" voiceops-studio-worker:rollback-candidate || fail "STUDIO_WORKER_DEPLOY_BLOCKED reason=rollback_candidate_preserve_failed"
         ;;
       created)
         fail "STUDIO_WORKER_DEPLOY_BLOCKED reason=previous_worker_created_not_validated"
@@ -250,7 +250,7 @@ if [[ "$SERVICE" == "studio-api" ]]; then
 elif [[ "$SERVICE" == "studio-worker" ]]; then
   verify_database_revision_matches_new_image studio-worker no
   commit_sha="$(git rev-parse HEAD)"
-  docker tag "$IMAGE_REF" "elevenlabs-studio-worker:${commit_sha}" || fail "could not create commit-specific worker image tag"
+  docker tag "$IMAGE_REF" "voiceops-studio-worker:${commit_sha}" || fail "could not create commit-specific worker image tag"
 fi
 
 log "force-recreating only $SERVICE without dependencies"
@@ -260,7 +260,7 @@ if [[ "$SERVICE" == "studio-worker" ]]; then
   commit_sha="${commit_sha:-$(git rev-parse HEAD)}"
   running_cid="$(compose ps -q "$SERVICE")"
   running_image="$(docker inspect --format '{{.Image}}' "$running_cid")"
-  commit_image="$(docker image inspect --format '{{.Id}}' "elevenlabs-studio-worker:${commit_sha}")"
+  commit_image="$(docker image inspect --format '{{.Id}}' "voiceops-studio-worker:${commit_sha}")"
   [[ "$running_image" == "$commit_image" ]] || fail "running worker image does not match commit-specific image identity"
   log "worker commit=$commit_sha image=$running_image"
 fi

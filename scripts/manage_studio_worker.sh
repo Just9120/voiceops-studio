@@ -5,8 +5,8 @@ EXPECTED_DIR="${STUDIO_DEPLOY_DIR:-$(pwd)}"
 COMPOSE_FILE="deploy/studio/compose.platform.yml"
 ENV_FILE="deploy/studio/.env"
 WORKER_SERVICE="studio-worker"
-WORKER_LOCAL_TAG="elevenlabs-studio-worker:local"
-ROLLBACK_TAG="elevenlabs-studio-worker:rollback-candidate"
+WORKER_LOCAL_TAG="voiceops-studio-worker:local"
+ROLLBACK_TAG="voiceops-studio-worker:rollback-candidate"
 BUFFER_SECONDS="${STUDIO_WORKER_DRAIN_BUFFER_SECONDS:-60}"
 
 log() { printf '[studio-worker-ops] %s\n' "$*"; }
@@ -85,7 +85,7 @@ container_isolation_report() {
 commit_tag_name() {
   local head
   head="$(git rev-parse HEAD 2>/dev/null || true)"
-  [[ -n "$head" ]] && echo "elevenlabs-studio-worker:$head" || echo unavailable
+  [[ -n "$head" ]] && echo "voiceops-studio-worker:$head" || echo unavailable
 }
 
 drain_state_for() {

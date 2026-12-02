@@ -38,7 +38,7 @@ inspect_field() {
     *CapDrop*) echo '["ALL"]' ;;
     *CapAdd*) printf '%s\n' "$TEST_CAP_ADD" ;;
     *SecurityOpt*) echo '["no-new-privileges:true"]' ;;
-    *NetworkSettings.Networks*) echo 'elevenlabs-studio-platform_studio-worker-db,elevenlabs-studio-platform_studio-worker-egress,' ;;
+    *NetworkSettings.Networks*) echo 'voiceops-studio-platform_studio-worker-db,voiceops-studio-platform_studio-worker-egress,' ;;
     *) exit 99 ;;
   esac
 }

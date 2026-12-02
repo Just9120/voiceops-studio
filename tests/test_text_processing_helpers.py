@@ -29,7 +29,7 @@ from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CANONICAL_SOURCE = ROOT / "elevenlabs_api.py"
+CANONICAL_SOURCE = ROOT / "voiceops_batch.py"
 HELPER_NAMES = {
     "normalize_speaker_project_data",
     "create_speaker_project",

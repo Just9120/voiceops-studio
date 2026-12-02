@@ -101,5 +101,5 @@ jobs:
           }
           trap cleanup EXIT
           scp -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes scripts/studio_processing_preflight.sh "$DEPLOY_USER@$DEPLOY_HOST:$remote_script"
-          execute_command="chmod 700 -- $(shell_quote "$remote_script") && cd $(shell_quote /opt/elevenlabs-studio) && $(shell_quote "$remote_script") $(shell_quote /opt/elevenlabs-studio) $(shell_quote main) $(shell_quote Just9120/voiceops-studio) $(shell_quote "$EXPECTED_COMMIT")"
+          execute_command="chmod 700 -- $(shell_quote "$remote_script") && cd $(shell_quote /opt/voiceops-studio) && $(shell_quote "$remote_script") $(shell_quote /opt/voiceops-studio) $(shell_quote main) $(shell_quote Just9120/voiceops-studio) $(shell_quote "$EXPECTED_COMMIT")"
           ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "$execute_command"

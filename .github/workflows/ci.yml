@@ -147,6 +147,10 @@ jobs:
         if: needs.selection.outputs.storage == 'true'
         run: python scripts/rehearse_studio_postgres_major.py
 
+      - name: Rehearse Studio volume transfer
+        if: needs.selection.outputs.storage == 'true'
+        run: python scripts/rehearse_studio_volume_transfer.py
+
       - name: Run pytest
         # >2000 tests include repeated real PG migration/restore operations.
         # 180s cut off the suite before completion on the slower observed runner;

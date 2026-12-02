@@ -142,7 +142,7 @@ To qualify the candidate Batch Colab dependency lock, run the following from the
 python scripts/check_colab_dependency_install.py
 ```
 
-The check selects the matching `requirements-colab-linux-x64-py*.lock`, installs wheel packages by SHA-256 into a disposable venv and verifies its dependency graph. It constructs synthetic Drive, Docs and STT requests without authenticating or sending them. The Batch launcher uses the same installer for its isolated STT subprocess. Google SDK calls, Colab authentication, IPython and widgets use the packages provided by the notebook's kernel. Qualify those flows in a clean hosted Colab session separately. The legacy direct `elevenlabs_api.py` entry point keeps its existing setup.
+The check selects the matching `requirements-colab-linux-x64-py*.lock`, installs wheel packages by SHA-256 into a disposable venv and verifies its dependency graph. It constructs synthetic Drive, Docs and STT requests without authenticating or sending them. The Batch launcher uses the same installer for its isolated STT subprocess. Google SDK calls, Colab authentication, IPython and widgets use the packages provided by the notebook's kernel. Qualify those flows in a clean hosted Colab session separately. The legacy direct `voiceops_batch.py` entry point keeps its existing setup.
 
 After an intentional Python dependency change, regenerate both constraints with the pinned generator and review the complete diff before testing:
 
@@ -229,7 +229,7 @@ Failure, uncertainty, duplicate output, wrong folder, missing persisted output a
 
 ## Colab batch validation checklist
 
-- [ ] Launch `notebooks/elevenlabs_api_colab.ipynb` in Google Colab from the intended revision.
+- [ ] Launch `notebooks/voiceops_batch_colab.ipynb` in Google Colab from the intended revision.
 - [ ] Confirm required secrets are available without printing values.
 - [ ] Run only approved safe sources.
 - [ ] Confirm provider transcription, Google Docs delivery, manifest update/skip behavior, and analytics hygiene.

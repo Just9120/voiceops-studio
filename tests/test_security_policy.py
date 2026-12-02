@@ -37,7 +37,7 @@ def test_security_policy_routes_private_reports_and_authoritative_details() -> N
 def test_project_spec_owns_durable_colab_security_constraints() -> None:
     for marker in (
         "error.message",
-        "elevenlabs_api_",
+        "voiceops_batch_",
         "Parallel notebooks or tabs",
         "GITHUB_REF",
         "selected-folder workflow that defaults to dry-run",

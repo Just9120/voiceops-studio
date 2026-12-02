@@ -270,7 +270,11 @@ def plan(api: GitHub, event: dict) -> None:
             raise ValueError("release rehearsal base unavailable")
         pr_paths = git("diff", "--name-only", base, "HEAD").splitlines()
         rehearsal = requires_release_rehearsal(pr_paths)
-        storage = "scripts/rehearse_studio_postgres_major.py" in pr_paths
+        storage = bool({
+            "scripts/copy_studio_volume.sh",
+            "scripts/rehearse_studio_postgres_major.py",
+            "scripts/rehearse_studio_volume_transfer.py",
+        }.intersection(pr_paths))
     output(root=root, studio=studio, mode=mode, rehearsal=rehearsal, storage=storage)
     if baseline is not None:
         output(baseline=baseline)

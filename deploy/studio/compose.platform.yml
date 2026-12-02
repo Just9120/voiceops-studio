@@ -1,4 +1,4 @@
-name: elevenlabs-studio-platform
+name: voiceops-studio-platform
 services:
   studio-web:
     build:
@@ -7,7 +7,7 @@ services:
         STUDIO_RELEASE_VERSION: ${STUDIO_RELEASE_VERSION:-unknown}
         STUDIO_COMMIT_SHA: ${STUDIO_RELEASE_SHA:-unknown}
         STUDIO_COMPONENT: web
-    image: elevenlabs-studio-web:local
+    image: voiceops-studio-web:local
     restart: unless-stopped
     ports: ["127.0.0.1:8181:8080"]
     # Docker does not publish host ports for an internal-only container.
@@ -25,7 +25,7 @@ services:
         STUDIO_RELEASE_VERSION: ${STUDIO_RELEASE_VERSION:-unknown}
         STUDIO_COMMIT_SHA: ${STUDIO_RELEASE_SHA:-unknown}
         STUDIO_COMPONENT: api
-    image: elevenlabs-studio-api:local
+    image: voiceops-studio-api:local
     # The entrypoint copies host-owned 0600 secrets, then drops to UID/GID 10001.
     user: "0:0"
     restart: unless-stopped
@@ -194,7 +194,7 @@ services:
         STUDIO_RELEASE_VERSION: ${STUDIO_RELEASE_VERSION:-unknown}
         STUDIO_COMMIT_SHA: ${STUDIO_RELEASE_SHA:-unknown}
         STUDIO_COMPONENT: worker
-    image: elevenlabs-studio-worker:local
+    image: voiceops-studio-worker:local
     # The entrypoint copies host-owned 0600 secrets, then drops to UID/GID 10001.
     user: "0:0"
     command: ["python", "-m", "studio_api.worker"]
@@ -362,7 +362,7 @@ services:
     stop_grace_period: 86460s
   studio-migrator:
     profiles: [tools]
-    image: elevenlabs-studio-api:local
+    image: voiceops-studio-api:local
     user: "0:0"
     networks: [studio-api-db]
     environment:
@@ -446,9 +446,13 @@ secrets:
     file: ${STUDIO_JOB_TELEGRAM_CHAT_ID_FILE:-./optional-empty-secret}
 volumes:
   studio-companion-release:
-  studio-postgres-data:
+    external: true
+    name: voiceops-studio-companion-release
   studio-postgres-19-data:
+    external: true
+    name: voiceops-studio-postgres-19-data
   studio-audio-delivery:
+    name: voiceops-studio-audio-delivery
     driver: local
     driver_opts:
       type: tmpfs

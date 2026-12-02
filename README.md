@@ -7,7 +7,7 @@ VoiceOps Studio — PWA для подготовки аудио, транскри
 
 Personal Studio PWA работает и развивается. Яндекс Диск входит в согласованные требования; его текущие gaps зафиксированы в delivery-plan. Полные готовые обычные транскрипции не хранятся отдельной постоянной копией в Studio. Live сохраняет текст до ручной очистки, а незавершённая обычная транскрибация — до полного документа, отмены или явного закрытия ошибки; это recovery state. Готовое аудио скачивается или экспортируется через временную сборку из доступных исходников. Colab не получает новые PWA/commercial возможности автоматически.
 
-Единый бренд проекта и repository — **VoiceOps Studio**, canonical repository `Just9120/voiceops-studio`. ElevenLabs — provider, а не имя приложения. Файлы `elevenlabs_api.py` / `elevenlabs_realtime.py` сохраняют совместимые entrypoint names. Действующие database/volume/bucket names и deployment paths не меняются ради брендинга.
+Единый бренд проекта — **VoiceOps Studio**, canonical repository `Just9120/voiceops-studio`. Colab запускается через `voiceops_batch.py` и `voiceops_realtime.py`. Каталоги, Compose, образы и постоянные тома используют префикс `voiceops-studio`. ElevenLabs доступен как провайдер распознавания.
 
 Публичная информация Studio доступна без входа и API-запросов: [описание приложения](apps/studio/public/about.html), [обработка данных](apps/studio/public/privacy.html), [правила personal использования](apps/studio/public/terms.html). В развернутом Studio это `/about.html`, `/privacy.html`, `/terms.html`; страница входа и основная навигация содержат ссылки на них. Google Branding использует существующий canonical host и эти страницы после подтверждённой поставки.
 
@@ -17,7 +17,7 @@ Commercial production включён в durable product scope; его факти
 
 ## Stack и карта кода
 
-- Colab: `elevenlabs_api.py`, `elevenlabs_realtime.py`, thin launchers в `notebooks/`; generated protobuf сохраняет собственные entrypoints/upstream.
+- Colab: `voiceops_batch.py`, `voiceops_realtime.py`, thin launchers в `notebooks/`; generated protobuf сохраняет собственные entrypoints/upstream.
 - Studio: React 18 / TypeScript 5.6 / Vite 6 в `apps/studio`; Python/FastAPI, SQLAlchemy/Alembic и worker в `apps/studio-api`; PostgreSQL, Redis, FFmpeg; deployment files в `deploy/studio`, операции в `scripts`.
 - Windows-клиент Studio: `scripts/voiceops_companion.py`, протокол и обработка в `scripts/local_worker`, упаковка в `deploy/companion`. Клиент выполняет задания на компьютере владельца с Nemotron или Parakeet. Установщик, привязка и ручной запуск описаны в [runbook Windows-клиента](docs/runbooks/local-worker.md).
 - Пакеты: npm с `apps/studio/package-lock.json`; engines из `apps/studio/package.json`. Python CI 3.11, `requirements-dev.txt` + `constraints-dev.txt`, API requirements/constraints в `apps/studio-api`. Constraints фиксируют версии и не являются hash-integrity lock. Окружение и setup — [validation](docs/runbooks/validation.md).
@@ -56,7 +56,7 @@ git diff --check
 
 Для локального API нужны отдельные тестовые PostgreSQL/Redis, migrations и synthetic configuration. Подготовка окружения и запуск `uvicorn studio_api.main:app` описаны в [validation runbook](docs/runbooks/validation.md).
 
-Colab batch запускается вручную через `notebooks/elevenlabs_api_colab.ipynb`. Оба thin launchers закрепляют проверенный полный commit SHA и проверяют SHA-256 скачанных runtime файлов до install/exec. Обновление launcher требует review новой revision и одновременной смены `GITHUB_REF` и expected hashes; скачивание с подвижной ветки не используется. Он поддерживает Drive/local file intake, bounded local-folder intake, `ru`/`en`/auto language modes, speaker diarization, Google Docs output и duplicate-protection manifest; destructive manifest clear вынесен в dry-run-first flow с backup и точным подтверждением. Realtime Colab проверяется по отдельному runbook. Обычные проверки и поставка выполняются по [AGENTS](AGENTS.md), [validation](docs/runbooks/validation.md) и [Studio operations](docs/runbooks/studio-platform-ops.md).
+Colab batch запускается вручную через `notebooks/voiceops_batch_colab.ipynb`. Оба thin launchers закрепляют проверенный полный commit SHA и проверяют SHA-256 скачанных runtime файлов до install/exec. Обновление launcher требует review новой revision и одновременной смены `GITHUB_REF` и expected hashes; скачивание с подвижной ветки не используется. Он поддерживает Drive/local file intake, bounded local-folder intake, `ru`/`en`/auto language modes, speaker diarization, Google Docs output и duplicate-protection manifest; destructive manifest clear вынесен в dry-run-first flow с backup и точным подтверждением. Realtime Colab проверяется по отдельному runbook. Обычные проверки и поставка выполняются по [AGENTS](AGENTS.md), [validation](docs/runbooks/validation.md) и [Studio operations](docs/runbooks/studio-platform-ops.md).
 
 ## Canonical и operational документы
 

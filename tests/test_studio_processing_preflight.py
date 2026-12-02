@@ -811,11 +811,11 @@ if parts[:3] == ['rm', '-f', '--']:
     if parts[3] == remote and os.path.exists(storage): os.remove(storage)
     sys.exit(0)
 if {str(exec_fail)}: sys.exit(23)
-expected=['chmod','700','--',remote,'&&','cd','/opt/elevenlabs-studio','&&',remote,'/opt/elevenlabs-studio','main','Just9120/voiceops-studio',os.environ['EXPECTED_COMMIT']]
+expected=['chmod','700','--',remote,'&&','cd','/opt/voiceops-studio','&&',remote,'/opt/voiceops-studio','main','Just9120/voiceops-studio',os.environ['EXPECTED_COMMIT']]
 if parts != expected:
     with open(log, 'a', encoding='utf-8') as f: f.write('unexpected-parts '+repr(parts)+'\\n')
     sys.exit(24)
-subprocess.run([os.environ['PREFLIGHT_TRANSPORT_BASH'], storage, '/opt/elevenlabs-studio', 'main', 'Just9120/voiceops-studio', os.environ['EXPECTED_COMMIT']], check=True)
+subprocess.run([os.environ['PREFLIGHT_TRANSPORT_BASH'], storage, '/opt/voiceops-studio', 'main', 'Just9120/voiceops-studio', os.environ['EXPECTED_COMMIT']], check=True)
 sys.exit(0)
 ''',
     )
@@ -870,7 +870,7 @@ def test_workflow_ssh_transport_quotes_and_cleans_up_after_success(tmp_path: Pat
     assert proc.returncode == 0, proc.stderr + proc.stdout + "\n" + "\n".join(lines)
     assert any("mktemp /tmp/studio-processing-preflight.XXXXXX" in line for line in lines)
     assert any("scp-args" in line and "deployer@example.invalid:/tmp/studio-processing-preflight.Abc123" in line for line in lines)
-    assert any("remote-preflight-args /opt/elevenlabs-studio main Just9120/voiceops-studio " + SHA in line for line in lines)
+    assert any("remote-preflight-args /opt/voiceops-studio main Just9120/voiceops-studio " + SHA in line for line in lines)
     assert lines.count("cleanup-path /tmp/studio-processing-preflight.Abc123") == 1
     joined = "\n".join(lines)
     for forbidden in ["deploy_studio_platform_component.sh", "git fetch", "git pull", "docker compose", "compose build", "compose up", "compose restart", "alembic upgrade", "backup", "provider", "Google API", "job creation"]:
@@ -884,7 +884,7 @@ def test_workflow_cleanup_runs_after_upload_or_execution_failure(tmp_path: Path)
     proc, lines = run_workflow_transport(tmp_path / "exec", exec_fail=True)
     assert proc.returncode != 0
     assert lines.count("cleanup-path /tmp/studio-processing-preflight.Abc123") == 1
-    assert not any("cleanup-path /opt/elevenlabs-studio" in line or "cleanup-path /tmp" == line for line in lines)
+    assert not any("cleanup-path /opt/voiceops-studio" in line or "cleanup-path /tmp" == line for line in lines)
 
 
 def test_missing_worker_lease_heartbeat_setting_uses_safe_default(tmp_path: Path) -> None:
