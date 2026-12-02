@@ -266,7 +266,7 @@ def test_successful_api_deployment_orders_identity_before_health() -> None:
     assert proc.returncode == 0, proc.stderr + proc.stdout
     assert "STUDIO_PLATFORM_API_DEPLOY_OK" in proc.stdout
     assert "STUDIO_PLATFORM_WEB_DEPLOY_OK" not in proc.stdout
-    assert index_of(calls, "build studio-api") < index_of(calls, "docker image inspect --format {{.Id}} elevenlabs-studio-api:local")
+    assert index_of(calls, "build studio-api") < index_of(calls, "docker image inspect --format {{.Id}} voiceops-studio-api:local")
     assert not any("build studio-web" in line for line in calls)
     assert index_of(calls, "docker compose --env-file deploy/studio/.env -f deploy/studio/compose.platform.yml ps -q postgres") < index_of(calls, "compose-up-args -d --no-deps --force-recreate studio-api")
     assert index_of(calls, "studio-api alembic heads") < index_of(calls, "compose-up-args -d --no-deps --force-recreate studio-api")
@@ -366,7 +366,7 @@ def test_repository_local_git_auth_or_rewrite_config_blocks_before_fetch(
 
 def test_studio_ci_runs_protected_secret_bootstrap_smoke_after_image_build() -> None:
     workflow = (ROOT / ".github/workflows/studio-ci.yml").read_text(encoding="utf-8")
-    build = "tags: elevenlabs-studio-api:test"
+    build = "tags: voiceops-studio-api:test"
     metadata_marker = "Verify application metadata as non-root runtime"
     marker = "Verify protected secret bootstrap and non-root runtime"
 
@@ -488,7 +488,7 @@ def test_successful_worker_deployment_is_worker_only_and_manual_identity(tmp_pat
     assert "STUDIO_PLATFORM_WORKER_DEPLOY_OK" in proc.stdout
     assert any("build studio-worker" in line for line in calls)
     assert not any("build studio-web" in line or "build studio-api" in line for line in calls)
-    assert any("docker tag elevenlabs-studio-worker:local elevenlabs-studio-worker:" in line for line in calls)
+    assert any("docker tag voiceops-studio-worker:local voiceops-studio-worker:" in line for line in calls)
     assert any("compose-up-args -d --no-deps --force-recreate studio-worker" in line for line in calls)
     assert not any("compose-up-args" in line and ("postgres" in line or "redis" in line or "studio-api" in line or "studio-web" in line) for line in calls)
     assert_no_forbidden_mutation(calls)
@@ -753,9 +753,9 @@ elif [[ "$1" == inspect ]]; then
   fi
 elif [[ "$1 $2" == "image inspect" ]]; then
   [[ "$3" == --format ]] || exit 0
-  [[ "$5" == elevenlabs-studio-worker:local || "$5" == elevenlabs-studio-worker:* ]] && echo sha256:built || echo sha256:built
+  [[ "$5" == voiceops-studio-worker:local || "$5" == voiceops-studio-worker:* ]] && echo sha256:built || echo sha256:built
 elif [[ "$1" == tag ]]; then
-  [[ "$3" != elevenlabs-studio-api:local ]] || exit 98
+  [[ "$3" != voiceops-studio-api:local ]] || exit 98
   exit {tag_exit}
 else exit 52; fi
 """)
@@ -786,9 +786,9 @@ def test_worker_deploy_previous_state_safety_and_candidate_order(tmp_path: Path)
     assert not any("build studio-worker" in c or "docker tag" in c for c in calls)
     proc, calls = run_worker_deploy_state(tmp_path / "ok", worker_state="exited", worker_exit="0")
     assert proc.returncode == 0, proc.stderr + proc.stdout
-    assert index_of(calls, "docker inspect --format {{.Image}} worker-old") < index_of(calls, "docker tag sha256:old elevenlabs-studio-worker:rollback-candidate") < index_of(calls, "build studio-worker")
-    assert any("docker image inspect --format {{.Id}} elevenlabs-studio-worker:local" in c for c in calls)
-    assert "elevenlabs-studio-api:local" not in "\n".join(calls)
+    assert index_of(calls, "docker inspect --format {{.Image}} worker-old") < index_of(calls, "docker tag sha256:old voiceops-studio-worker:rollback-candidate") < index_of(calls, "build studio-worker")
+    assert any("docker image inspect --format {{.Id}} voiceops-studio-worker:local" in c for c in calls)
+    assert "voiceops-studio-api:local" not in "\n".join(calls)
     for code in ("137", "143", "1"):
         proc, calls = run_worker_deploy_state(tmp_path / f"bad{code}", worker_state="exited", worker_exit=code)
         assert proc.returncode != 0 and "previous_worker_exit_abnormal" in proc.stderr

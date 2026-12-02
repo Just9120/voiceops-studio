@@ -2,7 +2,7 @@
 
 ## 1. Статус
 
-Realtime Colab/proxy contour — experimental validation path for live browser audio capture + ElevenLabs realtime STT. Он отдельный от stable batch Colab workflow and does not replace `elevenlabs_api.py` or `notebooks/elevenlabs_api_colab.ipynb`.
+Realtime Colab/proxy contour — experimental validation path for live browser audio capture + ElevenLabs realtime STT. Он отдельный от stable batch Colab workflow and does not replace `voiceops_batch.py` or `notebooks/voiceops_batch_colab.ipynb`.
 
 Realtime Colab prototype status is experimental. It has no Google Docs output, no manifest mutation, uses a single-use realtime token boundary, and has limited Colab runtime evidence. The agent performs available checks; unavailable scenarios are recorded as validation limitations. The owner uses the product and reports encountered bugs, without a per-feature manual testing obligation.
 
@@ -99,8 +99,8 @@ If the browser prompt itself is cancelled or denied before WebSocket creation, t
 
 Use the available environment to check these scenarios and record results or limitations. This is an agent validation reference; the owner is not required to execute the checklist or submit a report.
 
-- [ ] Open `notebooks/elevenlabs_realtime_colab.ipynb` from `main` or selected commit SHA.
-- [ ] Confirm notebook fetches `elevenlabs_realtime.py` from the selected `GITHUB_REF`.
+- [ ] Open `notebooks/voiceops_realtime_colab.ipynb` from `main` or selected commit SHA.
+- [ ] Confirm notebook fetches `voiceops_realtime.py` from the selected `GITHUB_REF`.
 - [ ] Confirm `ELEVEN_API_KEY` loads without printing value; if absent, confirm `ELEVENLABS_API_KEY` works only as compatibility alias.
 - [ ] Confirm a single-use token is created without exposing token value.
 - [ ] Confirm launcher displays `Открыть realtime-страницу в новой вкладке`.

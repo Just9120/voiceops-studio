@@ -60,7 +60,7 @@ def main() -> None:
         "docker", "compose", "--env-file", str(ROOT / "deploy/studio/.env.example"),
         "-f", str(ROOT / "deploy/studio/compose.platform.yml"), "config", "--format", "json",
     ))
-    image = run("docker", "image", "inspect", "--format", "{{.Id}}", "elevenlabs-studio-web:test")
+    image = run("docker", "image", "inspect", "--format", "{{.Id}}", "voiceops-studio-web:test")
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", image):
         raise RuntimeError("CI-built web image identity unavailable")
     project = "studio-web-smoke-" + uuid.uuid4().hex[:12]

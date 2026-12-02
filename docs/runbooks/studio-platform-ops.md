@@ -6,13 +6,13 @@ This is the main Studio operations runbook. It covers platform bootstrap, runtim
 
 Перенесено из прежнего Project profile при внедрении правил 2026-09-07. Источники: `.github/workflows/*.yml`, `deploy/studio/compose.platform.yml`, repository scripts на origin/main `3e65322e12ba3d1ac2bc9f3ec7ecc412a6e3090b`; настройки доступа — snapshot 2026-09-06, branch/rulesets повторно 2026-09-07. Это описание действующих процедур, не authorization на privileged operations. Перед поставкой заново проверь settings/target и выбранную revision.
 
-CD используется для Studio; Colab не получает VPS deployment автоматически. Public entrypoint — `studio.cloud-nodes.net` (до cutover DOMAIN-STUDIO-20261017 работает прежний `studio.librechat.online`); SSH target identity определяется соответствующими secret references и known-hosts, не догадкой по публичному домену. Directory `/opt/elevenlabs-studio`, repository `Just9120/voiceops-studio`, branch `main`, Compose project `elevenlabs-studio-platform`, compose `deploy/studio/compose.platform.yml`. Config owner — оператор: target-host `deploy/studio/.env` и отдельные root/operator-owned secret files. Не печатай resolved config и не заменяй `.env` шаблоном.
+CD используется для Studio. Public entrypoint — `studio.cloud-nodes.net`. SSH target identity определяется соответствующими secret references и known-hosts. Directory `/opt/voiceops-studio`, repository `Just9120/voiceops-studio`, branch `main`, Compose project `voiceops-studio-platform`, compose `deploy/studio/compose.platform.yml`. Оператор управляет target-host `deploy/studio/.env` и отдельными root/operator-owned secret files. Не печатай resolved config и не заменяй `.env` шаблоном.
 
 Deployment units: `studio-web`, `studio-api`, `studio-worker`; отдельно один direct additive Alembic successor и allowlisted host security-header snippet. Обычный component CD не использует GitHub Environment. Migration/edge используют единственный Environment `studio-production-migration`, branch policy main, одного reviewer (Just9120), `prevent_self_review=false`. Admin bypass в свежем scoped ответе не перепроверен; не используй bypass. Dedicated forced-command SSH identities/known-hosts разделяют migration/edge boundaries.
 
 Concurrency: platform `studio-platform-production`, edge `studio-edge-production`, probe `studio-migration-environment-probe`; `cancel-in-progress: false`. Общий remote lock между всеми deployment lanes не подтверждён; найденный `flock` относится только к backup script. Перед пересекающимися operations проверь общий target/state и исключи конфликт; разные concurrency groups сами по себе его не исключают. Standard component workflow передаёт `EXPECTED_COMMIT=${{ github.sha }}` в bundle transport; проверяются 40-hex local HEAD, bundle checksum, exact fetched ref и resulting checkout. Target script получает bundle через `STUDIO_DEPLOY_FETCH_BUNDLE`, checkout обновляется `--ff-only`. Устаревший/расходящийся bundle не должен заменять более новый checkout: identity/fast-forward failure останавливает job. Migration/edge требуют exact current remote main SHA. Очередь не доказывает порядок версий: до dispatch/retry сверяй candidate с actual target/remote; intentional rollback — отдельная procedure. Standalone component entrypoint без bundle имеет иной fetch path и не является active workflow transport.
 
-Stateful surfaces: PostgreSQL persistent volume `studio-postgres-data`, Redis coordination, private external S3/R2 storage, Google Docs side effects вне DB transaction. DB owner — отдельная NOLOGIN role; migrator и API/worker runtime roles/secret files разделены. Класс ordinary component deploy — `NONE`; migration lane — `EXPLICITLY_GATED` (старое имя в runbooks/истории `MANUAL_GATED` означает ту же защищённую процедуру, не автоматизацию). `BACKWARD_COMPATIBLE_AUTOMATED` для production migrations сейчас не используется. Не ослабляй protection только потому, что migration additive.
+Stateful surfaces включают PostgreSQL volume `voiceops-studio-postgres-19-data`, Companion volume `voiceops-studio-companion-release`, Redis coordination, private external S3/R2 storage и Google Docs side effects вне DB transaction. DB owner — отдельная NOLOGIN role. Migrator и API/worker runtime roles/secret files разделены. Ordinary component deploy — `NONE`, migration lane — `EXPLICITLY_GATED`. Старые записи могут использовать имя `MANUAL_GATED` для той же процедуры. Не ослабляй protection только потому, что migration additive.
 
 Recovery по умолчанию — diagnosis и согласованный forward-fix. Автоматического application/data rollback нет; edge допускает только narrow exact snippet-backup restore. При failed identity/schema/health останови продвижение, сохрани Evidence, не делай blind retry. После применения migration сначала проверь реальное schema/API state; повтор run не является стандартным recovery.
 
@@ -54,7 +54,7 @@ Target-side build/recreate ограничен выбранным сервисо�
 
 Фактический результат восстанавливай из PR merge SHA и соответствующего run/job: target, artifact identity, UTC, terminal result и обязательные post-checks. Отдельные DEPLOY/LIVE поля в реестре и post-merge metadata commit не требуются. При восстановлении не запускай повторный deploy ради статуса; общий flow — [AGENTS](../../AGENTS.md), checks — [validation](validation.md).
 
-## Repository/product rename — VOICEOPS-REBRAND-20261023
+## Repository/product rename — VOICEOPS-REBRAND-20261023 (история)
 
 Canonical repository после согласованного rename — `Just9120/voiceops-studio`, immutable GitHub repository ID1212324255. Default branch остаётся `main`; protections, required `ci-required`, environment approvals и credential scopes сохраняются. GCP display name — VoiceOps Studio; project ID `braided-potion-499918-k4`, number476316429029 и existing OAuth clients не пересоздаются. Для восстановления источника имени сначала читать GitHub repository по immutable ID, а не создавать replacement repository по прежнему имени.
 
@@ -62,13 +62,26 @@ Canonical repository после согласованного rename — `Just912
 
 1. Подготовить/review изменения canonical CI repository identity, deployment remote validation, двух forced-command wrappers и Colab pinned launcher metadata. CI продолжает отвергать foreign/legacy identity, а не принимает произвольный repository из environment.
 2. При отсутствии конфликтующих runs переименовать тот же GitHub repository; readback должен сохранить ID1212324255, owner, branch и protections. Обновить local remote и выполнить PR validation уже с новым canonical name. Не использовать повторно прежнее имя для другого repository.
-3. После успешных PR gates, перед merge/automatic web CD сверить clean `/opt/elevenlabs-studio`, source HEAD и старый remote. Сохранить recovery metadata и изменить только remote на новый exact GitHub URL; branch/source/config/data не заменять. В этот краткий переход installed legacy migration/edge wrappers закрыты из-за remote mismatch; не запускать эти lanes до следующего шага.
+3. После успешных PR gates, перед merge/automatic web CD сверить clean `/opt/voiceops-studio`, source HEAD и старый remote. Сохранить recovery metadata и изменить только remote на новый exact GitHub URL; branch/source/config/data не заменять. В этот краткий переход installed legacy migration/edge wrappers закрыты из-за remote mismatch; не запускать эти lanes до следующего шага.
 4. После merge получить exact reviewed main. При свободных migration/edge locks сверить каждый installed wrapper с ожидаемым baseline; сделать root-only recovery copy. Единственное разрешённое различие source/installed wrapper в этой операции — новое `EXPECTED_REPOSITORY`. Проверить Bash syntax, установить exact reviewed bytes на прежний root-owned path с прежними permissions, подтвердить hash/owner/mode и remote. Не менять forced SSH commands, secrets, approval gates или логику release. Если фактический файл изменился независимо, остановить этот шаг и согласовать current state.
 5. Дождаться existing exact-main web CD; проверить build identity, health и три публичные HTML-страницы. API/worker/source storage/DB не требуют redeploy или migration из-за display name. При failed post-check остановить продвижение, восстановить exact previous remote/wrappers по сохранённым копиям, не откатывать данные.
 
-Stateful compatibility: directory `/opt/elevenlabs-studio`, Compose project `elevenlabs-studio-platform`, image/volume/database/bucket/secret-file identities, manifest filenames и Colab module entrypoints сохраняются. Их names — техническая совместимость, а не ошибочный пользовательский бренд. Historical records сохраняют исходное имя и revision; active docs/scripts используют canonical name.
+Исторический переход сохранял прежние серверные и Colab имена. Их переключение выполняется по процедуре ниже. Исторические records сохраняют исходное имя и revision.
 
 Google Branding values после web delivery: App name VoiceOps Studio; support/developer contact — согласованный owner email; authorized domain `cloud-nodes.net`; homepage `/about.html`, privacy `/privacy.html`, personal terms `/terms.html` на canonical host. Это реальные public static files без JavaScript/bootstrap auth. Владелец отдельно сохраняет actual requested scopes и меняет Publishing status; агент не утверждает OAuth publication/verification по одному GCP project display name. Personal use и Google brand/scope verification — отдельные условия, не commercial rollout.
+
+## VoiceOps Studio — переключение имён развёртывания
+
+После точного GitHub CI и изолированной репетиции выполни перенос в отдельное согласованное окно Contabo. Действующие схема Alembic, PostgreSQL/Redis images, публичный origin и provider contracts сохраняются.
+
+1. Подтверди target, exact revision и running source/image IDs. Сохрани readback текущих mounts, каталогов, прав, защищённых SSH-обёрток, переменных Deploy, nginx и источника CloudKeep. Проверь запас места, отдельную защищённую резервную копию и её восстановление. Сохрани текущий стек и config для отката.
+2. До merge в окне сохрани и приостанови `STUDIO_PLATFORM_CD_ENABLED`. Убедись, что нет активных Deploy, edge, migration и worker операций. Подготовь новый checkout из exact trusted revision. Перенеси `.env` и связанные файлы конфигурации и секретов с прежними owner/mode в `/opt/voiceops-studio-secrets` и `/etc/voiceops-studio`. Применяй только проверенные path substitutions. Сохрани known-hosts, SSH allowlists, identities, approvals и scopes.
+3. На локальном Docker daemon создай пустые `voiceops-studio-postgres-19-data` и `voiceops-studio-companion-release`. Сверь старые production mount names и новые имена по Compose. Проверь существующие loopback endpoints и заранее собери образы из проверенной ревизии.
+4. Заверши активные выдачи и обработку. Drain worker, останови Web/API для прекращения записей, выдержи 300 секунд для истечения Redis capabilities и останови Redis прежнего проекта. Исключи одновременный CloudKeep job. Сними финальную проверенную копию. Штатно останови PostgreSQL и подтверди `shut down` через `pg_controldata` на read-only mount закреплённым образом. Старые тома сохрани.
+5. Запусти `bash scripts/copy_studio_volume.sh SOURCE_VOLUME EMPTY_TARGET_VOLUME LOCAL_IMAGE_ID` отдельно для холодной базы и Companion. Helper проверяет пустой destination и отсутствие работающих потребителей. Исходник монтируется read-only в контейнере без сети. После неполной копии сохрани исходник и разберись с target до повтора. Временный audio tmpfs создаёт Compose.
+6. Подними Redis и PostgreSQL нового проекта, проверь mounts, image IDs, сохранённый system identifier, схему, роли и контрольные суммы. Сверь SHA-256 опубликованного Companion. До открытия записи выполни внутренний smoke. После запуска Web/API/worker подтверди фактические версии, health/readiness, вход и выдачу установщика. Владелец переключает CloudKeep при необходимости. Подтверди свежую копию и её изолированное восстановление.
+7. Восстанови исходное значение Deploy flag и проверь чтением. Подтверди, что штатный selector видит новые компоненты. До первой новой записи откат возвращает прежние config, wrappers, mounts, Compose, nginx и CloudKeep selection. После открытия записи сначала согласуй перенос новых записей. Старый кластер не должен принимать запись одновременно с новым.
+8. Через семь суток после успешного переключения проверь свежую восстановленную копию, Deploy и отсутствие активных потребителей прежнего origin. Удаляй только явно согласованные старые ресурсы с readback. Перед отключением старого nginx vhost проверь DNS, OAuth и общие TLS dependencies, затем выполни `nginx -t` и canonical health.
 
 ## State vocabulary
 
@@ -391,13 +404,13 @@ One-time setup must be completed in this order:
 
    ```bash
    sudo -u studio-deploy \
-     git -C /opt/elevenlabs-studio status --short
+     git -C /opt/voiceops-studio status --short
    sudo -u studio-deploy \
-     git -C /opt/elevenlabs-studio rev-parse HEAD
+     git -C /opt/voiceops-studio rev-parse HEAD
 
    sudo install \
      -o root -g root -m 0500 \
-     /opt/elevenlabs-studio/deploy/studio/studio-migration-release-wrapper.sh \
+     /opt/voiceops-studio/deploy/studio/studio-migration-release-wrapper.sh \
      /usr/local/sbin/studio-migration-release-wrapper
    ```
 
@@ -430,7 +443,7 @@ One-time setup must be completed in this order:
    restrict,command="/usr/local/sbin/studio-migration-release-wrapper" ssh-ed25519 <DEDICATED_MIGRATION_PUBLIC_KEY>
    ```
 
-6. Verify `/etc/elevenlabs-studio/backup.env`, its referenced restic/R2 files,
+6. Verify `/etc/voiceops-studio/backup.env`, its referenced restic/R2 files,
    and the primary plus maintenance OAuth secret files are root-owned regular
    files with mode `0400` or `0600`. Runtime `.env` must contain complete,
    distinct primary/maintenance OAuth configuration without multiline or
@@ -462,7 +475,7 @@ the reviewed exact-main wrapper before enabling the lane:
 ```bash
 sudo install \
   -o root -g root -m 0500 \
-  /opt/elevenlabs-studio/deploy/studio/studio-migration-release-wrapper.sh \
+  /opt/voiceops-studio/deploy/studio/studio-migration-release-wrapper.sh \
   /usr/local/sbin/studio-migration-release-wrapper
 ```
 
@@ -506,7 +519,7 @@ snapshot or mutation.
 ### Manual fallback
 
 ```bash
-cd /opt/elevenlabs-studio
+cd /opt/voiceops-studio
 
 STUDIO_BACKUP_TAG=pre-migration \
   scripts/backup_studio_postgres_r2.sh
@@ -518,7 +531,7 @@ The fallback migration command also requires the verified full snapshot ID,
 the exact current and target revisions, and the captured API image ID:
 
 ```bash
-STUDIO_DEPLOY_DIR=/opt/elevenlabs-studio \
+STUDIO_DEPLOY_DIR=/opt/voiceops-studio \
 STUDIO_PRE_MIGRATION_BACKUP_CONFIRMED=yes \
 STUDIO_PRE_MIGRATION_BACKUP_SNAPSHOT=__REQUIRED_64_HEX_SNAPSHOT_ID__ \
 STUDIO_EXPECTED_MIGRATION_FROM=__EXACT_CURRENT_PRODUCTION_REVISION__ \
@@ -594,7 +607,7 @@ application recovery. Existing R2 pre-migration snapshots remain in use.
 The following is the historical/reactivation procedure, not an instruction to
 enable the disabled timer during delivery. Reactivation needs an explicit owner
 decision. Host installation is an explicit operator step, not a consequence of component
-CD. From the verified current-main checkout at `/opt/elevenlabs-studio`, verify
+CD. From the verified current-main checkout at `/opt/voiceops-studio`, verify
 the two unit files with `systemd-analyze verify`, install them root-owned0644
 into `/etc/systemd/system`, run `systemctl daemon-reload` and
 `systemctl enable --now studio-postgres-backup.timer`. Read back enabled/active,
@@ -605,7 +618,7 @@ stop the timer and diagnose before retrying; never report enabled as backup
 success. Preserve the existing repository, credentials, snapshots and retention.
 
 Configure `STUDIO_ALERT_OWNER_USER_ID` in root0600 host
-`/etc/elevenlabs-studio/backup.env` to the verified active personal administrator.
+`/etc/voiceops-studio/backup.env` to the verified active personal administrator.
 `STUDIO_BACKUP_MONITOR_OWNER_USER_ID` remains a deprecated compatibility input;
 it no longer requires regular Studio snapshots. Backup credentials remain
 host-only. Studio retains reported success/failure audit events and alerts for
@@ -807,7 +820,7 @@ Preconditions and order:
    worker afterwards. No migration, key rotation or grant revocation is required.
 7. After new-origin health/auth/navigation, both Google connection states,
    folder selection and bounded upload checks, install the merged
-   [old-host redirect](../../deploy/studio/studio.librechat.online.redirect.conf).
+   old-host redirect из утверждённой исторической Git revision.
    It redirects safe page requests temporarily with302 and drops query strings;
    old API calls return410 instead of replaying mutations or cookies cross-origin.
    Old OAuth callbacks return to the new connection settings without forwarding
@@ -1024,7 +1037,7 @@ if credential validity is uncertain—do not diagnose by printing a token or by
 sending an uncontrolled production message.
 
 For host PostgreSQL backups, configure only the personal owner UUID as
-`STUDIO_ALERT_OWNER_USER_ID` in `/etc/elevenlabs-studio/backup.env`. The reviewed
+`STUDIO_ALERT_OWNER_USER_ID` in `/etc/voiceops-studio/backup.env`. The reviewed
 backup script asks the already-running API container to append one `success` or
 `failed` outcome after the backup attempt. Failure to record that secondary
 outcome is reported safely but never changes the original backup exit code. An
@@ -1078,7 +1091,7 @@ active admin identity and absence of another recovery operation first. Determine
 the exact existing owner UUID through a private read-only account lookup; never
 create another bootstrap account or put a password into shell args/env/history.
 
-From an interactive authorized root console in `/opt/elevenlabs-studio`:
+From an interactive authorized root console in `/opt/voiceops-studio`:
 
 ```bash
 docker --host unix:///var/run/docker.sock compose \
@@ -1449,8 +1462,8 @@ Readiness verifies PID 1 has the worker process shape, the runtime has exact UID
 ### Worker status
 
 ```bash
-cd /opt/elevenlabs-studio
-STUDIO_DEPLOY_DIR=/opt/elevenlabs-studio scripts/manage_studio_worker.sh status
+cd /opt/voiceops-studio
+STUDIO_DEPLOY_DIR=/opt/voiceops-studio scripts/manage_studio_worker.sh status
 ```
 
 The status command reports only safe container state, exit code, drain state, Docker health, running/stopped container image ID, current commit tag presence, commit tag image ID, identity match, rollback-candidate presence and effective Docker CPU/memory/swap/PID/read-only/capability/security/network values. `isolation_match=yes` requires the reviewed two-CPU, 4-GiB/no-swap, 256-PID, read-only-root, capability and two-network contract; any other effective state is `no`, not success. Any worker lifecycle operation, including status, drain, pause, resume, deploy, and rollback, blocks fail-closed with `STUDIO_WORKER_OP_BLOCKED reason=multiple_worker_containers` (or the deploy equivalent) if more than one `studio-worker` container is discovered; multiple containers are an invalid topology, not a supported mode. Only `container_state=exited` with `exit_code=0` is `drain_state=gracefully-drained`; non-zero exits, including `137` and `143`, are `abnormal-exit` and are not paused/drained. It prints `STUDIO_WORKER_STATUS_OK` when the read-only status check completes, even when the worker state itself requires operator review.
@@ -1468,8 +1481,8 @@ password files outside the checkout and set their paths in
 `deploy/studio/.env`:
 
 ```text
-STUDIO_API_POSTGRES_PASSWORD_FILE=/opt/elevenlabs-studio-secrets/studio_api_postgres_password
-STUDIO_MIGRATOR_POSTGRES_PASSWORD_FILE=/opt/elevenlabs-studio-secrets/studio_migrator_postgres_password
+STUDIO_API_POSTGRES_PASSWORD_FILE=/opt/voiceops-studio-secrets/studio_api_postgres_password
+STUDIO_MIGRATOR_POSTGRES_PASSWORD_FILE=/opt/voiceops-studio-secrets/studio_migrator_postgres_password
 ```
 
 Do not paste either value into `.env`, a command argument, Git, logs or a
@@ -1480,8 +1493,8 @@ only distinct nonempty root-owned regular files and sends password changes to
 `STUDIO_DATABASE_ROLES_OK`. Read-only verification is:
 
 ```bash
-cd /opt/elevenlabs-studio
-STUDIO_DEPLOY_DIR=/opt/elevenlabs-studio \
+cd /opt/voiceops-studio
+STUDIO_DEPLOY_DIR=/opt/voiceops-studio \
   scripts/configure_studio_database_roles.sh verify
 ```
 
@@ -1523,7 +1536,7 @@ operator may use the no-HTTP-route break-glass command after independently
 confirming the exact owner email:
 
 ```bash
-cd /opt/elevenlabs-studio
+cd /opt/voiceops-studio
 docker compose --env-file deploy/studio/.env \
   -f deploy/studio/compose.platform.yml \
   exec -T studio-api \
@@ -1547,9 +1560,9 @@ active factor or transaction failure blocks without a silent bypass.
 Before the first isolated worker deploy, stage a separate root-owned password file outside the checkout, set `STUDIO_WORKER_POSTGRES_PASSWORD_FILE` in `deploy/studio/.env`, and configure the three non-secret tariff fields shown in `.env.example`. Do not reuse the PostgreSQL bootstrap password. With the worker absent or gracefully drained and the trusted checkout clean, apply and verify the reviewed direct-grant role:
 
 ```bash
-cd /opt/elevenlabs-studio
-STUDIO_DEPLOY_DIR=/opt/elevenlabs-studio scripts/configure_studio_worker_db_role.sh apply
-STUDIO_DEPLOY_DIR=/opt/elevenlabs-studio scripts/configure_studio_worker_db_role.sh verify
+cd /opt/voiceops-studio
+STUDIO_DEPLOY_DIR=/opt/voiceops-studio scripts/configure_studio_worker_db_role.sh apply
+STUDIO_DEPLOY_DIR=/opt/voiceops-studio scripts/configure_studio_worker_db_role.sh verify
 ```
 
 The script reads the password only from the root-owned `0400`/`0600` file, sends it to `psql` over stdin and prints no credential. It revokes broad table/sequence access and any role memberships before granting the current worker allowlist; new tables receive no implicit worker access. `verify` is read-only. `disable` changes the role to `NOLOGIN` and is an explicit operator recovery action only after a safe worker drain; it is not a normal rollback step.
@@ -1600,18 +1613,18 @@ Workspace credit normalization supports the documented `credits_used` column and
 A worker deploy is manual-only and must be run only when the worker is absent or already drained/stopped, the dedicated role verifies successfully, the runtime secret/pricing configuration is complete, and the production schema exactly matches the new worker image:
 
 ```bash
-cd /opt/elevenlabs-studio
-STUDIO_DEPLOY_DIR=/opt/elevenlabs-studio scripts/deploy_studio_platform_component.sh worker
+cd /opt/voiceops-studio
+STUDIO_DEPLOY_DIR=/opt/voiceops-studio scripts/deploy_studio_platform_component.sh worker
 ```
 
-The deploy script fast-forwards the trusted branch, exports the exact fetched commit and validated release version as component build arguments, preserves a previous stopped `exit_code=0` worker image as `elevenlabs-studio-worker:rollback-candidate` before building, builds only `studio-worker`, verifies PostgreSQL health without requiring Redis, compares current database revision with the new worker image Alembic head, tags the new worker image with the current commit, recreates only `studio-worker` with `--no-deps`, verifies the exact running image identity, waits for process-incarnation-aware Docker readiness, and only then prints `STUDIO_PLATFORM_WORKER_DEPLOY_OK`. API and worker use separate local image tags: `elevenlabs-studio-api:local` and `elevenlabs-studio-worker:local`. Worker operations must not retag or overwrite the API local image. It does not run migrations, recreate API/web/PostgreSQL/Redis, drain an active worker, run a canary, or perform automatic rollback.
+The deploy script fast-forwards the trusted branch, exports the exact fetched commit and validated release version as component build arguments, preserves a previous stopped `exit_code=0` worker image as `voiceops-studio-worker:rollback-candidate` before building, builds only `studio-worker`, verifies PostgreSQL health without requiring Redis, compares current database revision with the new worker image Alembic head, tags the new worker image with the current commit, recreates only `studio-worker` with `--no-deps`, verifies the exact running image identity, waits for process-incarnation-aware Docker readiness, and only then prints `STUDIO_PLATFORM_WORKER_DEPLOY_OK`. API and worker use separate local image tags: `voiceops-studio-api:local` and `voiceops-studio-worker:local`. Worker operations must not retag or overwrite the API local image. It does not run migrations, recreate API/web/PostgreSQL/Redis, drain an active worker, run a canary, or perform automatic rollback.
 
 ### Worker drain and paused state
 
 ```bash
-cd /opt/elevenlabs-studio
-STUDIO_DEPLOY_DIR=/opt/elevenlabs-studio scripts/manage_studio_worker.sh drain
-STUDIO_DEPLOY_DIR=/opt/elevenlabs-studio scripts/manage_studio_worker.sh pause
+cd /opt/voiceops-studio
+STUDIO_DEPLOY_DIR=/opt/voiceops-studio scripts/manage_studio_worker.sh drain
+STUDIO_DEPLOY_DIR=/opt/voiceops-studio scripts/manage_studio_worker.sh pause
 ```
 
 Drain sends only SIGTERM (`docker kill --signal SIGTERM`) and observes `docker wait` for the actual configured `STUDIO_WORKER_LEASE_TTL_SECONDS` plus a safety buffer. The observation timeout terminates only the waiting CLI, never the worker. If the container is still running, drain is incomplete and deploy remains blocked: let the active operation finish, then repeat status/drain verification; do not force-kill or replay providers. Active background cleanup/delivery also finishes before process exit. Compose `stop_grace_period: 86460s` covers the maximum supported lease TTL (`86400` seconds) plus a 60-second safety buffer as a fallback, but normal operator updates must still use explicit `status → drain → deploy`; the large Compose grace is not a replacement for operator drain. After SIGTERM, the worker stop flag prevents new claims; the current synchronous iteration and any stage-scoped heartbeat stop/join path finish or fail normally before exit. Heartbeat renewal sessions use transaction-local database timeouts and bounded stop joins; the heartbeat thread is daemon as a final process-exit safety net if a driver/network operation ignores the database timeout. `pause` is an idempotent safe-drain wrapper. Paused means stopped/drained container, never `docker pause`, `SIGSTOP`, or a frozen active process. A graceful drain prints `STUDIO_WORKER_DRAINED`; pause also prints `STUDIO_WORKER_PAUSED`. Repeated drain/pause is safe only when the worker is absent or the single existing container is already `exited` with `exit_code=0`.
@@ -1621,8 +1634,8 @@ If Docker forced-kills the worker, the process exits `143`, another non-zero exi
 ### Worker resume
 
 ```bash
-cd /opt/elevenlabs-studio
-STUDIO_DEPLOY_DIR=/opt/elevenlabs-studio scripts/manage_studio_worker.sh resume
+cd /opt/voiceops-studio
+STUDIO_DEPLOY_DIR=/opt/voiceops-studio scripts/manage_studio_worker.sh resume
 ```
 
 Resume only starts an existing single `exited` worker container with `exit_code=0` after checking schema compatibility for that exact stopped image ID. Before `docker start`, it reads the Alembic head from the stopped container image, reads the current production database revision non-interactively through the Compose/API operational boundary, requires exactly one revision on each side, and requires an exact match; schema mismatch prints `STUDIO_WORKER_RESUME_BLOCKED reason=schema_mismatch` and does not start the container. It then verifies the same image identity becomes healthy. It refuses absent, running/restarting, created, dead/unknown, `137`, `143`, or any other non-zero previous exit. It does not build, pull, fast-forward code, retag images, run migrations/downgrades, or recreate API/web/PostgreSQL/Redis. If the container is absent, use the official worker deploy path instead.
@@ -1651,15 +1664,15 @@ Source merge does not deploy the worker. A successful worker deploy does not by 
 Rollback is an explicit worker-only operator action and requires the worker to be drained/stopped first:
 
 ```bash
-cd /opt/elevenlabs-studio
-STUDIO_DEPLOY_DIR=/opt/elevenlabs-studio scripts/manage_studio_worker.sh rollback
+cd /opt/voiceops-studio
+STUDIO_DEPLOY_DIR=/opt/voiceops-studio scripts/manage_studio_worker.sh rollback
 ```
 
-Rollback requires the current worker to be absent or `exited` with `exit_code=0`. It requires `elevenlabs-studio-worker:rollback-candidate`, verifies image identity, reads Alembic head directly from the rollback candidate image, compares it with the current database revision, and refuses schema mismatch before changing the worker local tag. It performs no downgrade, does not touch `elevenlabs-studio-api:local`, recreates only `studio-worker`, waits for health, verifies the running rollback image, and prints `STUDIO_WORKER_ROLLBACK_OK`. Automatic rollback is prohibited.
+Rollback requires the current worker to be absent or `exited` with `exit_code=0`. It requires `voiceops-studio-worker:rollback-candidate`, verifies image identity, reads Alembic head directly from the rollback candidate image, compares it with the current database revision, and refuses schema mismatch before changing the worker local tag. It performs no downgrade, does not touch `voiceops-studio-api:local`, recreates only `studio-worker`, waits for health, verifies the running rollback image, and prints `STUDIO_WORKER_ROLLBACK_OK`. Automatic rollback is prohibited.
 
 ### Image/commit identity evidence
 
-Safe evidence may include the intended repository commit SHA, the commit-specific worker tag `elevenlabs-studio-worker:<commit>`, whether that tag exists, the commit tag image ID, the running/stopped container image ID, explicit `identity_match=yes|no|unknown`, and rollback candidate presence. Do not print `.env`, secret-file contents, provider payloads, Google payloads, transcript bodies, document IDs, source names, or job/output records.
+Safe evidence may include the intended repository commit SHA, the commit-specific worker tag `voiceops-studio-worker:<commit>`, whether that tag exists, the commit tag image ID, the running/stopped container image ID, explicit `identity_match=yes|no|unknown`, and rollback candidate presence. Do not print `.env`, secret-file contents, provider payloads, Google payloads, transcript bodies, document IDs, source names, or job/output records.
 
 ### Manual-only workflow dispatch
 

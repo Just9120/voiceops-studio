@@ -82,15 +82,15 @@ elif [[ "$1" == inspect ]]; then
   elif [[ "$fmt" == *HostConfig.CapDrop* ]]; then echo '["ALL"]'
   elif [[ "$fmt" == *HostConfig.CapAdd* ]]; then echo '["CHOWN","SETGID","SETUID"]'
   elif [[ "$fmt" == *HostConfig.SecurityOpt* ]]; then echo '["no-new-privileges:true"]'
-  elif [[ "$fmt" == *NetworkSettings.Networks* ]]; then echo 'elevenlabs-studio-platform_studio-worker-db,elevenlabs-studio-platform_studio-worker-egress,'
+  elif [[ "$fmt" == *NetworkSettings.Networks* ]]; then echo 'voiceops-studio-platform_studio-worker-db,voiceops-studio-platform_studio-worker-egress,'
   else echo "$image"; fi
 elif [[ "$1 $2" == "image inspect" ]]; then
   target="${{@: -1}}"
-  if [[ "$target" == elevenlabs-studio-worker:rollback-candidate ]]; then [[ {rollback!r} == present ]] || exit 1; [[ "$*" == *--format* ]] && echo {rollback_image!r}; exit 0; fi
-  if [[ "$target" == elevenlabs-studio-worker:{SHA} ]]; then [[ {commit_tag!r} == present ]] || exit 1; [[ "$*" == *--format* ]] && echo {commit_image!r}; exit 0; fi
+  if [[ "$target" == voiceops-studio-worker:rollback-candidate ]]; then [[ {rollback!r} == present ]] || exit 1; [[ "$*" == *--format* ]] && echo {rollback_image!r}; exit 0; fi
+  if [[ "$target" == voiceops-studio-worker:{SHA} ]]; then [[ {commit_tag!r} == present ]] || exit 1; [[ "$*" == *--format* ]] && echo {commit_image!r}; exit 0; fi
   exit 1
 elif [[ "$1" == run ]]; then
-  if [[ "$*" == *elevenlabs-studio-worker:rollback-candidate* ]]; then printf '%s\n' {rollback_head!r}; else printf '%s\n' {stopped_head!r}; fi
+  if [[ "$*" == *voiceops-studio-worker:rollback-candidate* ]]; then printf '%s\n' {rollback_head!r}; else printf '%s\n' {stopped_head!r}; fi
 elif [[ "${{1:-}} ${{2:-}} ${{3:-}}" == "kill --signal SIGTERM" ]]; then
   printf {stop_state!r} > {str(state_file)!r}; printf {stop_exit!r} > {str(exit_file)!r}
 elif [[ "$1" == wait ]]; then
@@ -100,7 +100,7 @@ elif [[ "$1" == wait ]]; then
 elif [[ "$1" == start ]]; then
   printf running > {str(state_file)!r}
 elif [[ "$1" == tag ]]; then
-  [[ "$3" != elevenlabs-studio-api:local ]] || exit 10
+  [[ "$3" != voiceops-studio-api:local ]] || exit 10
 else exit 8; fi
 """)
     env_file = ROOT / "deploy/studio/.env"; created = not env_file.exists()
@@ -116,7 +116,7 @@ else exit 8; fi
 def assert_no_forbidden(calls: list[str]) -> None:
     joined = "\n".join(calls)
     assert " compose down" not in joined and " pause" not in joined and "prune" not in joined
-    assert "elevenlabs-studio-api:local" not in joined
+    assert "voiceops-studio-api:local" not in joined
 
 
 def assert_no_runtime_mutation(calls: list[str]) -> None:
@@ -206,7 +206,7 @@ def test_resume_schema_gate_uses_exact_stopped_image_before_start(tmp_path: Path
     assert proc.returncode == 0, proc.stderr + proc.stdout
     assert "STUDIO_WORKER_RESUMED" in proc.stdout
     assert any("docker run --rm --entrypoint alembic sha256:worker-old heads" in c for c in calls)
-    assert not any("elevenlabs-studio-worker:local heads" in c for c in calls)
+    assert not any("voiceops-studio-worker:local heads" in c for c in calls)
     assert any("docker start cid" in c for c in calls)
     assert_no_forbidden(calls)
     for name, stopped, current in [("mismatch", "new", "old"), ("missinghead", "", "abc"), ("multihead", "abc\ndef", "abc"), ("missingcurrent", "abc", ""), ("multicurrent", "abc", "abc\ndef")]:
@@ -235,9 +235,9 @@ def test_rollback_schema_order_and_api_tag_isolation(tmp_path: Path) -> None:
     assert_no_runtime_mutation(calls)
     proc, calls = run_cmd(tmp_path / "mismatch", "rollback", state="exited", exit_code="0", rollback_head="new", current_revision="old")
     assert proc.returncode != 0 and "schema mismatch" in proc.stderr
-    assert any("docker run --rm --entrypoint alembic elevenlabs-studio-worker:rollback-candidate heads" in c for c in calls)
+    assert any("docker run --rm --entrypoint alembic voiceops-studio-worker:rollback-candidate heads" in c for c in calls)
     assert not any("docker tag" in c or " compose.platform.yml up" in c for c in calls)
     proc, calls = run_cmd(tmp_path / "ok", "rollback", state="exited", exit_code="0")
     assert proc.returncode == 0 and "STUDIO_WORKER_ROLLBACK_OK" in proc.stdout
-    assert any("docker tag elevenlabs-studio-worker:rollback-candidate elevenlabs-studio-worker:local" in c for c in calls)
+    assert any("docker tag voiceops-studio-worker:rollback-candidate voiceops-studio-worker:local" in c for c in calls)
     assert_no_forbidden(calls)

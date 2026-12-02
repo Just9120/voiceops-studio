@@ -9,7 +9,7 @@ docker_local() {
 
 running_id() {
   docker_local ps -q --no-trunc \
-    --filter label=com.docker.compose.project=elevenlabs-studio-platform \
+    --filter label=com.docker.compose.project=voiceops-studio-platform \
     --filter "label=com.docker.compose.service=studio-$1"
 }
 

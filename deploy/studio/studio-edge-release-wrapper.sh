@@ -6,7 +6,7 @@ PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
 
 PREFIX="[studio-edge-release-wrapper]"
-DEPLOY_DIR="/opt/elevenlabs-studio"
+DEPLOY_DIR="/opt/voiceops-studio"
 REPO_USER="studio-deploy"
 EXPECTED_BRANCH="main"
 EXPECTED_REPOSITORY="Just9120/voiceops-studio"

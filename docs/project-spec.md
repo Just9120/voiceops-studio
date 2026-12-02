@@ -8,7 +8,9 @@ VoiceOps Studio — PWA подготовки аудио, обычной тран
 
 Решение владельца25Oct2026 `OWNER-PERSONAL-INTEGRATIONS-20261025`: automatic voice identity исключена окончательно; обычная diarization и ручные имена сохраняются. Task notifications — только Telegram, Web Push/email исключены. Personal access/security mail F66 остаётся DEFER, восстановление — через защищённую VPS-процедуру и TOTP recovery codes. Регулярные backups и freshness/target monitoring принадлежат Cloudkeep; Studio сохраняет фактические protected pre-migration backup outcomes. Выбран полный personal Яндекс Диск; commercial и F62 остаются вне этой Goal.
 
-Canonical требования и атомарные AC — здесь и в индексируемых spec; состояния, Evidence, findings и checkpoint — только [delivery-plan](delivery-plan.md). Workflow/полномочия — [AGENTS](../AGENTS.md). Запись requirement/finding не разрешает исполнение.
+Решение владельца 02Dec2026 `VOICEOPS-UNIFICATION` расширяет BRAND-01/03/04 на имена Colab, каталоги, Compose и Docker-тома. Переход между томами того же PostgreSQL сохраняет данные и идентичность кластера. База `studio`, роли, бакеты, публичный origin и Google project/client IDs остаются действующими. Порядок резервирования, переключения и очистки описывает [процедура эксплуатации](runbooks/studio-platform-ops.md#voiceops-studio--переключение-имён-развёртывания).
+
+Canonical требования и атомарные AC — здесь и в индексируемых spec. Состояния, Evidence, findings и checkpoint — в [delivery-plan](delivery-plan.md). Workflow и полномочия — в [AGENTS](../AGENTS.md). Запись требования или finding сама не разрешает исполнение.
 
 ## Источники и решения
 
@@ -73,7 +75,7 @@ READY требует исполняемого кода и подходящих �
 ### Colab
 
 - Provider failures показывают только safe scalar diagnostics: provider, status, endpoint без query и `detail`, `message`, `code`, `type`, `error.message`, `error.type`, `error.code`.
-- Temporary cleanup ограничен TTL и prefix `elevenlabs_api_`; произвольные пользовательские файлы не удаляются.
+- Temporary cleanup ограничен TTL и prefix `voiceops_batch_`; произвольные пользовательские файлы не удаляются.
 - Parallel notebooks or tabs не являются поддерживаемой concurrency model manifest.
 - Launcher исполняет repository code из `GITHUB_REF`; для production предпочтителен reviewed commit SHA.
 - Existing-doc normalization остаётся selected-folder workflow that defaults to dry-run и разделяет selected-folder scan counters от apply-impact counters.

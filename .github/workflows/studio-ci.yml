@@ -47,7 +47,7 @@ jobs:
         with:
           context: apps/studio
           load: true
-          tags: elevenlabs-studio-web:test
+          tags: voiceops-studio-web:test
           cache-from: type=gha,scope=studio-web
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=studio-web' || '' }}
           provenance: false
@@ -69,7 +69,7 @@ jobs:
         with:
           context: apps/studio-api
           load: true
-          tags: elevenlabs-studio-api:test
+          tags: voiceops-studio-api:test
           cache-from: type=gha,scope=studio-api
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=studio-api' || '' }}
           provenance: false
@@ -83,7 +83,7 @@ jobs:
             --security-opt no-new-privileges \
             --pids-limit 32 \
             --entrypoint python \
-            elevenlabs-studio-api:test \
+            voiceops-studio-api:test \
             -c '
           from alembic.config import Config
           from alembic.script import ScriptDirectory
@@ -104,7 +104,7 @@ jobs:
             --pids-limit 32 \
             --user 0:0 \
             --entrypoint sleep \
-            elevenlabs-studio-api:test 60)"
+            voiceops-studio-api:test 60)"
           [[ "$task_probe_container" =~ ^[0-9a-f]{64}$ ]]
           trap 'docker rm --force "$task_probe_container" >/dev/null' EXIT
           task_probe_head="$(docker exec \
@@ -127,7 +127,7 @@ jobs:
           if sudo -u nobody test -f "$task_probe_dir/password"; then
             echo 'fixture is not root-only'; exit 1
           fi
-          task_probe_image="$(docker image inspect --format '{{.Id}}' elevenlabs-studio-api:test)"
+          task_probe_image="$(docker image inspect --format '{{.Id}}' voiceops-studio-api:test)"
           [[ "$task_probe_image" =~ ^sha256:[0-9a-f]{64}$ ]]
           task_probe() {
             docker run --rm --pull never --network none --read-only --user 0:0 \
@@ -156,14 +156,14 @@ jobs:
           secret_file="$tmp/postgres_password"
           printf 'synthetic-ci-secret' > "$secret_file"
           chmod 600 "$secret_file"
-          test "$(docker image inspect --format '{{.Config.User}}' elevenlabs-studio-api:test)" = "10001:10001"
+          test "$(docker image inspect --format '{{.Config.User}}' voiceops-studio-api:test)" = "10001:10001"
           docker run --rm \
             --user 0:0 \
             --mount "type=bind,src=$secret_file,dst=/run/secrets/studio_postgres_password,readonly" \
             --tmpfs /run/studio-runtime-secrets:rw,noexec,nosuid,size=1m,mode=0711,uid=0,gid=0 \
             --env STUDIO_CONTAINER_SECRET_BOOTSTRAP=required \
             --env STUDIO_POSTGRES_PASSWORD_FILE=/run/studio-runtime-secrets/studio_postgres_password \
-            elevenlabs-studio-api:test \
+            voiceops-studio-api:test \
             python -c '
           import os
           import stat

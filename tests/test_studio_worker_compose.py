@@ -22,8 +22,8 @@ def test_studio_worker_compose_contract():
     assert "context: ../../apps/studio-api" in worker and "context: ../../apps/studio-api" in api
     assert "STUDIO_COMPONENT: worker" in worker and "STUDIO_COMPONENT: api" in api
     assert "STUDIO_COMMIT_SHA: ${STUDIO_RELEASE_SHA:-unknown}" in worker
-    assert "image: elevenlabs-studio-api:local" in api
-    assert "image: elevenlabs-studio-worker:local" in worker
+    assert "image: voiceops-studio-api:local" in api
+    assert "image: voiceops-studio-worker:local" in worker
     assert 'command: ["python", "-m", "studio_api.worker"]' in worker
     assert "restart: unless-stopped" in worker
     assert "ports:" not in worker and "healthcheck:" in worker
@@ -74,7 +74,19 @@ def test_studio_worker_compose_contract():
             assert key in service
         assert "studio_alert_telegram_bot_token" in service
         assert "studio_alert_telegram_chat_id" in service
-    assert text.rsplit("volumes:", 1)[1].count("studio-postgres-data:") == 1
+
+
+def test_production_storage_requires_explicit_persistent_volumes():
+    compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
+    assert compose["name"] == "voiceops-studio-platform"
+    volumes = compose["volumes"]
+    for logical_name in ("studio-postgres-19-data", "studio-companion-release"):
+        assert volumes[logical_name] == {
+            "external": True, "name": logical_name.replace("studio-", "voiceops-studio-", 1)
+        }
+    assert "studio-postgres-data" not in volumes
+    assert volumes["studio-audio-delivery"]["name"] == "voiceops-studio-audio-delivery"
+    assert volumes["studio-audio-delivery"]["driver_opts"]["type"] == "tmpfs"
 
 
 def test_worker_has_explicit_resource_and_process_isolation():

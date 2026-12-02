@@ -13,10 +13,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTEBOOK_PATH = ROOT / "notebooks" / "elevenlabs_api_colab.ipynb"
-REALTIME_NOTEBOOK_PATH = ROOT / "notebooks" / "elevenlabs_realtime_colab.ipynb"
-CANONICAL_PY = ROOT / "elevenlabs_api.py"
-REALTIME_PY = ROOT / "elevenlabs_realtime.py"
+NOTEBOOK_PATH = ROOT / "notebooks" / "voiceops_batch_colab.ipynb"
+REALTIME_NOTEBOOK_PATH = ROOT / "notebooks" / "voiceops_realtime_colab.ipynb"
+CANONICAL_PY = ROOT / "voiceops_batch.py"
+REALTIME_PY = ROOT / "voiceops_realtime.py"
 
 
 class CheckError(RuntimeError):
@@ -78,6 +78,14 @@ def check_colab_release_refs() -> None:
             fail(f"{path.name} release {refs[0]} is outside the checked-out branch history.")
         if path == NOTEBOOK_PATH:
             check_batch_artifact_hashes(git, refs[0], source)
+        else:
+            digests = re.findall(
+                r'^download_verified\(SRC_URL, src_path, ["\']([a-f0-9]{64})["\']\)',
+                source, re.MULTILINE,
+            )
+            if len(digests) != 1:
+                fail("Realtime Colab launcher must pin one runtime digest.")
+            check_pinned_artifact(git, refs[0], REALTIME_PY.name, digests[0])
     print("[ci-checks] Colab release ancestry checks passed.")
 
 
@@ -98,16 +106,20 @@ def check_batch_artifact_hashes(git: str, revision: str, source: str) -> None:
     for artifact, digest in manifest.items():
         if not isinstance(artifact, str) or not isinstance(digest, str):
             fail("Batch Colab artifact names and digests must be strings.")
-        result = subprocess.run(
-            [git, "show", f"{revision}:{artifact}"], cwd=ROOT, capture_output=True,
-        )
-        if result.returncode or hashlib.sha256(result.stdout).hexdigest() != digest:
-            fail(f"Batch Colab artifact {artifact} does not match the reviewed release digest.")
+        check_pinned_artifact(git, revision, artifact, digest)
+
+
+def check_pinned_artifact(git: str, revision: str, artifact: str, digest: str) -> None:
+    result = subprocess.run(
+        [git, "show", f"{revision}:{artifact}"], cwd=ROOT, capture_output=True,
+    )
+    if result.returncode or hashlib.sha256(result.stdout).hexdigest() != digest:
+        fail(f"Colab artifact {artifact} does not match the reviewed release digest.")
 
 
 def check_launcher_notebook() -> None:
     if not NOTEBOOK_PATH.exists():
-        fail("Required launcher notebook missing: notebooks/elevenlabs_api_colab.ipynb")
+        fail("Required launcher notebook missing: notebooks/voiceops_batch_colab.ipynb")
 
     nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
     source_text = "\n".join(
@@ -153,7 +165,7 @@ def check_launcher_notebook() -> None:
 
 def check_realtime_launcher_notebook() -> None:
     if not REALTIME_NOTEBOOK_PATH.exists():
-        fail("Required realtime launcher notebook missing: notebooks/elevenlabs_realtime_colab.ipynb")
+        fail("Required realtime launcher notebook missing: notebooks/voiceops_realtime_colab.ipynb")
 
     nb = json.loads(REALTIME_NOTEBOOK_PATH.read_text(encoding="utf-8"))
     source_text = "\n".join(
@@ -173,7 +185,7 @@ def check_realtime_launcher_notebook() -> None:
         "urllib.request.urlopen",
         "download_verified",
         "hashlib.sha256",
-        "elevenlabs_realtime.py",
+        "voiceops_realtime.py",
         "exec(compile",
     ]
     for marker in required_markers:
@@ -181,7 +193,7 @@ def check_realtime_launcher_notebook() -> None:
             fail(f"Realtime launcher notebook missing expected thin-launcher marker: {marker}")
 
     disallowed_markers = [
-        "elevenlabs_api.py",
+        "voiceops_batch.py",
         "build(\"drive\", \"v3\"",
         "manifest",
         "speaker_projects",
@@ -195,11 +207,11 @@ def check_realtime_launcher_notebook() -> None:
 
 def check_realtime_runtime_boundaries() -> None:
     if not REALTIME_PY.exists():
-        fail("Required realtime runtime missing: elevenlabs_realtime.py")
+        fail("Required realtime runtime missing: voiceops_realtime.py")
     text = REALTIME_PY.read_text(encoding="utf-8")
     disallowed_patterns = [
-        r"import\s+elevenlabs_api",
-        r"from\s+elevenlabs_api\s+import",
+        r"import\s+voiceops_batch",
+        r"from\s+voiceops_batch\s+import",
         r"build\(\s*['\"]drive['\"]\s*,\s*['\"]v3['\"]",
         r"build\(\s*['\"]docs['\"]\s*,\s*['\"]v1['\"]",
     ]

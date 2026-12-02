@@ -183,7 +183,7 @@ def test_relay_rejects_replay_before_websocket_accept_and_provider_call(monkeypa
 def test_colab_html_widgets_render_external_labels_as_text():
     import ast
     from html import escape
-    source = (ROOT / "elevenlabs_api.py").read_text(encoding="utf-8")
+    source = (ROOT / "voiceops_batch.py").read_text(encoding="utf-8")
     module = ast.parse("\n".join(line for line in source.splitlines() if not line.lstrip().startswith("!")))
     selected = [node for node in module.body if isinstance(node, ast.FunctionDef) and node.name in {
         "set_progress", "refresh_folder_picker", "refresh_source_picker", "format_drive_multi_summary_html"}]

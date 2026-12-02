@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 PREFIX="[studio-platform-bundle-transport]"
-DEPLOY_DIR="/opt/elevenlabs-studio"
+DEPLOY_DIR="/opt/voiceops-studio"
 LOCAL_BUNDLE=""
 REMOTE_BUNDLE=""
 
@@ -87,7 +87,7 @@ COMPONENT="$5"
 EXPECTED_BRANCH="main"
 DEPLOY_SCRIPT="scripts/deploy_studio_platform_component.sh"
 
-[[ "$DEPLOY_DIR" == "/opt/elevenlabs-studio" ]]
+[[ "$DEPLOY_DIR" == "/opt/voiceops-studio" ]]
 [[ "$BUNDLE_FILE" =~ ^/tmp/studio-deploy-bundle\.[A-Za-z0-9]+$ ]]
 [[ -f "$BUNDLE_FILE" && ! -L "$BUNDLE_FILE" && -O "$BUNDLE_FILE" ]]
 [[ "$(stat -c %a -- "$BUNDLE_FILE")" == "600" ]]

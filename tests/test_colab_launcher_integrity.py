@@ -13,7 +13,7 @@ import urllib.request
 import pytest
 
 
-@pytest.mark.parametrize("name", ["elevenlabs_api_colab", "elevenlabs_realtime_colab"])
+@pytest.mark.parametrize("name", ["voiceops_batch_colab", "voiceops_realtime_colab"])
 def test_launcher_verifies_download_before_replacing_or_executing_runtime(tmp_path, name):
     notebook = json.loads((Path("notebooks") / f"{name}.ipynb").read_text(encoding="utf-8"))
     source = "\n".join("".join(cell["source"]) for cell in notebook["cells"] if cell["cell_type"] == "code")
@@ -40,12 +40,12 @@ def test_launcher_verifies_download_before_replacing_or_executing_runtime(tmp_pa
 
 @pytest.mark.parametrize("version,corrupt", [("3.12", False), ("3.13", False), ("3.13", True)])
 def test_batch_launcher_wires_only_verified_lock_and_runtime(monkeypatch, capsys, version, corrupt):
-    notebook = json.loads(Path("notebooks/elevenlabs_api_colab.ipynb").read_text(encoding="utf-8"))
+    notebook = json.loads(Path("notebooks/voiceops_batch_colab.ipynb").read_text(encoding="utf-8"))
     source = "\n".join("".join(cell["source"]) for cell in notebook["cells"] if cell["cell_type"] == "code")
     tree = ast.parse(source)
     lock = f"requirements-colab-linux-x64-py{version}.lock"
     artifacts = {
-        "elevenlabs_api.py": b"assert VOICEOPS_STT_POST('synthetic', data='fields') == 'locked transport'\nprint('BATCH READY')\n",
+        "voiceops_batch.py": b"assert VOICEOPS_STT_POST('synthetic', data='fields') == 'locked transport'\nprint('BATCH READY')\n",
         "scripts/check_colab_dependency_install.py": (
             f"def colab_lock_name(): return {lock!r}\n"
             "def install_locked_colab_python(lock, directory):\n"

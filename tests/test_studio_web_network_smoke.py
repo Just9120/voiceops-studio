@@ -16,7 +16,7 @@ def rendered():
     ]
     for name, network in config["networks"].items():
         if network is not None:
-            network["name"] = "elevenlabs-studio-platform_" + name
+            network["name"] = "voiceops-studio-platform_" + name
     return config
 
 
@@ -42,7 +42,7 @@ def test_smoke_rejects_unsafe_scope_or_changed_publication_contract(change):
     config = rendered()
     project = "studio-web-smoke-abcdef123456"
     if change == "project":
-        project = "elevenlabs-studio-platform"
+        project = "voiceops-studio-platform"
     elif change == "public_binding":
         config["services"]["studio-web"]["ports"][0]["host_ip"] = "0.0.0.0"
     elif change == "target":

@@ -112,7 +112,7 @@ def test_release_is_limited_to_host_edge_headers() -> None:
     assert 'SOURCE_HEADERS="deploy/studio/studio-security-headers.conf"' in release
     assert "/etc/nginx/sites-enabled/studio.cloud-nodes.net" in release
     assert "/etc/nginx/snippets/studio-security-headers.conf" in release
-    assert "/var/backups/elevenlabs-studio/nginx" in release
+    assert "/var/backups/voiceops-studio/nginx" in release
     assert "nginx -t" in release
     assert "systemctl reload nginx" in release
     assert 'rollback="completed"' in release
