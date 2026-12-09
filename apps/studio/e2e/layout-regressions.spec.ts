@@ -1491,7 +1491,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {
     const downloadHeading = page.getByRole('heading', {name: 'Скачивание установщика', level: 1});
     await expect(downloadHeading).toBeFocused();
     await expect(page.locator('.companion-file-details code')).toHaveText(digest);
-    await expect(page.getByText('Установщик без цифровой подписи')).toBeVisible();
+    await expect(page.locator('.companion-focused-card').getByText('Установщик без цифровой подписи', {exact:true})).toBeVisible();
     await noHorizontalOverflow(page);
     await page.getByRole('button', {name: 'К сведениям о файле'}).click();
     await expect(page.getByRole('heading', {name: 'Сведения об установщике', level: 1})).toBeFocused();
@@ -1647,7 +1647,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {
     });
     await page.route(`**/api/projects/*/realtime/drafts/${otherId}`, route => route.fulfill({json: {draft: other}}));
     await page.goto('/transcriptions');
-    await page.getByRole('tab', {name: /Live/}).click();
+    await page.getByRole('tab', {name: /В реальном времени|Вживую/}).click();
     await page.locator('.live-session-history > summary').click();
     const openSession = page.getByRole('button', {name: 'Открыть сессию'});
     await expect(openSession).toHaveCount(2);
@@ -1742,7 +1742,7 @@ test('Live source without audio releases video and returns to settings without a
     return route.abort();
   });
   await page.goto('/transcriptions');
-  await page.getByRole('tab', {name: /Live/}).click();
+  await page.getByRole('tab', {name: /В реальном времени|Вживую/}).click();
   const start = page.getByRole('button', {name: 'Начать', exact: true});
   await expect(start).toBeEnabled();
   const capture = page.getByRole('button', {name: 'Захват', exact:true});
@@ -1819,7 +1819,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {
       return route.fallback();
     });
     await page.goto('/transcriptions');
-    await page.getByRole('tab', {name: /Live/}).click();
+    await page.getByRole('tab', {name: /В реальном времени|Вживую/}).click();
     await page.getByRole('button', {name:'Захват',exact:true}).click();
     const capturePicker = page.getByRole('dialog', {name:'Захват',exact:true});
     await capturePicker.getByRole('button', {name:'Микрофон',exact:true}).click();
