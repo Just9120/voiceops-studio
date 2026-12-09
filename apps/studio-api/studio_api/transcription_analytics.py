@@ -200,6 +200,7 @@ def load_transcription_analytics_payload(
     project_id: str,
     since: datetime | None = None,
     include_local: bool = False,
+    window_start: datetime | None = None,
 ):
     from sqlalchemy import and_, case, func
 
@@ -217,6 +218,8 @@ def load_transcription_analytics_payload(
     ]
     if since is not None:
         scope_filters.append(TranscriptionJob.created_at > since)
+    if window_start is not None:
+        scope_filters.append(TranscriptionJob.created_at >= window_start)
 
     outcomes = {status: 0 for status in JOB_STATUSES}
     provider_model = {"elevenlabs_scribe_v2": 0, "yandex_general": 0, "yandex_deferred_general": 0, "mistral_voxtral_small_transcribe_3": 0, "gemini_35_transcribe": 0, "tbank_default": 0, "unknown": 0}
@@ -370,8 +373,11 @@ def load_transcription_analytics_payload(
             - int(unavailable_jobs or 0),
         ),
     }
+    scope = "project_since_reset" if since is not None else "project_all_time"
+    if window_start is not None:
+        scope = "project_last_30_days"
     return {
-        "scope": "project_since_reset" if since is not None else "project_all_time",
+        "scope": scope,
         "totals": {
             "jobs": total_jobs,
             "sources": source_count,

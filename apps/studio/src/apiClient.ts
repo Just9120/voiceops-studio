@@ -10,13 +10,36 @@ export class ApiError extends Error {
   status: number;
   data?: unknown;
   requestId?: string;
+  retryAfter?: string;
 
-  constructor(status: number, message: string, data?: unknown, requestId?: string) {
+  constructor(status: number, message: string, data?: unknown, requestId?: string, retryAfter?: string) {
     super(message);
     this.status = status;
     this.data = data;
     this.requestId = requestId;
+    this.retryAfter = retryAfter;
   }
+}
+
+export function rateLimitMessage(error: ApiError): string {
+  const fallback = "Слишком много попыток. Попробуйте позже.";
+  const value = error.retryAfter?.trim();
+  if (!value) return fallback;
+
+  let seconds: number;
+  if (/^\d+$/.test(value)) {
+    seconds = Number(value);
+  } else {
+    const date = new Date(value);
+    if (date.toUTCString() !== value) return fallback;
+    seconds = Math.ceil((date.getTime() - Date.now()) / 1000);
+  }
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return fallback;
+
+  const unit = seconds < 60 ? "second" : "minute";
+  const amount = unit === "second" ? seconds : Math.ceil(seconds / 60);
+  const wait = new Intl.NumberFormat("ru", { style: "unit", unit, unitDisplay: "long" }).format(amount);
+  return `Слишком много попыток. Попробуйте снова через ${wait}.`;
 }
 
 function diagnosticEndpointGroup(path: string) {
@@ -90,6 +113,7 @@ async function requestResponse(
         : "Операция не выполнена. Проверьте данные и повторите.",
       data,
       responseRequestId,
+      res.status === 429 ? res.headers?.get?.("retry-after") ?? undefined : undefined,
     );
   }
   return res;

@@ -1,5 +1,6 @@
 import {
   parsePlatformRoute,
+  parseTranscriptionMode,
   platformPathFor,
   pushPlatformRoute,
 } from "./platformRouting";
@@ -18,7 +19,7 @@ describe("platform routing", () => {
     ["/settings", { page: "settings", settingsSection: "overview" }],
     ["/settings/account", { page: "settings", settingsSection: "account" }],
     ["/settings/devices", { page: "settings", settingsSection: "devices" }],
-    ["/settings/analytics", { page: "settings", settingsSection: "analytics" }],
+    ["/settings/analytics", { page: "projects", settingsSection: "account" }],
     [
       "/settings/connections",
       { page: "settings", settingsSection: "connections" },
@@ -57,7 +58,6 @@ describe("platform routing", () => {
     ["settings", "overview", "/settings"],
     ["settings", "account", "/settings/account"],
     ["settings", "devices", "/settings/devices"],
-    ["settings", "analytics", "/settings/analytics"],
     ["settings", "connections", "/settings/connections"],
     ["settings", "notifications", "/settings/notifications"],
     ["settings", "files", "/settings/files"],
@@ -80,6 +80,11 @@ describe("platform routing", () => {
       "/settings/diagnostics",
     );
     expect(window.location.pathname).toBe("/settings/diagnostics");
+  });
+
+  it("opens transcription history on legacy analytics links", () => {
+    window.history.replaceState({}, "", "/settings/analytics");
+    expect(parseTranscriptionMode()).toBe("history");
   });
 
   it("does not add a duplicate history entry", () => {

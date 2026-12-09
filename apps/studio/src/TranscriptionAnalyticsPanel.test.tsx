@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { TranscriptionAnalyticsPanel } from "./TranscriptionAnalyticsPanel";
+import { HistoryAnalytics, TranscriptionAnalyticsPanel } from "./TranscriptionAnalyticsPanel";
 
 const analytics = {
   scope: "project_all_time",
@@ -60,6 +61,38 @@ const analytics = {
     },
   },
 };
+
+it("opens detailed analytics from the actual 30-day summary and returns to the summary", async () => {
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    requests.push(url);
+    const recent = url.includes("window_days=30");
+    if (recent && requests.length === 1) return new Response(null, { status: 503 });
+    return Response.json({ ...analytics, scope: recent ? "project_last_30_days" : analytics.scope });
+  }));
+  function HistoryFixture() {
+    const [expanded, setExpanded] = useState(false);
+    return <HistoryAnalytics projectId="fixture-project" csrf="synthetic"
+      onCsrf={vi.fn()} expanded={expanded} onExpanded={setExpanded} />;
+  }
+  try {
+    const view = render(<HistoryFixture />);
+    expect(await screen.findByText("Не удалось загрузить сводку.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByText("Среднее время распознавания")).toBeVisible();
+    expect(requests).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Показать" }));
+    expect(await screen.findByText("Агрегаты за всё время проекта без текстов транскриптов и приватных идентификаторов.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Аналитика расшифровок" })).toHaveFocus();
+    expect(requests[2]).not.toContain("window_days");
+    await userEvent.click(screen.getByRole("button", { name: "К истории" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Показать" })).toHaveFocus());
+    expect(screen.getByText("За 30 дней")).toBeVisible();
+    view.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("TranscriptionAnalyticsPanel", () => {
   it("never rounds a positive tiny cost to zero and keeps exact precision in details", async () => {

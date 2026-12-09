@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CollectionPagination } from "./CollectionPagination";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, mutateWithCsrfRetry } from "./apiClient";
 import * as googlePicker from "./googlePicker";
 import type { PickerSession } from "./googlePicker";
@@ -577,6 +578,7 @@ function MaintenanceItemsTable<T extends { position: number; name: string }>({
 }) {
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(MAINTENANCE_RESULT_PAGE_SIZE);
+  const resultsHeadingId = useId();
   const normalizedQuery = query.trim().toLocaleLowerCase("ru-RU");
   const filteredItems = normalizedQuery
     ? items.filter((item) =>
@@ -592,7 +594,7 @@ function MaintenanceItemsTable<T extends { position: number; name: string }>({
   return (
     <section className="maintenance-result-list" aria-label="Проверенные документы">
       <div className="maintenance-result-list-header">
-        <h5>Документы</h5>
+        <h5 id={resultsHeadingId} tabIndex={-1}>Документы</h5>
         <span className="muted">
           Показано {visibleItems.length} из {filteredItems.length}
         </span>
@@ -631,22 +633,9 @@ function MaintenanceItemsTable<T extends { position: number; name: string }>({
       ) : (
         <p className="notice">Документы с таким названием не найдены.</p>
       )}
-      {visibleItems.length < filteredItems.length && (
-        <button
-          type="button"
-          className="secondary maintenance-result-more"
-          onClick={() =>
-            setVisibleCount((current) =>
-              Math.min(current + MAINTENANCE_RESULT_PAGE_SIZE, filteredItems.length),
-            )
-          }
-        >
-          Показать ещё {Math.min(
-            MAINTENANCE_RESULT_PAGE_SIZE,
-            filteredItems.length - visibleItems.length,
-          )}
-        </button>
-      )}
+      <CollectionPagination key={normalizedQuery} count={visibleItems.length} hasMore={visibleItems.length < filteredItems.length}
+        targetId={resultsHeadingId} label={`Показать ещё ${Math.min(MAINTENANCE_RESULT_PAGE_SIZE, filteredItems.length - visibleItems.length)}`}
+        onLoad={() => setVisibleCount((current) => Math.min(current + MAINTENANCE_RESULT_PAGE_SIZE, filteredItems.length))} />
     </section>
   );
 }

@@ -6,7 +6,7 @@ export type AnalyticsDurationSummary = {
 };
 
 export type TranscriptionAnalytics = {
-  scope: "project_all_time" | "project_since_reset";
+  scope: "project_all_time" | "project_since_reset" | "project_last_30_days";
   totals: {
     jobs: number;
     sources: number;
@@ -116,7 +116,8 @@ export function parseTranscriptionAnalytics(
     !isRecord(value) ||
     !hasExactKeys(value, EXACT_KEYS.root) ||
     (value.scope !== "project_all_time" &&
-      value.scope !== "project_since_reset") ||
+      value.scope !== "project_since_reset" &&
+      value.scope !== "project_last_30_days") ||
     !isCountRecord(value.totals, EXACT_KEYS.totals) ||
     !isCountRecord(value.outcomes, EXACT_KEYS.outcomes) ||
     !isRecord(value.success) ||

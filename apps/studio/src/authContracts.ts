@@ -1,6 +1,7 @@
 import { isStudioAccentColor, type StudioAccentColor } from "./theme";
 
 export type User = {
+  id?: string;
   email: string;
   role: "admin" | "user";
   accent_color: StudioAccentColor;
@@ -39,7 +40,9 @@ export function parseAuthUser(candidate: unknown): User | null {
   ) {
     return null;
   }
+  const id = typeof candidate.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(candidate.id) ? candidate.id : null;
   return {
+    ...(id ? { id } : {}),
     email: candidate.email,
     role: candidate.role,
     accent_color: isStudioAccentColor(candidate.accent_color)

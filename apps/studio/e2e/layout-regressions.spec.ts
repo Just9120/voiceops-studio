@@ -96,7 +96,7 @@ async function fixtures(page: Page) {
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname.replace(/^\/api/, '');
     let value: unknown = {ok: true};
-    if (path === '/auth/session' || path === '/auth/csrf') value = {authenticated: true, csrf_token: 'synthetic-csrf', user: {email: 'layout@example.test', role: 'admin', accent_color: 'blue'}};
+    if (path === '/auth/session' || path === '/auth/csrf') value = {authenticated: true, csrf_token: 'synthetic-csrf', user: {id: 'synthetic-layout-owner', email: 'layout@example.test', role: 'admin', accent_color: 'blue'}};
     else if (path === '/auth/bootstrap-status') value = {bootstrap_required: false};
     else if (path === '/projects') value = {projects: [project], next_cursor: null};
     else if (path === '/transcriptions/workspace') value = {project, created: false};
@@ -212,6 +212,12 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
       return route.fulfill({json:{ok:true}});
     });
     await page.goto('/settings/connections');
+    const anchors = page.getByRole('navigation', {name:'На этой странице'});
+    const computer = page.getByRole('heading', {name:'Компьютер', exact:true});
+    await anchors.getByRole('link', {name:'Компьютер', exact:true}).press('Enter');
+    await expect(computer).toBeFocused();
+    await expect(computer).toHaveCSS('outline-width', '2px');
+    await expect(computer).toBeInViewport();
     await page.getByRole('button', {name:'Добавить ключ', exact:true}).click();
     const provider = page.getByRole('button', {name:'Провайдер', exact:true});
     await provider.focus();
@@ -278,7 +284,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await recordingMenu.click();
     await historyMenu.getByRole('menuitem', {name:'Снять выбор'}).click();
     await expect(checkbox).not.toBeChecked();
-    await expect(page.getByRole('button', {name:'Очистить выбранное · 0'})).toBeDisabled();
+    await expect(page.getByRole('button', {name:/Очистить выбранное/})).toHaveCount(0);
     await recordingMenu.click();
     await historyMenu.getByRole('menuitem', {name:'Открыть запись'}).click();
     const recordDetails = page.getByRole('dialog', {name:'Разбор дорожной карты',exact:true});
@@ -288,7 +294,24 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await noHorizontalOverflow(page);
 
     await page.getByRole('tab', {name:'Обычная транскрибация',exact:true}).click();
+    const currentTasks = page.getByRole('region', {name:'Текущие задачи'});
+    const showTasks = currentTasks.getByRole('button', {name:'Показать задачи'});
     const jobMenu = page.getByRole('button', {name:'Действия задания: Запись в очереди',exact:true});
+    await expect(showTasks).toHaveAttribute('aria-expanded', 'false');
+    await expect(jobMenu).toBeHidden();
+    await showTasks.click();
+    await expect(jobMenu).toBeVisible();
+    await page.getByRole('tab', {name:'История',exact:true}).click();
+    await page.getByRole('tab', {name:'Обычная транскрибация',exact:true}).click();
+    await expect(jobMenu).toBeVisible();
+    if (viewport.width === 390) {
+      await page.reload();
+      await expect(jobMenu).toBeVisible();
+      await currentTasks.getByRole('button', {name:'Свернуть задачи'}).click();
+      await page.reload();
+      await expect(jobMenu).toBeHidden();
+      await showTasks.click();
+    }
     await jobMenu.click();
     await page.getByRole('menuitem', {name:'Отменить задание…',exact:true}).click();
     const heading = page.getByRole('heading', {name:'Отменить транскрибацию?',exact:true});
@@ -347,7 +370,9 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     const dialogs: string[] = [];
     page.on('dialog', dialog => { dialogs.push(dialog.type()); return dialog.dismiss(); });
     await page.goto('/transcriptions');
-    await page.getByRole('region', {name:'Текущие транскрибации'}).getByRole('button', {name:'Открыть',exact:true}).click();
+    const currentTasks = page.getByRole('region', {name:'Текущие задачи'});
+    await currentTasks.getByRole('button', {name:'Показать задачи'}).click();
+    await currentTasks.getByRole('button', {name:'Открыть',exact:true}).click();
     const trigger = page.getByRole('button', {name:'Повторить безопасную обработку',exact:true});
     await expect(trigger).toBeVisible();
     await trigger.focus();
@@ -436,6 +461,30 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await noHorizontalOverflow(page);
   });
 }
+
+test('analytics belongs to history and legacy settings links open the history view', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 600});
+  await fixtures(page);
+  await page.route('**/api/projects/*/transcription-analytics?*', route => route.fulfill({status: 503, json:{}}));
+  await page.goto('/settings/analytics');
+  await expect(page).toHaveURL(/\/transcriptions\?mode=history$/);
+  const summary = page.getByRole('region', {name:'Аналитика расшифровок'});
+  await expect(summary.getByText('За 30 дней')).toBeVisible();
+  await expect(summary.getByText('Не удалось загрузить сводку.')).toBeVisible();
+  const search = page.getByRole('searchbox', {name:/Поиск по названию/});
+  await search.fill('Запись 3');
+  await summary.getByRole('button', {name:'Показать', exact:true}).click();
+  await expect(search).toBeHidden();
+  await expect(page.getByRole('heading', {name:'Аналитика расшифровок', exact:true})).toBeFocused();
+  await page.getByRole('button', {name:'К истории', exact:true}).click();
+  await expect(search).toHaveValue('Запись 3');
+  await expect(summary.getByRole('button', {name:'Показать', exact:true})).toBeFocused();
+  await page.getByRole('tab', {name:'Обычная транскрибация', exact:true}).click();
+  await expect(page.getByRole('heading', {name:'Аналитика расшифровок', exact:true})).toHaveCount(0);
+  await page.goto('/settings');
+  await expect(page.getByRole('button', {name:'Аналитика и расход', exact:true})).toHaveCount(0);
+  await noHorizontalOverflow(page);
+});
 
 test('Batch selection preserves disabled providers and multiple dictionaries', async ({page}) => {
   await page.setViewportSize({width:390,height:844});

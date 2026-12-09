@@ -54,6 +54,13 @@ async function openResultTranscriptions(
   ).toBeVisible();
 }
 
+async function showCurrentTasks(page: Page) {
+  const currentTasks = page.getByRole('region', { name: 'Текущие задачи' });
+  const disclosure = currentTasks.getByRole('button', { name: 'Показать задачи' });
+  if (await disclosure.isVisible()) await disclosure.click();
+  return currentTasks;
+}
+
 function trackExternalOrJobMutations(page: Page) {
   const requests: string[] = [];
   page.on('request', (request) => {
@@ -863,7 +870,7 @@ test('uncertain provider result can be explicitly closed without another provide
   const navigation = await login(page);
   await openResultTranscriptions(page, navigation);
 
-  const currentJobs = page.getByLabel('Текущие транскрибации');
+  const currentJobs = await showCurrentTasks(page);
   const jobCard = currentJobs
     .locator('article.source-card')
     .filter({ hasText: UNCERTAIN_JOB })
@@ -983,7 +990,7 @@ test('unresolved output reconciliation waits for an explicit safe action', async
   const navigation = await login(page);
   await openResultTranscriptions(page, navigation);
 
-  const currentJobs = page.getByLabel('Текущие транскрибации');
+  const currentJobs = await showCurrentTasks(page);
   const jobCard = currentJobs
     .locator('article.source-card')
     .filter({ hasText: RECONCILIATION_JOB })
@@ -1088,6 +1095,7 @@ test('progress refresh keeps the last confirmed checkpoint after a temporary fai
       isJobProgressUrl(response.url()),
   );
   await openResultTranscriptions(page, navigation);
+  await showCurrentTasks(page);
 
   const initialProgressResponse = await initialProgressResponsePromise;
   expect(initialProgressResponse.status()).toBe(200);
@@ -1185,6 +1193,7 @@ test('processing cancellation records a request without claiming completion', as
       isJobProgressUrl(response.url()),
   );
   await openResultTranscriptions(page, navigation);
+  await showCurrentTasks(page);
 
   const progressResponse = await progressResponsePromise;
   expect(progressResponse.status()).toBe(200);
@@ -1266,7 +1275,7 @@ test('processing cancellation records a request without claiming completion', as
     progress.getByText('Сохранение документа').locator('..'),
   ).toContainText('Ожидает');
 
-  const currentJobs = page.getByRole('region', { name: 'Текущие транскрибации' });
+  const currentJobs = await showCurrentTasks(page);
   const processingCard = currentJobs
     .locator('article.source-card')
     .filter({ hasText: PROCESSING_CANCELLATION_JOB })
@@ -1388,6 +1397,7 @@ test('queued cancellation performs one bounded API mutation', async ({
   });
   expect(queuedProgress.job_id).toMatch(/^[0-9a-f-]{36}$/);
 
+  await showCurrentTasks(page);
   const progress = page.getByRole('region', {
     name: `Прогресс задачи ${queuedProgress.job_id}`,
   });
@@ -1410,7 +1420,7 @@ test('queued cancellation performs one bounded API mutation', async ({
   await expect(progress.getByText('Готово', { exact: true })).toHaveCount(0);
   await expect(progress.getByText('Проверено', { exact: true })).toHaveCount(0);
 
-  const currentJobs = page.getByRole('region', { name: 'Текущие транскрибации' });
+  const currentJobs = await showCurrentTasks(page);
   const queuedCard = currentJobs
     .locator('article.source-card')
     .filter({ hasText: QUEUED_CANCELLATION_JOB })
@@ -1564,7 +1574,7 @@ test('retry-safe provider rejection performs one explicit requeue mutation', asy
     retry_safe_source_count: 0,
   });
 
-  const currentJobs = page.getByRole('region', { name: 'Текущие транскрибации' });
+  const currentJobs = await showCurrentTasks(page);
   const queuedRetryCard = currentJobs
     .locator('article.source-card')
     .filter({ hasText: RETRY_SAFE_JOB })

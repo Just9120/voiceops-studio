@@ -1,3 +1,4 @@
+import { CollectionPagination } from "./CollectionPagination";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError, mutateWithCsrfRetry } from "./apiClient";
@@ -71,6 +72,7 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [pageFailure, setPageFailure] = useState("");
   const [selection, setSelection] = useState(new Map<string, DiskResource>());
   const [folderPreview, setFolderPreview] = useState<DiskFolderPreview | null>(null);
   const options = useRef({ csrf, onCsrf });
@@ -104,7 +106,7 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
     currentRequest.current = controller;
     const version = ++requestVersion.current;
     const timeout = setTimeout(() => controller.abort(), 20_000);
-    setBusy(true); setPage(null); setError(""); setFolderPreview(null);
+    setBusy(true); setPage(null); setError(""); setPageFailure(""); setFolderPreview(null);
     void post("/yandex/resources/list", { path, sort, folders_only: mode === "output-folder" }, controller.signal)
       .then(parsePage).then((result) => {
         if (alive.current && version === requestVersion.current) setPage(result);
@@ -125,7 +127,7 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
     const timeout = setTimeout(() => controller.abort(), 20_000);
     const version = requestVersion.current;
     const offset = page.next_offset;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setPageFailure("");
     try {
       const next = parsePage(await post("/yandex/resources/list", { path, sort, offset, folders_only: mode === "output-folder" }, controller.signal));
       if (next.folder.fingerprint !== page.folder.fingerprint || next.folder.modified !== page.folder.modified || (next.next_offset !== null && next.next_offset <= offset)) throw new Error("changed_disk_page");
@@ -133,7 +135,7 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
         ...next, items: [...new Map([...previous.items, ...next.items].map((item) => [item.path, item])).values()],
       } : next);
     } catch (err) {
-      if (alive.current && version === requestVersion.current) setError(diskFailureMessage(err));
+      if (alive.current && version === requestVersion.current) setPageFailure(diskFailureMessage(err));
     } finally {
       clearTimeout(timeout);
       if (alive.current && version === requestVersion.current) setBusy(false);
@@ -207,7 +209,7 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
   const shown = page?.items.filter((item) => (item.is_folder || isDiskMedia(item)) && item.name.toLocaleLowerCase("ru").includes(search.toLocaleLowerCase("ru"))) ?? [];
   return <div className="confirm-clear-backdrop"><section ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={`${titleId}-description`}
     className="card google-drive-folder-picker-dialog yandex-disk-picker-dialog" data-studio-scroll-lock-allow onKeyDown={keyDown}>
-    <header className="google-drive-folder-picker-header"><div><h2 id={titleId}>{mode === "sources" ? "Выберите записи на Яндекс Диске" : "Выберите папку Яндекс Диска"}</h2>
+    <header className="google-drive-folder-picker-header"><div><h2 id={titleId} tabIndex={-1}>{mode === "sources" ? "Выберите записи на Яндекс Диске" : "Выберите папку Яндекс Диска"}</h2>
       <p id={`${titleId}-description`}>{mode === "source-folder" ? "Будут найдены аудио и видео в текущей папке и всех подпапках. Сначала проверьте состав и причины исключений, затем подтвердите выбор. Пустую папку тоже можно выбрать." : mode === "output-folder" ? "Откройте нужную папку и подтвердите её. Результат сохранится как DOCX." : "Можно выбрать до 50 аудио и видео, в том числе из разных папок."}</p></div>
     </header>
     <nav className="yandex-disk-picker-navigation" aria-label="Путь на Яндекс Диске"><div className="actions"><button type="button" disabled={pending || path === "disk:/"} onClick={() => { setPath("disk:/"); setSearch(""); }}>Мой диск</button>
@@ -241,7 +243,9 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
         onClick={() => toggleFile(item)}><span aria-hidden="true">🎧</span><span className="yandex-disk-picker-name">{item.name}</span><span className="google-drive-picker-row-action">{selection.has(item.path) ? "Выбрано" : "Выбрать"}</span></button>}
     </li>)}</ul>
       {!shown.length && !busy && <p className="muted">{search ? "Совпадений среди загруженных элементов нет." : mode === "sources" ? "Подходящих аудио и видео на этой странице нет." : "Подходящих элементов на этой странице нет. Текущую папку можно выбрать."}</p>}
-      {page.next_offset !== null && <button type="button" disabled={busy || pending} onClick={() => void loadMore()}>Показать ещё</button>}
+      <CollectionPagination key={`${path}:${sort}:${reload}`} count={page.items.length} hasMore={page.next_offset !== null}
+        targetId={titleId} loading={busy} disabled={pending} failure={pageFailure}
+        label="Показать ещё" onLoad={() => void loadMore()} />
     </>}
     </div>
     {mode === "sources" && selection.size > 0 && (

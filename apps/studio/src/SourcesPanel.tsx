@@ -1,3 +1,4 @@
+import { CollectionPagination } from "./CollectionPagination";
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError, api, mutateWithCsrfRetry } from "./apiClient";
@@ -403,7 +404,7 @@ export function SourcesPanel({
   return (
     <section className="sources" aria-label="Сохранённые файлы Studio">
       <div className="split">
-        <h3>Сохранённые файлы Studio</h3>
+        <h3 id="saved-source-results" tabIndex={-1}>Сохранённые файлы Studio</h3>
         <button
           type="button"
           className={sources.items.length > 0 ? "danger" : "secondary"}
@@ -481,7 +482,7 @@ export function SourcesPanel({
           </p>
         ))}
       {sources.loading && <p role="status">Загрузка файлов…</p>}
-      {sources.error && <p className="error">{sources.error}</p>}
+      {sources.error && !sources.nextCursor && <p className="error">{sources.error}</p>}
       {sources.loaded && !sources.loading && sources.items.length === 0 && (
         <div><p className="notice">Источники пока не добавлены.</p><button type="button" onClick={() => window.dispatchEvent(new Event("studio:navigate-audio"))}>Добавить файлы для обработки</button></div>
       )}
@@ -545,18 +546,11 @@ export function SourcesPanel({
           </details>
         </article>
       ))}
-      {sources.nextCursor && (
-        <button
-          type="button"
-          className="secondary"
-          disabled={sources.loadingMore}
-          onClick={() => onLoadMore(project.id, sources.nextCursor ?? "")}
-        >
-          {sources.loadingMore
-            ? "Загружаем файлы…"
-            : "Показать ещё файлы"}
-        </button>
-      )}
+      {sources.loaded && <CollectionPagination key={project.id} count={sources.items.length}
+        hasMore={Boolean(sources.nextCursor)} loading={sources.loadingMore}
+        targetId="saved-source-results" failure={sources.nextCursor ? sources.error : undefined}
+        label="Показать ещё файлы" loadingLabel="Загружаем файлы…"
+        onLoad={() => { if (sources.nextCursor) onLoadMore(project.id, sources.nextCursor); }} />}
       <p className="notice">
         Этот раздел предназначен для просмотра безопасных метаданных и удаления
         файлов из Studio. Исходные файлы Google Drive и Яндекс Диска при этом не удаляются.

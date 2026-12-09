@@ -29,8 +29,10 @@ const ANALYTICS_REQUEST_TIMEOUT_MS = 15_000;
 function requestTranscriptionAnalytics(
   projectId: string,
   signal?: AbortSignal,
+  recent = false,
 ) {
-  return api<unknown>(`/projects/${projectId}/transcription-analytics?include_local=true`, {
+  const windowQuery = recent ? "&window_days=30" : "";
+  return api<unknown>(`/projects/${projectId}/transcription-analytics?include_local=true${windowQuery}`, {
     signal,
     ignoredAbortReason: LATEST_REQUEST_CANCEL_REASON,
   });
@@ -114,16 +116,106 @@ function DurationCard({
   );
 }
 
+export function HistoryAnalytics({
+  projectId,
+  csrf,
+  onCsrf,
+  expanded,
+  onExpanded,
+}: {
+  projectId: string;
+  csrf: string;
+  onCsrf: (csrf: string) => void;
+  expanded: boolean;
+  onExpanded: (expanded: boolean) => void;
+}) {
+  const [state, setState] = useState<AnalyticsState>(EMPTY_STATE);
+  const [attempt, setAttempt] = useState(0);
+  const openButton = useRef<HTMLButtonElement>(null);
+  const detailTitle = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const request = new AbortController();
+    const timeout = window.setTimeout(() => request.abort(), ANALYTICS_REQUEST_TIMEOUT_MS);
+    let cancelled = false;
+    setState((current) => ({ status: "loading", data: current.data }));
+    void requestTranscriptionAnalytics(projectId, request.signal, true)
+      .then((result) => {
+        const data = parseTranscriptionAnalytics(result);
+        if (data?.scope !== "project_last_30_days") throw new Error("invalid_analytics_window");
+        if (!cancelled) setState({ status: "ready", data });
+      })
+      .catch(() => {
+        if (!cancelled) setState((current) => ({ status: "error", data: current.data }));
+      })
+      .finally(() => window.clearTimeout(timeout));
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+      request.abort(LATEST_REQUEST_CANCEL_REASON);
+    };
+  }, [projectId, attempt]);
+
+  useEffect(() => {
+    if (expanded) detailTitle.current?.focus();
+  }, [expanded]);
+
+  const stats = state.data;
+  return (
+    <div className="transcription-analytics history-analytics">
+      <section className="card" aria-labelledby="history-analytics-title" hidden={expanded}>
+        <div className="history-analytics-heading">
+          <div>
+            <h2 id="history-analytics-title">Аналитика расшифровок</h2>
+            <p className="muted">За 30 дней</p>
+          </div>
+          <button type="button" className="secondary" ref={openButton} onClick={() => onExpanded(true)}>Показать</button>
+        </div>
+        {state.status === "loading" && !stats && <p role="status">Загружаем сводку…</p>}
+        {state.status === "error" && (
+          <div className="notice" role="status">
+            <p>{stats ? "Не удалось обновить сводку. Показаны последние данные." : "Не удалось загрузить сводку."}</p>
+            <button type="button" className="secondary" onClick={() => setAttempt((value) => value + 1)}>Повторить</button>
+          </div>
+        )}
+        {stats && (stats.totals.jobs === 0
+          ? <p role="status">За последние 30 дней расшифровок нет.</p>
+          : <dl className="history-analytics-metrics">
+              <div><dt>Расшифровки</dt><dd>{stats.totals.jobs}</dd></div>
+              <div><dt>Завершены успешно</dt><dd>{stats.success.successful_jobs} · {formatSuccessPercentage(stats.success.percentage)}</dd></div>
+              <div><dt>Среднее время распознавания</dt><dd>{formatDuration(stats.durations.provider_processing.average_seconds)}</dd></div>
+            </dl>)}
+      </section>
+      {expanded && (
+        <section className="card" aria-labelledby="history-analytics-detail-title">
+          <div className="history-analytics-heading">
+            <h2 id="history-analytics-detail-title" tabIndex={-1} ref={detailTitle}>Аналитика расшифровок</h2>
+            <button type="button" className="secondary" onClick={() => {
+              onExpanded(false);
+              window.requestAnimationFrame(() => openButton.current?.focus());
+            }}>К истории</button>
+          </div>
+          <TranscriptionAnalyticsPanel projectId={projectId} csrf={csrf} onCsrf={onCsrf}
+            standalone onCleared={() => setAttempt((value) => value + 1)} />
+        </section>
+      )}
+    </div>
+  );
+}
+
 export function TranscriptionAnalyticsPanel({
   projectId,
   csrf = "",
   onCsrf = () => undefined,
   loadAnalytics = requestTranscriptionAnalytics,
+  standalone = false,
+  onCleared,
 }: {
   projectId: string;
   csrf?: string;
   onCsrf?: (csrf: string) => void;
   loadAnalytics?: AnalyticsLoader;
+  standalone?: boolean;
+  onCleared?: () => void;
 }) {
   const [state, setState] = useState<AnalyticsState>(EMPTY_STATE);
   const requestEpochsRef = useRef(new Map<string, number>());
@@ -139,13 +231,14 @@ export function TranscriptionAnalyticsPanel({
       requestControllersRef.current,
     );
     setState(EMPTY_STATE);
+    if (standalone) void load();
     return () => {
       cancelLatestRequests(
         requestEpochsRef.current,
         requestControllersRef.current,
       );
     };
-  }, [projectId]);
+  }, [projectId, standalone]);
 
   async function load() {
     setState((current) => ({
@@ -190,6 +283,7 @@ export function TranscriptionAnalyticsPanel({
         },
       );
       if (!isClearResponse(result)) throw new Error("invalid_clear_response");
+      onCleared?.();
       setClearOpen(false);
       setState(EMPTY_STATE);
       setClearMessage("Аналитика очищена. Новые метрики считаются с этого момента.");
@@ -203,14 +297,8 @@ export function TranscriptionAnalyticsPanel({
   }
 
   const analytics = state.data;
-  return (
-    <details
-      className="transcription-analytics compact-analytics"
-      onToggle={(event) => {
-        if (event.currentTarget.open && state.status === "idle") void load();
-      }}
-    >
-      <summary>Аналитика транскрибаций</summary>
+  const content = (
+    <>
       <div className="analytics-content">
         <div className="analytics-heading">
           <p className="muted">
@@ -444,6 +532,15 @@ export function TranscriptionAnalyticsPanel({
           onCancel={() => setClearOpen(false)}
         />
       )}
+    </>
+  );
+  if (standalone) return content;
+  return (
+    <details className="transcription-analytics compact-analytics" onToggle={(event) => {
+      if (event.currentTarget.open && state.status === "idle") void load();
+    }}>
+      <summary>Аналитика транскрибаций</summary>
+      {content}
     </details>
   );
 }

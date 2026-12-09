@@ -3851,10 +3851,24 @@ def get_project_job_progress(response: Response, project_id: str, job_id: list[s
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Не удалось загрузить прогресс задач") from None
 
 @app.get("/api/projects/{project_id}/transcription-analytics")
-def get_project_transcription_analytics(response: Response, project_id: str, include_local: bool=False, pair=Depends(current_session), db: Session=Depends(get_db)):
+def get_project_transcription_analytics(
+    response: Response,
+    project_id: str,
+    include_local: bool = False,
+    window_days: int | None = Query(None, ge=30, le=30),
+    pair=Depends(current_session),
+    db: Session=Depends(get_db),
+):
     _,user=pair; p=owned_project_or_404(db,user,project_id); _browser_capability_cache_headers(response)
     try:
-        return load_transcription_analytics_payload(db, owner_user_id=user.id, project_id=p.id, since=p.analytics_reset_at, include_local=include_local)
+        return load_transcription_analytics_payload(
+            db,
+            owner_user_id=user.id,
+            project_id=p.id,
+            since=p.analytics_reset_at,
+            window_start=utcnow() - timedelta(days=window_days) if window_days is not None else None,
+            include_local=include_local,
+        )
     except Exception:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Не удалось загрузить аналитику транскрибаций") from None
 

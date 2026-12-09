@@ -1,3 +1,4 @@
+import { CollectionPagination } from "./CollectionPagination";
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -498,6 +499,8 @@ function GoogleDrivePickerDialog({
   >(null);
   const [error, setError] = useState("");
   const [searchError, setSearchError] = useState("");
+  const [pageFailure, setPageFailure] = useState<{ kind: typeof loadingMore; message: string } | null>(null);
+  useEffect(() => setPageFailure(null), [current, searchTerm, sort]);
 
   useLayoutEffect(() => {
     if (!focusNewFolder.current) return;
@@ -747,6 +750,7 @@ function GoogleDrivePickerDialog({
     requestRef.current = controller;
     const epoch = ++requestEpochRef.current;
     setLoadingMore(kind);
+    setPageFailure(null);
     if (kind === "search") setSearchError("");
     else setError("");
     try {
@@ -791,9 +795,7 @@ function GoogleDrivePickerDialog({
       ) {
         return;
       }
-      const message = "Не удалось загрузить следующую страницу.";
-      if (kind === "search") setSearchError(message);
-      else setError(message);
+      setPageFailure({ kind, message: "Не удалось загрузить следующую страницу." });
     } finally {
       if (!controller.signal.aborted && epoch === requestEpochRef.current) {
         setLoadingMore(null);
@@ -883,23 +885,18 @@ function GoogleDrivePickerDialog({
     page: DrivePage,
     kind: "browse" | "search" | "shared-folders" | "shared-drives",
   ) => {
-    if (!page.nextPageToken) return null;
-    if (page.pagesLoaded >= MAX_LIST_PAGES) {
-      return (
-        <p className="notice">
-          Достигнут лимит просмотра. Уточните поиск по началу названия.
-        </p>
-      );
-    }
+    const limitReached = Boolean(page.nextPageToken && page.pagesLoaded >= MAX_LIST_PAGES);
+    const tokenRepeated = Boolean(page.nextPageToken && page.usedPageTokens.includes(page.nextPageToken));
+    const endLabel = limitReached
+      ? "Достигнут лимит просмотра. Уточните поиск по началу названия."
+      : tokenRepeated ? "Google Drive не выдал следующую страницу. Уточните поиск." : undefined;
     return (
-      <button
-        type="button"
-        className="secondary google-drive-picker-load-more"
-        disabled={loadingMore !== null}
-        onClick={() => void loadMore(kind)}
-      >
-        {loadingMore === kind ? "Загружаем…" : "Загрузить ещё"}
-      </button>
+      <CollectionPagination key={`${kind}:${current?.id ?? ""}:${searchTerm}:${sort}`}
+        count={page.items.length} hasMore={Boolean(page.nextPageToken) && !limitReached && !tokenRepeated}
+        targetId={titleId} endLabel={endLabel}
+        loading={loadingMore === kind} disabled={loadingMore !== null}
+        failure={pageFailure?.kind === kind ? pageFailure.message : undefined}
+        label="Загрузить ещё" onLoad={() => void loadMore(kind)} />
     );
   };
 
@@ -918,7 +915,7 @@ function GoogleDrivePickerDialog({
       >
         <header className="google-drive-folder-picker-header">
           <div>
-            <h2 id={titleId}>{copy.title}</h2>
+            <h2 id={titleId} tabIndex={-1}>{copy.title}</h2>
             <p id={descriptionId}>{copy.description}</p>
           </div>
         </header>

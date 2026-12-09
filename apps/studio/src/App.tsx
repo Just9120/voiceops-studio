@@ -1,9 +1,10 @@
+import { CollectionPagination } from "./CollectionPagination";
 import { openYandexDiskPicker, diskFailureMessage, type DiskPickerMode } from "./YandexDiskPicker";
 import { parseProjectSourceCollection } from "./projectCollectionContracts";
 import { YandexDiskConnectionPanel } from "./YandexDiskConnectionPanel";
 import { LocalExecutionPanel } from "./LocalExecutionPanel";
 import { ObsImportDrafts } from "./ObsImportDrafts";
-import { SettingsAnalytics, SettingsLanding } from "./SettingsLanding";
+import { SettingsLanding } from "./SettingsLanding";
 import { localDeviceReady, localDeviceStatus, localExecutionFailure, localModelName, LOCAL_MODEL, PARAKEET_MODEL,
   useLocalExecutionDevices, type LocalModelSelection, type LocalTranscriptionSelection } from "./localExecutionContracts";
 import { auditLabel } from "./auditLabels";
@@ -208,7 +209,7 @@ import {
   type TranscriptionPresentation,
 } from "./multiTranscriptionModel";
 import { MultiTranscriptionCard } from "./MultiTranscriptionCard";
-import { TranscriptionAnalyticsPanel } from "./TranscriptionAnalyticsPanel";
+import { HistoryAnalytics } from "./TranscriptionAnalyticsPanel";
 import { TranscriptCatalogMigrationPanel, type MaintenanceScreenHeader } from "./TranscriptCatalogMigrationPanel";
 import { LiveTranscriptionPanel, type LiveScreenHeader } from "./LiveTranscriptionPanel";
 import { FolderImportDialog } from "./FolderImportDialog";
@@ -1617,6 +1618,8 @@ type LongMediaReview = {
 
 function PreparationPanel({
   historyOnly,
+  currentTasksExpanded,
+  onCurrentTasksExpanded,
   onHistoryReviewHeader,
   onBatchReviewHeader,
   project,
@@ -1640,6 +1643,7 @@ function PreparationPanel({
   onReloadSources,
   onReloadJobs,
   onLoadMoreJobs,
+  onRefreshHistory,
   pendingJobMutations,
   jobMutationNotices,
   beginJobMutation,
@@ -1655,6 +1659,8 @@ function PreparationPanel({
   clearBatchSubmission,
 }: {
   historyOnly: boolean;
+  currentTasksExpanded: boolean;
+  onCurrentTasksExpanded: (expanded: boolean) => void;
   onHistoryReviewHeader: (header: HistoryReviewHeader | null) => void;
   onBatchReviewHeader: (header: BatchReviewHeader | null) => void;
   project: Project;
@@ -1681,6 +1687,7 @@ function PreparationPanel({
   onReloadSources: (projectId: string) => void;
   onReloadJobs: (projectId: string) => void;
   onLoadMoreJobs: (projectId: string, cursor: string) => void;
+  onRefreshHistory: (projectId: string) => void;
   pendingJobMutations: ReadonlySet<string>;
   jobMutationNotices: Readonly<Record<string, JobMutationNotice>>;
   beginJobMutation: (kind: JobMutationKind, jobId: string) => boolean;
@@ -1839,6 +1846,20 @@ function PreparationPanel({
   const historySelectionTriggerRef = useRef<HTMLButtonElement>(null);
   const historyClearBackRef = useRef<HTMLButtonElement>(null);
   const historySummaryRef = useRef<HTMLElement>(null);
+  const historyResultsHeading = useRef<HTMLHeadingElement>(null);
+  const [historyAnalyticsExpanded, setHistoryAnalyticsExpanded] = useState(false);
+  useEffect(() => {
+    if (!historyOnly) setHistoryAnalyticsExpanded(false);
+  }, [historyOnly]);
+  const historyPageRequest = useRef<{ count: number; trigger: HTMLButtonElement } | null>(null);
+  const [historyPageMessage, setHistoryPageMessage] = useState("");
+  const [linkedJobAnchor, setLinkedJobAnchor] = useState(() => window.location.hash);
+  useEffect(() => {
+    const updateAnchor = () => setLinkedJobAnchor(window.location.hash);
+    updateAnchor();
+    window.addEventListener("hashchange", updateAnchor);
+    return () => window.removeEventListener("hashchange", updateAnchor);
+  }, [historyOnly]);
   const returnHistoryFocusRef = useRef(false);
   useEffect(() => {
     if (historyClearOpen) {
@@ -4706,7 +4727,13 @@ function PreparationPanel({
     (historyStatus === "all" || job.status === historyStatus) &&
     (!historyDays || Date.parse(job.created_at) >= historyStart),
   ));
-  const eligibleTerminalJobs=pinnedTerminalTranscriptions.flatMap((group) => group.jobs).filter((job) => job.history_attention_required !== true);
+  const eligibleTerminalJobs = pinnedTerminalTranscriptions.flatMap((group) => group.jobs).filter((job) => job.history_attention_required !== true);
+  const currentTaskCount = currentTranscriptions.reduce((count, group) => count + group.jobs.length, 0);
+  const linkedCurrentTask = linkedJobAnchor.startsWith("#job-") && [...currentTranscriptions, ...pinnedTerminalTranscriptions]
+    .some((group) => group.jobs.some((job) => `#job-${job.id}` === linkedJobAnchor));
+  const currentTasksVisible = currentTasksExpanded || linkedCurrentTask;
+  const readyTaskCount = eligibleTerminalJobs.filter((job) => job.status === "completed").length;
+  const attentionTaskCount = pinnedTerminalTranscriptions.reduce((count, group) => count + group.jobs.length, 0) - readyTaskCount;
   async function dismissSelectedTerminal() {
     if (terminalBatchRef.current) return;
     const targets=eligibleTerminalJobs.filter((job) => selectedTerminalIds.has(job.id)).slice(0,50);
@@ -4736,10 +4763,43 @@ function PreparationPanel({
   const selectedHistory = selectableHistory.filter((job) => historySelection.has(job.id));
   const bulkHistory = selectableHistory.slice(0, 50);
   const allShownHistorySelected = bulkHistory.length > 0 && bulkHistory.every((job) => historySelection.has(job.id));
+  const historyRefreshNeeded = jobs.historyPage === "refresh";
+  const historyPageFailed = jobs.historyPage === "retry" || historyRefreshNeeded;
+  const historyPagePending = jobs.historyPage === "pending";
+  const historyCanRequest = Boolean(jobs.nextCursor) || historyRefreshNeeded || historyPagePending;
+
+  useEffect(() => {
+    const request = historyPageRequest.current;
+    if (!request || jobs.loading || historyPagePending) return;
+    historyPageRequest.current = null;
+    if (jobs.historyPage !== "appended" && jobs.historyPage !== "refreshed") return;
+    const count = Math.max(0, recentTranscriptions.length - request.count);
+    const end = jobs.nextCursor ? "" : " Больше записей нет.";
+    setHistoryPageMessage(jobs.historyPage === "refreshed"
+      ? `Список обновлён. Загружено записей: ${recentTranscriptions.length}.${end}`
+      : `Добавлено записей: ${count}.${end}`);
+    const focus = document.activeElement;
+    if (!jobs.nextCursor && (focus === request.trigger || focus === document.body)) {
+      historyResultsHeading.current?.focus();
+    }
+  }, [historyPagePending, jobs.loading, jobs.historyPage, jobs.nextCursor, recentTranscriptions.length]);
+
+  function requestHistoryPage(event: React.MouseEvent<HTMLButtonElement>) {
+    if (jobs.loading || jobs.loadingMore || historyPageRequest.current) return;
+    historyPageRequest.current = { count: recentTranscriptions.length, trigger: event.currentTarget };
+    setHistoryPageMessage("");
+    if (historyRefreshNeeded || !jobs.nextCursor) onRefreshHistory(project.id);
+    else onLoadMoreJobs(project.id, jobs.nextCursor);
+  }
+
   function changeHistoryPage(page: number) {
     setHistoryPage(page);
     setHistorySelection(new Set());
-    requestAnimationFrame(() => { const heading=document.getElementById("history-results"); heading?.focus({preventScroll:true}); heading?.scrollIntoView?.({block:"start"}); });
+    requestAnimationFrame(() => {
+      const summary = historySummaryRef.current;
+      summary?.focus({ preventScroll: true });
+      summary?.scrollIntoView?.({ block: "start" });
+    });
   }
   useEffect(() => {
     for (const job of displayJobs) {
@@ -5154,7 +5214,7 @@ function PreparationPanel({
           {notice.message}
         </p>
       ))}
-      {sources.error && (
+      {sources.error && !sources.nextCursor && (
         <div className="error" role="alert">
           <p>{sources.error}</p>
           <button type="button" onClick={() => onReloadSources(project.id)}>
@@ -5197,26 +5257,17 @@ function PreparationPanel({
         </div>
         {composerRestored && <p role="status" className="notice">Черновик задач восстановлен. Перед запуском проверьте доступность файлов и папок; повторная транскрибация требует нового подтверждения.</p>}
         <fieldset className="composer-rows">
-          <legend>Задачи подготовки</legend>
+          <legend id="composer-source-results" tabIndex={-1}>Задачи подготовки</legend>
           {!sources.loaded && (
             <button type="button" onClick={() => onLoadSources(project.id)}>
               Загрузить сохранённые файлы Studio
             </button>
           )}
-          {sources.nextCursor && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={sources.loadingMore}
-              onClick={() =>
-                onLoadMoreSources(project.id, sources.nextCursor ?? "")
-              }
-            >
-              {sources.loadingMore
-                ? "Загружаем файлы…"
-                : "Показать ещё сохранённые файлы"}
-            </button>
-          )}
+          {sources.loaded && <CollectionPagination key={project.id} count={sources.items.length}
+            hasMore={Boolean(sources.nextCursor)} loading={sources.loadingMore}
+            targetId="composer-source-results" failure={sources.nextCursor ? sources.error : undefined}
+            label="Показать ещё сохранённые файлы" loadingLabel="Загружаем файлы…"
+            onLoad={() => { if (sources.nextCursor) onLoadMoreSources(project.id, sources.nextCursor); }} />}
           {sources.loaded && usableSources.length === 0 && (
             <section className="empty-state">
               <p>
@@ -6287,6 +6338,7 @@ function PreparationPanel({
                   event.preventDefault();
                   setPreflight(null);
                   setMessage("");
+                  onCurrentTasksExpanded(true);
                   requestAnimationFrame(() => document.getElementById("current-transcriptions")?.scrollIntoView({block:"start"}));
                 }}
               >
@@ -6298,7 +6350,7 @@ function PreparationPanel({
         <div className={reviewingBatch ? "composer-footer batch-review-footer" : "composer-footer"}>
           {reviewingBatch
             ? <button type="button" className="secondary batch-change-plan" disabled={submitting} onClick={changeBatchPlan}>Изменить план</button>
-            : <a href="#current-transcriptions" className="button-like secondary">Текущие задания</a>}
+            : <a href="#current-transcriptions" className="button-like secondary" onClick={() => onCurrentTasksExpanded(true)}>Текущие задания</a>}
           <div>
             {!reviewingBatch && <b>Задач: {rows.length}</b>}
             <span>Будет создано транскрибаций: {activePreflight?.summary.process_count ?? plannedJobCount}</span>
@@ -6356,36 +6408,50 @@ function PreparationPanel({
           {notice.message}
         </p>
       ))}
-      <TranscriptionAnalyticsPanel
-        key={project.id}
-        projectId={project.id}
-        csrf={csrf}
-        onCsrf={onCsrf}
-      />
+      {historyOnly && !historyClearOpen && (
+        <HistoryAnalytics projectId={project.id} csrf={csrf} onCsrf={onCsrf}
+          expanded={historyAnalyticsExpanded} onExpanded={setHistoryAnalyticsExpanded} />
+      )}
       <section
         id="current-transcriptions"
-        className="sources"
+        className="sources card current-transcription-section"
         hidden={historyOnly || reviewingBatch}
-        aria-label="Текущие транскрибации"
+        aria-labelledby="current-transcriptions-title"
       >
-        <h2>Текущие транскрибации</h2>
+        <div className="current-transcription-heading">
+          <div>
+            <h2 id="current-transcriptions-title">Текущие задачи</h2>
+            {jobs.loaded && <p className="muted">В работе: {currentTaskCount} · Готово: {readyTaskCount}
+              {attentionTaskCount > 0 && <> · Требуют внимания: {attentionTaskCount}</>}
+            </p>}
+          </div>
+          <button type="button" className="secondary" aria-expanded={currentTasksVisible} aria-controls="current-transcription-list"
+            onClick={() => {
+              setLinkedJobAnchor("");
+              onCurrentTasksExpanded(!currentTasksVisible);
+            }}>
+            {currentTasksVisible ? "Свернуть задачи" : "Показать задачи"}
+          </button>
+        </div>
         {jobs.loading && <p role="status">Загрузка задач…</p>}
         {jobs.error && <p className="error">{jobs.error}</p>}
-        {jobs.loaded &&
-          !jobs.loading &&
-          currentTranscriptions.length === 0 &&
-          pinnedTerminalTranscriptions.length === 0 && (
-          <p className="notice">Текущих транскрибаций нет.</p>
-        )}
-        {eligibleTerminalJobs.length > 0 && <div className="bulk-selection-actions" aria-label="Завершённые задачи">
-          <button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set(eligibleTerminalJobs.slice(0,50).map((job) => job.id)))}>Выбрать завершённые (до 50)</button>
-          {selectedTerminalIds.size > 0 && <><button type="button" disabled={terminalBatchPending} onClick={() => void dismissSelectedTerminal()}>{terminalBatchPending ? "Убираем в историю…" : `Убрать выбранные в историю (${selectedTerminalIds.size})`}</button><button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set())}>Снять выбор задач</button></>}
-        </div>}
-        {terminalBatchMessage && <p role="status">{terminalBatchMessage}</p>}
-        {currentTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
-        {pinnedTerminalTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
+        <div id="current-transcription-list" hidden={!currentTasksVisible}>
+          {jobs.loaded &&
+            !jobs.loading &&
+            currentTranscriptions.length === 0 &&
+            pinnedTerminalTranscriptions.length === 0 && (
+            <p className="notice">Текущих транскрибаций нет.</p>
+          )}
+          {eligibleTerminalJobs.length > 0 && <div className="bulk-selection-actions" aria-label="Завершённые задачи">
+            <button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set(eligibleTerminalJobs.slice(0,50).map((job) => job.id)))}>Выбрать завершённые (до 50)</button>
+            {selectedTerminalIds.size > 0 && <><button type="button" disabled={terminalBatchPending} onClick={() => void dismissSelectedTerminal()}>{terminalBatchPending ? "Убираем в историю…" : `Убрать выбранные в историю (${selectedTerminalIds.size})`}</button><button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set())}>Снять выбор задач</button></>}
+          </div>}
+          {terminalBatchMessage && <p role="status">{terminalBatchMessage}</p>}
+          {currentTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
+          {pinnedTerminalTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
+        </div>
       </section>
-      <details className="recent-jobs history-transcriptions" open={historyOnly || undefined} hidden={reviewingBatch} data-history-review={historyClearOpen || undefined}>
+      <details className="recent-jobs history-transcriptions" open={historyOnly || undefined} hidden={reviewingBatch || (historyOnly && historyAnalyticsExpanded)} data-history-review={historyClearOpen || undefined}>
         <summary id="history-results" ref={historySummaryRef}>Недавние транскрибации · {recentTranscriptions.length}</summary>
         {historyClearMessage && !historyClearOpen && (
           <p role="status" className="notice">
@@ -6393,54 +6459,6 @@ function PreparationPanel({
           </p>
         )}
         <div className="history-workbench" hidden={historyClearOpen}>
-          <section className="card history-list" aria-label="Результаты истории">
-            <p className="muted" role="status">Найдено групп: {filteredHistory.length} · среди загруженных: {recentTranscriptions.length}</p>
-            {filteredHistory.length === 0 && <p role="status">Среди загруженных задач совпадений нет.</p>}
-            {shownHistory.map((presentation) => (
-              <div key={presentation.id} className="history-selection-row">
-                {renderTranscriptionPresentation(presentation, true)}
-                {presentation.jobs.map((job) => (
-                  <label key={job.id} className="history-selection-check">
-                    <input
-                      type="checkbox"
-                      checked={historySelection.has(job.id)}
-                      disabled={historyClearPending || (!historySelection.has(job.id) && selectedHistory.length >= 50)}
-                      onChange={(event) => changeHistorySelection(job.id, event.currentTarget.checked)}
-                    />
-                    Выбрать «{jobTitle(job)}»
-                  </label>
-                ))}
-              </div>
-            ))}
-            {bulkHistory.length > 0 && (
-              <label className="history-selection-check">
-                <input
-                  type="checkbox"
-                  checked={allShownHistorySelected}
-                  disabled={historyClearPending}
-                  onChange={(event) => setHistorySelection(new Set(event.currentTarget.checked ? bulkHistory.map((job) => job.id) : []))}
-                />
-                Выбрать показанные записи · {bulkHistory.length}
-              </label>
-            )}
-            {filteredHistory.length > 10 && <nav className="actions" aria-label="Страницы истории">
-              <button type="button" disabled={currentHistoryPage === 0} onClick={() => changeHistoryPage(currentHistoryPage - 1)}>Предыдущая страница истории</button>
-              <span role="status">Страница {currentHistoryPage + 1} из {historyPageCount}</span>
-              <button type="button" disabled={currentHistoryPage + 1 === historyPageCount} onClick={() => changeHistoryPage(currentHistoryPage + 1)}>Следующая страница истории</button>
-            </nav>}
-            {jobs.nextCursor && (
-              <button
-                type="button"
-                className="secondary"
-                disabled={jobs.loadingMore}
-                onClick={() => onLoadMoreJobs(project.id, jobs.nextCursor ?? "")}
-              >
-                {jobs.loadingMore
-                  ? "Загружаем транскрибации…"
-                  : "Показать ещё транскрибации"}
-              </button>
-            )}
-          </section>
           <section className="card history-tools" aria-labelledby="history-filters-title">
             <h3 id="history-filters-title">Фильтры</h3>
             <div className="history-filters">
@@ -6486,8 +6504,64 @@ function PreparationPanel({
               )}
             </div>
           </section>
+          <section className="card history-list" aria-labelledby="history-results-heading">
+            <h3 id="history-results-heading" tabIndex={-1} ref={historyResultsHeading}>Результаты истории</h3>
+            {jobs.error && historyOnly && <p role="alert" className="error">{jobs.error}</p>}
+            <p className="muted" role="status">Найдено групп: {filteredHistory.length} · среди загруженных: {recentTranscriptions.length}</p>
+            {filteredHistory.length === 0 && <p role="status">Среди загруженных задач совпадений нет.</p>}
+            {shownHistory.map((presentation) => (
+              <div key={presentation.id} className="history-selection-row">
+                {renderTranscriptionPresentation(presentation, true)}
+                {presentation.jobs.map((job) => (
+                  <label key={job.id} className="history-selection-check">
+                    <input
+                      type="checkbox"
+                      checked={historySelection.has(job.id)}
+                      disabled={historyClearPending || (!historySelection.has(job.id) && selectedHistory.length >= 50)}
+                      onChange={(event) => changeHistorySelection(job.id, event.currentTarget.checked)}
+                    />
+                    Выбрать «{jobTitle(job)}»
+                  </label>
+                ))}
+              </div>
+            ))}
+            {bulkHistory.length > 0 && (
+              <label className="history-selection-check">
+                <input
+                  type="checkbox"
+                  checked={allShownHistorySelected}
+                  disabled={historyClearPending}
+                  onChange={(event) => setHistorySelection(new Set(event.currentTarget.checked ? bulkHistory.map((job) => job.id) : []))}
+                />
+                Выбрать показанные записи · {bulkHistory.length}
+              </label>
+            )}
+            {filteredHistory.length > 10 && <nav className="actions" aria-label="Страницы истории">
+              <button type="button" disabled={currentHistoryPage === 0} onClick={() => changeHistoryPage(currentHistoryPage - 1)}>Предыдущая страница истории</button>
+              <span role="status">Страница {currentHistoryPage + 1} из {historyPageCount}</span>
+              <button type="button" disabled={currentHistoryPage + 1 === historyPageCount} onClick={() => changeHistoryPage(currentHistoryPage + 1)}>Следующая страница истории</button>
+            </nav>}
+            <div className="history-collection-actions">
+              <p className="muted">Загружено записей: {recentTranscriptions.length}</p>
+              <p className="visually-hidden" role="status">{historyPageMessage}</p>
+              {historyPageFailed && (
+                <p className="error" role="alert">{historyRefreshNeeded
+                  ? "Список записей изменился. Обновите список."
+                  : "Не удалось загрузить записи. Попробуйте ещё раз."}</p>
+              )}
+              {(historyCanRequest || Boolean(jobs.error && historyOnly)) && (
+                <button type="button" className="secondary" aria-disabled={jobs.loading || jobs.loadingMore}
+                  onClick={requestHistoryPage}>
+                  {historyPagePending ? "Загружаем записи…"
+                    : historyRefreshNeeded || (jobs.error && !jobs.nextCursor) ? "Обновить список"
+                    : historyPageFailed ? "Повторить загрузку"
+                    : "Загрузить ещё записи"}
+                </button>
+              )}
+            </div>
+          </section>
         </div>
-        {!historyClearOpen && (
+        {!historyClearOpen && selectedHistory.length > 0 && (
           <div className="history-selection-footer">
             <button
               type="button"
@@ -7020,6 +7094,7 @@ const transcriptionSectionIds = transcriptionSections.map(({ id }) => id);
 function ProjectsPage({
   active,
   ownerUserId,
+  currentTasksPreferenceKey,
   csrf,
   onCsrf,
   requestedProjectId,
@@ -7035,6 +7110,7 @@ function ProjectsPage({
 }: {
   active: boolean;
   ownerUserId: string;
+  currentTasksPreferenceKey: string | null;
   csrf: string;
   onCsrf: (csrf: string) => void;
   requestedProjectId: string | null;
@@ -7053,6 +7129,7 @@ function ProjectsPage({
     null,
   );
   const [projectsLoadingMore, setProjectsLoadingMore] = useState(false);
+  const [projectsPageFailure, setProjectsPageFailure] = useState("");
   const [sources, setSources] = useState<
     Record<string, typeof emptySourceState>
   >({});
@@ -7071,6 +7148,23 @@ function ProjectsPage({
   >({});
   const [transcriptionMode, setTranscriptionMode] =
     useState<TranscriptionMode>(parseTranscriptionMode);
+  const [currentTasksExpanded, setCurrentTasksExpanded] = useState(() => {
+    try {
+      return currentTasksPreferenceKey !== null && localStorage.getItem(currentTasksPreferenceKey) === "expanded";
+    } catch {
+      return false;
+    }
+  });
+  function changeCurrentTasksExpanded(expanded: boolean) {
+    setCurrentTasksExpanded(expanded);
+    if (currentTasksPreferenceKey !== null) {
+      try {
+        localStorage.setItem(currentTasksPreferenceKey, expanded ? "expanded" : "collapsed");
+      } catch {
+        // Storage can be unavailable. The current Workspace stays usable.
+      }
+    }
+  }
   const [historyReviewHeader, setHistoryReviewHeader] = useState<HistoryReviewHeader | null>(null);
   const [batchReviewHeader, setBatchReviewHeader] = useState<BatchReviewHeader | null>(null);
   const [liveScreenHeader, setLiveScreenHeader] = useState<LiveScreenHeader | null>(null);
@@ -7371,6 +7465,7 @@ function ProjectsPage({
   const loadMoreProjects = () => {
     if (!projectsNextCursor || projectsLoadingMore) return;
     const cursor = projectsNextCursor;
+    setProjectsPageFailure("");
     setProjectsLoadingMore(true);
     void settleLatestRequest(
       requestEpochsRef.current,
@@ -7382,7 +7477,7 @@ function ProjectsPage({
       },
       () => {
         setProjectsLoadingMore(false);
-        setError("Не удалось загрузить следующие рабочие области.");
+        setProjectsPageFailure("Не удалось загрузить следующие рабочие области.");
       },
       {
         controllers: requestControllersRef.current,
@@ -7459,16 +7554,18 @@ function ProjectsPage({
       },
     );
   };
-  const loadJobs = (projectId: string, cursor: string | null = null) => {
+  const loadJobs = (projectId: string, cursor: string | null = null, refreshHistory = false) => {
     const append = cursor !== null;
+    const historyRequest = append || refreshHistory;
     const requestKey = `jobs:${projectId}`;
     setJobs((current) => ({
       ...current,
       [projectId]: {
         ...(current[projectId] ?? emptyJobState),
-        loading: !append,
-        loadingMore: append,
+        loading: !historyRequest,
+        loadingMore: historyRequest,
         error: "",
+        historyPage: historyRequest ? "pending" : undefined,
       },
     }));
     void settleLatestRequest(
@@ -7487,15 +7584,19 @@ function ProjectsPage({
               ? appendUniqueItems(current[projectId]?.items ?? [], page.items)
               : page.items,
             nextCursor: page.nextCursor,
+            historyPage: append ? "appended" : refreshHistory ? "refreshed" : undefined,
           },
         })),
-      () =>
+      (failure) =>
         setJobs((current) => ({
           ...current,
           [projectId]: {
             loading: false,
             loadingMore: false,
-            error: "Не удалось загрузить задачи проекта.",
+            error: historyRequest ? "" : "Не удалось загрузить задачи проекта.",
+            historyPage: refreshHistory || (append && failure instanceof ApiError && failure.status === 422)
+              ? "refresh"
+              : append ? "retry" : undefined,
             loaded: true,
             items: current[projectId]?.items ?? [],
             nextCursor: current[projectId]?.nextCursor ?? null,
@@ -7540,6 +7641,9 @@ function ProjectsPage({
     if (requestedTranscriptionMode) {
       setTranscriptionMode(requestedTranscriptionMode);
       pushTranscriptionMode(requestedTranscriptionMode, true);
+    } else if (window.location.pathname === "/settings/analytics") {
+      setTranscriptionMode("history");
+      pushTranscriptionMode("history", true);
     } else if (new URLSearchParams(window.location.search).has("mode")) {
       setTranscriptionMode(parseTranscriptionMode());
     } else {
@@ -7612,7 +7716,7 @@ function ProjectsPage({
       )}
       {!loading && !error && projects.length > 1 && (
         <details className="card legacy-workspace-switcher">
-          <summary>Прежние рабочие области · {projects.length}</summary>
+          <summary id="legacy-workspace-results">Прежние рабочие области · {projects.length}</summary>
           <p className="muted">
             Они сохранены для доступа к ранее созданным данным. Новые
             транскрибации не требуют ручного создания или архивации проектов.
@@ -7636,18 +7740,9 @@ function ProjectsPage({
               </button>
             ))}
           </div>
-          {projectsNextCursor && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={projectsLoadingMore}
-              onClick={loadMoreProjects}
-            >
-              {projectsLoadingMore
-                ? "Загружаем рабочие области…"
-                : "Показать ещё рабочие области"}
-            </button>
-          )}
+          <CollectionPagination count={projects.length} hasMore={Boolean(projectsNextCursor)}
+            loading={projectsLoadingMore} targetId="legacy-workspace-results" failure={projectsPageFailure}
+            label="Показать ещё рабочие области" loadingLabel="Загружаем рабочие области…" onLoad={loadMoreProjects} />
         </details>
       )}
       {!loading && !error && selectedProject ? (
@@ -7683,6 +7778,8 @@ function ProjectsPage({
               >
                 <PreparationPanel
                   historyOnly={transcriptionMode === "history"}
+                  currentTasksExpanded={currentTasksExpanded}
+                  onCurrentTasksExpanded={changeCurrentTasksExpanded}
                   onHistoryReviewHeader={setHistoryReviewHeader}
                   onBatchReviewHeader={setBatchReviewHeader}
                   key={selectedProject.id}
@@ -7708,6 +7805,7 @@ function ProjectsPage({
                   }
                   onReloadSources={loadSources}
                   onReloadJobs={loadJobs}
+                  onRefreshHistory={(projectId) => loadJobs(projectId, null, true)}
                   onLoadMoreJobs={(projectId, cursor) =>
                     loadJobs(projectId, cursor)
                   }
@@ -9496,10 +9594,13 @@ function SettingsPage({
           {section === "connections" && (
             <section aria-labelledby="connections-settings-title">
           <h2 id="connections-settings-title">Подключения</h2>
-          <nav className="connection-group-nav" aria-label="Группы подключений">
-            <a href="#connection-providers">Провайдеры</a>
-            <a href="#connection-storage">Облачные диски</a>
-            <a href="#connection-computer">Компьютер</a>
+          <nav className="connection-group-nav" aria-label="На этой странице">
+            <p className="connection-group-nav-title" aria-hidden="true">На этой странице</p>
+            <div className="connection-group-links">
+              <a href="#connection-providers"><span aria-hidden="true">↓</span> Провайдеры</a>
+              <a href="#connection-storage"><span aria-hidden="true">↓</span> Облачные диски</a>
+              <a href="#connection-computer"><span aria-hidden="true">↓</span> Компьютер</a>
+            </div>
           </nav>
           {oauthMessage && (
             <p className="notice" role="status">
@@ -9574,13 +9675,14 @@ function SettingsPage({
               {createCredentialProvider === "tbank" && <><p className="muted">Укажите пару API_KEY и SECRET_KEY из кабинета VoiceKit. Оба значения будут зашифрованы вместе.</p><label>API_KEY VoiceKit<input name="tbank_api_key" type="password" autoComplete="new-password" spellCheck={false} disabled={createCredentialPending} required /></label></>}
               {createCredentialProvider === "gemini" && <p className="muted">Нужен отдельный Gemini API key. Ключ Google Picker или подключение Drive не подходят. Подписка на Gemini сама по себе не подтверждает доступ к платному API.</p>}
               {createCredentialProvider === "yandex" && (
-                <input
-                  name="yandex_folder_id"
-                  autoComplete="off"
-                  placeholder="ID каталога Yandex"
-                  disabled={createCredentialPending}
-                  required
-                />
+                <label>ID каталога Yandex
+                  <input
+                    name="yandex_folder_id"
+                    autoComplete="off"
+                    disabled={createCredentialPending}
+                    required
+                  />
+                </label>
               )}
               <label>Метка ключа<input
                 name="credential_label"
@@ -9670,18 +9772,19 @@ function SettingsPage({
                       autoComplete="off"
                     >
                       {credential.provider === "tbank" && <label>Новый API_KEY VoiceKit<input name="replacement_tbank_api_key" type="password" autoComplete="new-password" spellCheck={false} disabled={mutationPending} required /></label>}
-                      <input
-                        name="replacement_credential_raw_value"
-                        type="password"
-                        autoComplete="new-password"
-                        spellCheck={false}
-                        data-1p-ignore="true"
-                        data-lpignore="true"
-                        data-bwignore="true"
-                        placeholder="Новый ключ для замены"
-                        disabled={mutationPending}
-                        required
-                      />
+                      <label>Новый ключ для замены
+                        <input
+                          name="replacement_credential_raw_value"
+                          type="password"
+                          autoComplete="new-password"
+                          spellCheck={false}
+                          data-1p-ignore="true"
+                          data-lpignore="true"
+                          data-bwignore="true"
+                          disabled={mutationPending}
+                          required
+                        />
+                      </label>
                       <button className="primary" disabled={mutationPending}>
                         {activeMutation?.kind === "replace"
                           ? "Сохраняем…"
@@ -9957,6 +10060,15 @@ function DiagnosticsSettings({
     new Map<string, AbortController>(),
   );
   const eventsPagePendingRef = useRef(false);
+  const auditAdvanceTrigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    const trigger = auditAdvanceTrigger.current;
+    if (!trigger || auditLoadingMore) return;
+    auditAdvanceTrigger.current = null;
+    if (!auditNextCursor && !auditMessage && (document.activeElement === trigger || document.activeElement === document.body)) {
+      document.getElementById("security-audit-title")?.focus();
+    }
+  }, [auditLoadingMore, auditMessage, auditNextCursor]);
   const exportPendingRef = useRef(false);
   const exportRequestEpochsRef = useRef(new Map<string, number>());
   const exportRequestControllersRef = useRef(
@@ -10734,7 +10846,7 @@ function DiagnosticsSettings({
         {eventsState === "loading" && timeline.length === 0 && (
           <p role="status">Загружаем события…</p>
         )}
-        {eventsState === "error" && (
+        {eventsState === "error" && !failedEventsCursor && (
           <div className="error">
             <p>Не удалось загрузить события.</p>
             <button
@@ -10750,7 +10862,7 @@ function DiagnosticsSettings({
         )}
         {timeline.length > 0 && (
           <details className="diagnostics-event-log">
-            <summary>
+            <summary id="diagnostic-event-results">
               Журнал событий · требует внимания {priorityTimeline.length} · информационных {informationalTimeline.length}
             </summary>
             {priorityTimeline.length > 0 && (
@@ -10766,16 +10878,12 @@ function DiagnosticsSettings({
                 </ul>
               </details>
             )}
-            {nextCursor && eventsState !== "error" && (
-              <button
-                type="button"
-                disabled={eventsState === "loading"}
-                aria-busy={eventsState === "loading" || undefined}
-                onClick={() => loadEvents(nextCursor)}
-              >
-                Показать ещё
-              </button>
-            )}
+            <CollectionPagination count={timeline.length} hasMore={Boolean(nextCursor)}
+              loading={eventsState === "loading" && eventsPagePendingRef.current}
+              disabled={eventsState === "loading"} targetId="diagnostic-event-results"
+              failure={eventsState === "error" && failedEventsCursor ? "Не удалось загрузить события." : undefined}
+              label="Показать ещё" retryLabel="Повторить загрузку событий"
+              onLoad={() => { if (nextCursor) loadEvents(nextCursor); }} />
           </details>
         )}
       </section>
@@ -10862,7 +10970,7 @@ function DiagnosticsSettings({
         aria-labelledby="security-audit-title"
         aria-busy={auditState === "loading" || undefined}
       >
-        <details><summary><h3 id="security-audit-title">Аудит безопасности</h3></summary>
+        <details><summary><h3 id="security-audit-title" tabIndex={-1}>Аудит безопасности</h3></summary>
         <nav className="actions" aria-label="Страницы журнала безопасности">
           <button type="button" disabled={auditPageNumber === 1 || auditLoadingMore} onClick={onPreviousAudit}>Предыдущая страница аудита</button>
           <span role="status">Страница журнала {auditPageNumber}</span>
@@ -10899,8 +11007,12 @@ function DiagnosticsSettings({
           <button
             type="button"
             className="secondary"
-            disabled={auditLoadingMore}
-            onClick={onLoadMoreAudit}
+            aria-disabled={auditLoadingMore}
+            onClick={(event) => {
+              if (auditLoadingMore) return;
+              auditAdvanceTrigger.current = event.currentTarget;
+              onLoadMoreAudit();
+            }}
           >
             {auditLoadingMore
               ? "Загружаем события…"
@@ -11417,8 +11529,10 @@ function PlatformShell() {
         {projectsOpened && (
           <div hidden={page !== "projects"}>
             <ProjectsPage
+              key={user.id ?? user.email}
               active={page === "projects"}
               ownerUserId={user.email}
+              currentTasksPreferenceKey={user.id ? `voiceops.studio.current-tasks.v1:${user.id}` : null}
               csrf={csrf}
               onCsrf={(token) => {
                 setSession((current) => ({ ...current, csrf: token }));
@@ -11467,19 +11581,7 @@ function PlatformShell() {
               navigate("projects");
             }} />
         )}
-        {page === "settings" && settingsSection === "analytics" && (
-          <section className="settings-landing">
-            <header className="workspace-heading">
-              <h1 className="page-title">Аналитика и расход</h1>
-              <p>Проверьте задания и данные о расходах провайдеров.</p>
-            </header>
-            <SettingsAnalytics csrf={csrf} onCsrf={refreshSettingsCsrf} requestProjects={requestProjectCollection} />
-            <footer className="workspace-action-bar">
-              <button type="button" onClick={() => navigate("settings", "overview")}>К настройкам</button>
-            </footer>
-          </section>
-        )}
-        {page === "settings" && settingsSection !== "overview" && settingsSection !== "analytics" && settingsSection !== "devices" && (
+        {page === "settings" && settingsSection !== "overview" && settingsSection !== "devices" && (
           <SettingsPage
             user={user}
             csrf={csrf}

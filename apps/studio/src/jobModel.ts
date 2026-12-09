@@ -136,6 +136,7 @@ export type JobState = {
   loaded: boolean;
   items: TranscriptionJob[];
   nextCursor: string | null;
+  historyPage?: "pending" | "appended" | "refreshed" | "retry" | "refresh";
 };
 
 export function jobTitle(job: Pick<TranscriptionJob, "title" | "created_at"> & Partial<Pick<TranscriptionJob, "source_names" | "source_count">>) {

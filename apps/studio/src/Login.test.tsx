@@ -273,6 +273,29 @@ describe("Login auth boundary", () => {
     expect(loginReads).toBe(2);
   });
 
+  it.each([
+    ["75", /Попробуйте снова через 2 минуты/],
+    [undefined, /Попробуйте позже/],
+  ])("uses the server retry hint when sign-in is rate limited (%s)", async (retryAfter, message) => {
+    const onLogin = vi.fn();
+    const headers = new Headers();
+    if (retryAfter) headers.set("Retry-After", retryAfter);
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.endsWith("/api/auth/bootstrap-status")) return json({ bootstrap_required: false });
+      if (url.endsWith("/api/auth/login-context")) return json({ login_csrf_token: "login-context" });
+      if (url.endsWith("/api/auth/login")) return Promise.resolve(new Response(null, { status: 429, headers }));
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+
+    render(<Login onLogin={onLogin} />);
+    await screen.findByRole("heading", { name: "Вход в VoiceOps Studio" });
+    await userEvent.type(screen.getByLabelText("Email"), "synthetic@example.test");
+    await userEvent.type(screen.getByLabelText("Пароль"), "synthetic-password");
+    await userEvent.click(screen.getByRole("button", { name: "Войти" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(onLogin).not.toHaveBeenCalled();
+  });
+
   it("aborts login ownership on teardown and ignores a late success", async () => {
     let loginSignal: AbortSignal | undefined;
     let resolveLogin: ((response: Response) => void) | undefined;
