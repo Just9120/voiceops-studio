@@ -5010,6 +5010,15 @@ button.studio-accent-option {
   .model-profile-view .workspace-action-bar { display: grid; grid-template-columns: minmax(0, 1fr); }
 }
 
+.current-transcription-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.current-transcription-heading :is(h2, p) { margin: 0; }
+
 .history-workbench:not([hidden]) {
   display: grid;
   gap: .75rem 1rem;

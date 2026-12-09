@@ -1617,6 +1617,8 @@ type LongMediaReview = {
 
 function PreparationPanel({
   historyOnly,
+  currentTasksExpanded,
+  onCurrentTasksExpanded,
   onHistoryReviewHeader,
   onBatchReviewHeader,
   project,
@@ -1656,6 +1658,8 @@ function PreparationPanel({
   clearBatchSubmission,
 }: {
   historyOnly: boolean;
+  currentTasksExpanded: boolean;
+  onCurrentTasksExpanded: (expanded: boolean) => void;
   onHistoryReviewHeader: (header: HistoryReviewHeader | null) => void;
   onBatchReviewHeader: (header: BatchReviewHeader | null) => void;
   project: Project;
@@ -1844,6 +1848,13 @@ function PreparationPanel({
   const historyResultsHeading = useRef<HTMLHeadingElement>(null);
   const historyPageRequest = useRef<{ count: number; trigger: HTMLButtonElement } | null>(null);
   const [historyPageMessage, setHistoryPageMessage] = useState("");
+  const [linkedJobAnchor, setLinkedJobAnchor] = useState(() => window.location.hash);
+  useEffect(() => {
+    const updateAnchor = () => setLinkedJobAnchor(window.location.hash);
+    updateAnchor();
+    window.addEventListener("hashchange", updateAnchor);
+    return () => window.removeEventListener("hashchange", updateAnchor);
+  }, [historyOnly]);
   const returnHistoryFocusRef = useRef(false);
   useEffect(() => {
     if (historyClearOpen) {
@@ -4711,7 +4722,13 @@ function PreparationPanel({
     (historyStatus === "all" || job.status === historyStatus) &&
     (!historyDays || Date.parse(job.created_at) >= historyStart),
   ));
-  const eligibleTerminalJobs=pinnedTerminalTranscriptions.flatMap((group) => group.jobs).filter((job) => job.history_attention_required !== true);
+  const eligibleTerminalJobs = pinnedTerminalTranscriptions.flatMap((group) => group.jobs).filter((job) => job.history_attention_required !== true);
+  const currentTaskCount = currentTranscriptions.reduce((count, group) => count + group.jobs.length, 0);
+  const linkedCurrentTask = linkedJobAnchor.startsWith("#job-") && [...currentTranscriptions, ...pinnedTerminalTranscriptions]
+    .some((group) => group.jobs.some((job) => `#job-${job.id}` === linkedJobAnchor));
+  const currentTasksVisible = currentTasksExpanded || linkedCurrentTask;
+  const readyTaskCount = eligibleTerminalJobs.filter((job) => job.status === "completed").length;
+  const attentionTaskCount = pinnedTerminalTranscriptions.reduce((count, group) => count + group.jobs.length, 0) - readyTaskCount;
   async function dismissSelectedTerminal() {
     if (terminalBatchRef.current) return;
     const targets=eligibleTerminalJobs.filter((job) => selectedTerminalIds.has(job.id)).slice(0,50);
@@ -6321,6 +6338,7 @@ function PreparationPanel({
                   event.preventDefault();
                   setPreflight(null);
                   setMessage("");
+                  onCurrentTasksExpanded(true);
                   requestAnimationFrame(() => document.getElementById("current-transcriptions")?.scrollIntoView({block:"start"}));
                 }}
               >
@@ -6332,7 +6350,7 @@ function PreparationPanel({
         <div className={reviewingBatch ? "composer-footer batch-review-footer" : "composer-footer"}>
           {reviewingBatch
             ? <button type="button" className="secondary batch-change-plan" disabled={submitting} onClick={changeBatchPlan}>Изменить план</button>
-            : <a href="#current-transcriptions" className="button-like secondary">Текущие задания</a>}
+            : <a href="#current-transcriptions" className="button-like secondary" onClick={() => onCurrentTasksExpanded(true)}>Текущие задания</a>}
           <div>
             {!reviewingBatch && <b>Задач: {rows.length}</b>}
             <span>Будет создано транскрибаций: {activePreflight?.summary.process_count ?? plannedJobCount}</span>
@@ -6398,26 +6416,42 @@ function PreparationPanel({
       />
       <section
         id="current-transcriptions"
-        className="sources"
+        className="sources card current-transcription-section"
         hidden={historyOnly || reviewingBatch}
-        aria-label="Текущие транскрибации"
+        aria-labelledby="current-transcriptions-title"
       >
-        <h2>Текущие транскрибации</h2>
+        <div className="current-transcription-heading">
+          <div>
+            <h2 id="current-transcriptions-title">Текущие задачи</h2>
+            {jobs.loaded && <p className="muted">В работе: {currentTaskCount} · Готово: {readyTaskCount}
+              {attentionTaskCount > 0 && <> · Требуют внимания: {attentionTaskCount}</>}
+            </p>}
+          </div>
+          <button type="button" className="secondary" aria-expanded={currentTasksVisible} aria-controls="current-transcription-list"
+            onClick={() => {
+              setLinkedJobAnchor("");
+              onCurrentTasksExpanded(!currentTasksVisible);
+            }}>
+            {currentTasksVisible ? "Свернуть задачи" : "Показать задачи"}
+          </button>
+        </div>
         {jobs.loading && <p role="status">Загрузка задач…</p>}
         {jobs.error && <p className="error">{jobs.error}</p>}
-        {jobs.loaded &&
-          !jobs.loading &&
-          currentTranscriptions.length === 0 &&
-          pinnedTerminalTranscriptions.length === 0 && (
-          <p className="notice">Текущих транскрибаций нет.</p>
-        )}
-        {eligibleTerminalJobs.length > 0 && <div className="bulk-selection-actions" aria-label="Завершённые задачи">
-          <button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set(eligibleTerminalJobs.slice(0,50).map((job) => job.id)))}>Выбрать завершённые (до 50)</button>
-          {selectedTerminalIds.size > 0 && <><button type="button" disabled={terminalBatchPending} onClick={() => void dismissSelectedTerminal()}>{terminalBatchPending ? "Убираем в историю…" : `Убрать выбранные в историю (${selectedTerminalIds.size})`}</button><button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set())}>Снять выбор задач</button></>}
-        </div>}
-        {terminalBatchMessage && <p role="status">{terminalBatchMessage}</p>}
-        {currentTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
-        {pinnedTerminalTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
+        <div id="current-transcription-list" hidden={!currentTasksVisible}>
+          {jobs.loaded &&
+            !jobs.loading &&
+            currentTranscriptions.length === 0 &&
+            pinnedTerminalTranscriptions.length === 0 && (
+            <p className="notice">Текущих транскрибаций нет.</p>
+          )}
+          {eligibleTerminalJobs.length > 0 && <div className="bulk-selection-actions" aria-label="Завершённые задачи">
+            <button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set(eligibleTerminalJobs.slice(0,50).map((job) => job.id)))}>Выбрать завершённые (до 50)</button>
+            {selectedTerminalIds.size > 0 && <><button type="button" disabled={terminalBatchPending} onClick={() => void dismissSelectedTerminal()}>{terminalBatchPending ? "Убираем в историю…" : `Убрать выбранные в историю (${selectedTerminalIds.size})`}</button><button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set())}>Снять выбор задач</button></>}
+          </div>}
+          {terminalBatchMessage && <p role="status">{terminalBatchMessage}</p>}
+          {currentTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
+          {pinnedTerminalTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
+        </div>
       </section>
       <details className="recent-jobs history-transcriptions" open={historyOnly || undefined} hidden={reviewingBatch} data-history-review={historyClearOpen || undefined}>
         <summary id="history-results" ref={historySummaryRef}>Недавние транскрибации · {recentTranscriptions.length}</summary>
@@ -7062,6 +7096,7 @@ const transcriptionSectionIds = transcriptionSections.map(({ id }) => id);
 function ProjectsPage({
   active,
   ownerUserId,
+  currentTasksPreferenceKey,
   csrf,
   onCsrf,
   requestedProjectId,
@@ -7077,6 +7112,7 @@ function ProjectsPage({
 }: {
   active: boolean;
   ownerUserId: string;
+  currentTasksPreferenceKey: string | null;
   csrf: string;
   onCsrf: (csrf: string) => void;
   requestedProjectId: string | null;
@@ -7113,6 +7149,23 @@ function ProjectsPage({
   >({});
   const [transcriptionMode, setTranscriptionMode] =
     useState<TranscriptionMode>(parseTranscriptionMode);
+  const [currentTasksExpanded, setCurrentTasksExpanded] = useState(() => {
+    try {
+      return currentTasksPreferenceKey !== null && localStorage.getItem(currentTasksPreferenceKey) === "expanded";
+    } catch {
+      return false;
+    }
+  });
+  function changeCurrentTasksExpanded(expanded: boolean) {
+    setCurrentTasksExpanded(expanded);
+    if (currentTasksPreferenceKey !== null) {
+      try {
+        localStorage.setItem(currentTasksPreferenceKey, expanded ? "expanded" : "collapsed");
+      } catch {
+        // Storage can be unavailable. The current Workspace stays usable.
+      }
+    }
+  }
   const [historyReviewHeader, setHistoryReviewHeader] = useState<HistoryReviewHeader | null>(null);
   const [batchReviewHeader, setBatchReviewHeader] = useState<BatchReviewHeader | null>(null);
   const [liveScreenHeader, setLiveScreenHeader] = useState<LiveScreenHeader | null>(null);
@@ -7731,6 +7784,8 @@ function ProjectsPage({
               >
                 <PreparationPanel
                   historyOnly={transcriptionMode === "history"}
+                  currentTasksExpanded={currentTasksExpanded}
+                  onCurrentTasksExpanded={changeCurrentTasksExpanded}
                   onHistoryReviewHeader={setHistoryReviewHeader}
                   onBatchReviewHeader={setBatchReviewHeader}
                   key={selectedProject.id}
@@ -11471,8 +11526,10 @@ function PlatformShell() {
         {projectsOpened && (
           <div hidden={page !== "projects"}>
             <ProjectsPage
+              key={user.id ?? user.email}
               active={page === "projects"}
               ownerUserId={user.email}
+              currentTasksPreferenceKey={user.id ? `voiceops.studio.current-tasks.v1:${user.id}` : null}
               csrf={csrf}
               onCsrf={(token) => {
                 setSession((current) => ({ ...current, csrf: token }));

@@ -863,7 +863,9 @@ test('uncertain provider result can be explicitly closed without another provide
   const navigation = await login(page);
   await openResultTranscriptions(page, navigation);
 
-  const currentJobs = page.getByLabel('Текущие транскрибации');
+  const currentJobs = page.getByRole('region', { name: 'Текущие задачи' });
+  const currentTasksDisclosure = currentJobs.getByRole('button', { name: 'Показать задачи' });
+  if (await currentTasksDisclosure.isVisible()) await currentTasksDisclosure.click();
   const jobCard = currentJobs
     .locator('article.source-card')
     .filter({ hasText: UNCERTAIN_JOB })
@@ -983,7 +985,9 @@ test('unresolved output reconciliation waits for an explicit safe action', async
   const navigation = await login(page);
   await openResultTranscriptions(page, navigation);
 
-  const currentJobs = page.getByLabel('Текущие транскрибации');
+  const currentJobs = page.getByRole('region', { name: 'Текущие задачи' });
+  const currentTasksDisclosure = currentJobs.getByRole('button', { name: 'Показать задачи' });
+  if (await currentTasksDisclosure.isVisible()) await currentTasksDisclosure.click();
   const jobCard = currentJobs
     .locator('article.source-card')
     .filter({ hasText: RECONCILIATION_JOB })
@@ -1266,7 +1270,9 @@ test('processing cancellation records a request without claiming completion', as
     progress.getByText('Сохранение документа').locator('..'),
   ).toContainText('Ожидает');
 
-  const currentJobs = page.getByRole('region', { name: 'Текущие транскрибации' });
+  const currentJobs = page.getByRole('region', { name: 'Текущие задачи' });
+  const currentTasksDisclosure = currentJobs.getByRole('button', { name: 'Показать задачи' });
+  if (await currentTasksDisclosure.isVisible()) await currentTasksDisclosure.click();
   const processingCard = currentJobs
     .locator('article.source-card')
     .filter({ hasText: PROCESSING_CANCELLATION_JOB })
@@ -1410,7 +1416,9 @@ test('queued cancellation performs one bounded API mutation', async ({
   await expect(progress.getByText('Готово', { exact: true })).toHaveCount(0);
   await expect(progress.getByText('Проверено', { exact: true })).toHaveCount(0);
 
-  const currentJobs = page.getByRole('region', { name: 'Текущие транскрибации' });
+  const currentJobs = page.getByRole('region', { name: 'Текущие задачи' });
+  const currentTasksDisclosure = currentJobs.getByRole('button', { name: 'Показать задачи' });
+  if (await currentTasksDisclosure.isVisible()) await currentTasksDisclosure.click();
   const queuedCard = currentJobs
     .locator('article.source-card')
     .filter({ hasText: QUEUED_CANCELLATION_JOB })
@@ -1564,7 +1572,9 @@ test('retry-safe provider rejection performs one explicit requeue mutation', asy
     retry_safe_source_count: 0,
   });
 
-  const currentJobs = page.getByRole('region', { name: 'Текущие транскрибации' });
+  const currentJobs = page.getByRole('region', { name: 'Текущие задачи' });
+  const currentTasksDisclosure = currentJobs.getByRole('button', { name: 'Показать задачи' });
+  if (await currentTasksDisclosure.isVisible()) await currentTasksDisclosure.click();
   const queuedRetryCard = currentJobs
     .locator('article.source-card')
     .filter({ hasText: RETRY_SAFE_JOB })

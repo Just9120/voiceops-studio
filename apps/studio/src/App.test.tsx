@@ -852,9 +852,15 @@ async function openProjectsPage() {
   ).toBeInTheDocument();
 }
 
+async function showCurrentTasks() {
+  const disclosure = screen.queryByRole("button", { name: "Показать задачи" });
+  if (disclosure) await userEvent.click(disclosure);
+}
+
 async function openSelectedProjectJobs() {
   await openProjectsPage();
   await screen.findByRole("form", { name: "Композитор пакетных задач" });
+  await showCurrentTasks();
 }
 
 async function chooseExistingSource(rowNumber: number, sourceName: string) {
@@ -3393,6 +3399,7 @@ describe("Studio PWA", () => {
 
     renderApp();
     await openProjectsPage();
+    await showCurrentTasks();
     const multi = await screen.findByRole("article", {
       name: "Группа транскрибаций · 2",
     });
@@ -6919,6 +6926,7 @@ describe("Studio PWA", () => {
     expect(screen.getByText(/Отмена запрошена:/)).toBeInTheDocument();
     expect(screen.getByText("Отмена запрошена")).toBeInTheDocument();
     expect(screen.getByText("Файлов: 2")).toBeInTheDocument();
+    await showCurrentTasks();
     const processingProgress = await screen.findByLabelText(
       "Прогресс задачи job-processing",
     );
@@ -9640,6 +9648,7 @@ describe("Studio PWA", () => {
     ).toBe(false);
 
     await screen.findByRole("form", { name: "Композитор пакетных задач" });
+    await showCurrentTasks();
     expect(await screen.findByText("Focused output job")).toBeInTheDocument();
     expect(
       (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.some(([url]) =>
@@ -10400,7 +10409,7 @@ describe("Studio PWA", () => {
 
     await openFocusedJobsList();
 
-    const current = screen.getByLabelText("Текущие транскрибации");
+    const current = screen.getByLabelText("Текущие задачи");
     expect(current).toHaveTextContent("Focused output job");
     expect(current).toHaveTextContent(
       "Эта задача требует решения и сохранена после очистки истории.",

@@ -96,7 +96,7 @@ async function fixtures(page: Page) {
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname.replace(/^\/api/, '');
     let value: unknown = {ok: true};
-    if (path === '/auth/session' || path === '/auth/csrf') value = {authenticated: true, csrf_token: 'synthetic-csrf', user: {email: 'layout@example.test', role: 'admin', accent_color: 'blue'}};
+    if (path === '/auth/session' || path === '/auth/csrf') value = {authenticated: true, csrf_token: 'synthetic-csrf', user: {id: 'synthetic-layout-owner', email: 'layout@example.test', role: 'admin', accent_color: 'blue'}};
     else if (path === '/auth/bootstrap-status') value = {bootstrap_required: false};
     else if (path === '/projects') value = {projects: [project], next_cursor: null};
     else if (path === '/transcriptions/workspace') value = {project, created: false};
@@ -294,7 +294,24 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await noHorizontalOverflow(page);
 
     await page.getByRole('tab', {name:'Обычная транскрибация',exact:true}).click();
+    const currentTasks = page.getByRole('region', {name:'Текущие задачи'});
+    const showTasks = currentTasks.getByRole('button', {name:'Показать задачи'});
     const jobMenu = page.getByRole('button', {name:'Действия задания: Запись в очереди',exact:true});
+    await expect(showTasks).toHaveAttribute('aria-expanded', 'false');
+    await expect(jobMenu).toBeHidden();
+    await showTasks.click();
+    await expect(jobMenu).toBeVisible();
+    await page.getByRole('tab', {name:'История',exact:true}).click();
+    await page.getByRole('tab', {name:'Обычная транскрибация',exact:true}).click();
+    await expect(jobMenu).toBeVisible();
+    if (viewport.width === 390) {
+      await page.reload();
+      await expect(jobMenu).toBeVisible();
+      await currentTasks.getByRole('button', {name:'Свернуть задачи'}).click();
+      await page.reload();
+      await expect(jobMenu).toBeHidden();
+      await showTasks.click();
+    }
     await jobMenu.click();
     await page.getByRole('menuitem', {name:'Отменить задание…',exact:true}).click();
     const heading = page.getByRole('heading', {name:'Отменить транскрибацию?',exact:true});
@@ -353,7 +370,9 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     const dialogs: string[] = [];
     page.on('dialog', dialog => { dialogs.push(dialog.type()); return dialog.dismiss(); });
     await page.goto('/transcriptions');
-    await page.getByRole('region', {name:'Текущие транскрибации'}).getByRole('button', {name:'Открыть',exact:true}).click();
+    const currentTasks = page.getByRole('region', {name:'Текущие задачи'});
+    await currentTasks.getByRole('button', {name:'Показать задачи'}).click();
+    await currentTasks.getByRole('button', {name:'Открыть',exact:true}).click();
     const trigger = page.getByRole('button', {name:'Повторить безопасную обработку',exact:true});
     await expect(trigger).toBeVisible();
     await trigger.focus();
