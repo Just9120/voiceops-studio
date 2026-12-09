@@ -194,7 +194,7 @@ export function NotificationsPanel({
       {preferences && (
         <article className="card notification-channel">
           <div>
-            <h3>Уведомления в Telegram</h3>
+            <h3>Telegram</h3>
             <p className="muted" role="status">
               {preferences.channels.telegram.enabled && preferences.channels.telegram.configured ? "Включены" : "Выключены"}
             </p>

@@ -49,7 +49,7 @@ describe("NotificationsPanel", () => {
     const onCsrf = vi.fn();
     render(<NotificationsPanel csrf="csrf-safe" onCsrf={onCsrf} />);
 
-    expect(await screen.findByRole("heading", { name: "Уведомления в Telegram" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Telegram" })).toBeInTheDocument();
     expect(screen.queryByText("Уведомления в браузере")).not.toBeInTheDocument();
     expect(screen.queryByText("Email")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("switch", { name: "Уведомления в Telegram" }));

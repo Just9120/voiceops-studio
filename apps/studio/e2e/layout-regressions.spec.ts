@@ -175,7 +175,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await page.getByRole('tab', {name:'Уведомления', exact:true}).click();
     const telegram = page.locator('.notification-channel');
     const title = telegram.getByRole('heading', {name:'Telegram', exact:true});
-    const toggle = telegram.getByRole('button', {name:'Выключить', exact:true});
+    const toggle = telegram.getByRole('switch', {name:'Уведомления в Telegram', exact:true});
     await expect(toggle).toBeVisible();
     const card = (await telegram.boundingBox())!;
     const heading = (await title.boundingBox())!;
@@ -1119,11 +1119,11 @@ test('manifest export confirms the chosen folder before saving JSON', async ({pa
   const choose = async () => {
     await trigger.click();
     await page.getByRole('dialog').getByRole('button',{name:'Выбрать эту папку',exact:true}).click();
-    await expect(page.getByRole('heading',{level:1,name:'Экспорт манифеста'})).toBeFocused();
+    await expect(page.getByRole('heading',{level:1,name:'Список документов для Google Drive'})).toBeFocused();
   };
   await choose();
   await expect(page.getByRole('region',{name:'Список документов для Google Drive',exact:true}).getByText('Мой диск')).toBeVisible();
-  await expect(page.getByText(/Внешние документы останутся на диске/)).toBeVisible();
+  await expect(page.getByText(/Тексты расшифровок и ключи в файл не входят/)).toBeVisible();
   expect(exports).toBe(0);
   await page.getByRole('button',{name:'Назад',exact:true}).click();
   await expect(trigger).toBeFocused();

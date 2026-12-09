@@ -1475,7 +1475,7 @@ export function TranscriptCatalogMigrationPanel({
   useEffect(() => () => onScreenHeaderChange?.(null), [onScreenHeaderChange]);
   useEffect(() => {
     if (focusedScreen === "manifest") onScreenHeaderChange?.({
-      title: "Экспорт манифеста",
+      title: "Список документов для Google Drive",
       description: "Сохраните список документов и настройки в выбранную папку Google Drive.",
     });
     if (!focusedScreen && returnManifestFocus.current) {
