@@ -49,7 +49,8 @@ async function setup(statuses: unknown[] = [active([1]), active([1, 2]), active(
   const add = await screen.findByRole("button", { name: "Добавить файлы", exact: true });
   await waitFor(() => expect(add).toBeEnabled());
   await userEvent.click(add);
-  await userEvent.click(await screen.findByRole("tab", { name: "Загрузить в Studio" }));
+  await userEvent.click(await screen.findByRole("button", { name: "С устройства", exact: true }));
+  await userEvent.click(screen.getByRole("radio", { name: /^В Studio/ }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Выбрать и загрузить в Studio" })).toBeEnabled());
   const upload = async () => {
     await userEvent.upload(screen.getByLabelText("Выбрать файлы для загрузки в Studio"), new File([new Uint8Array(fileSize)], "reference.wav", { type: "audio/wav" }));

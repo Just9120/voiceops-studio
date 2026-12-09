@@ -463,7 +463,7 @@ describe("AudioPreparationPage", () => {
       const add = screen.getByRole("button", { name: "Добавить файлы", exact: true });
       await waitFor(() => expect(add).toBeEnabled());
       await userEvent.click(add);
-      const choose = await screen.findByRole("button", { name: "Выбрать файлы в Google Drive" });
+      const choose = await screen.findByRole("button", { name: "Из Google Drive" });
       await userEvent.click(choose);
       expect(await screen.findByText(/Studio не подтвердила добавление/)).toBeInTheDocument();
       expect(choose).toBeEnabled();
@@ -492,7 +492,7 @@ describe("AudioPreparationPage", () => {
     await screen.findByRole("heading", { name: "Готовое аудио" });
     if (flow === "folder") await userEvent.click(screen.getByRole("checkbox", { name: "Автоматически сохранить копию в Google Drive" }));
     if (flow === "source") await userEvent.click(screen.getByRole("button", { name: "Добавить файлы", exact: true }));
-    const label = flow === "source" ? "Выбрать файлы в Google Drive" : flow === "folder" ? "Выбрать папку" : "Сохранить в Google Drive";
+    const label = flow === "source" ? "Из Google Drive" : flow === "folder" ? "Выбрать папку" : "Сохранить в Google Drive";
     await userEvent.click(screen.getByRole("button", { name: label, exact: true }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Переподключите Google Drive в настройках и повторите выбор.");
     expect(screen.queryByText("google_reauthorization_required")).not.toBeInTheDocument();
@@ -789,7 +789,8 @@ describe("AudioPreparationPage", () => {
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await screen.findByRole("heading", { name: "Подготовка аудио" });
     await userEvent.click(screen.getByRole("button", { name: "Добавить файлы", exact: true }));
-    await userEvent.click(screen.getByRole("tab", { name: "Обработать на устройстве" }));
+    await userEvent.click(screen.getByRole("button", { name: "С устройства", exact: true }));
+    expect(screen.getByRole("radio", { name: /^В браузере/ })).toBeChecked();
 
     await userEvent.upload(
       screen.getByLabelText("Выбрать файлы для обработки на устройстве"),
@@ -839,7 +840,8 @@ describe("AudioPreparationPage", () => {
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await screen.findByRole("heading", { name: "Подготовка аудио" });
     await userEvent.click(screen.getByRole("button", { name: "Добавить файлы", exact: true }));
-    await userEvent.click(screen.getByRole("tab", { name: "Загрузить в Studio" }));
+    await userEvent.click(screen.getByRole("button", { name: "С устройства", exact: true }));
+    await userEvent.click(screen.getByRole("radio", { name: /^В Studio/ }));
     const retention = screen.getByRole("combobox", { name: "Хранить исходники аудио" });
     expect(retention).toHaveValue("7");
     expect(within(retention).getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["3", "7", "30"]);
@@ -851,7 +853,7 @@ describe("AudioPreparationPage", () => {
     expect(retention).toHaveValue("30");
   });
 
-  it("exposes keyboard-accessible source tabs and isolates direct Drive upload from processing controls", async () => {
+  it("exposes three keyboard-accessible source entries and isolates direct Drive upload from processing controls", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
@@ -865,13 +867,19 @@ describe("AudioPreparationPage", () => {
     const add = screen.getByRole("button", { name: "Добавить файлы", exact: true });
     await waitFor(() => expect(add).toBeEnabled());
     await userEvent.click(add);
-    const tablist = screen.getByRole("tablist", { name: "Способ получения исходных файлов" });
-    expect(within(tablist).getAllByRole("tab")).toHaveLength(4);
-    const drive = within(tablist).getByRole("tab", { name: "Из Google Drive" });
-    await userEvent.click(drive);
-    await userEvent.keyboard("{ArrowDown}");
-    expect(within(tablist).getByRole("tab", { name: "Из Яндекс Диска" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("button", { name: "Выбрать файлы на Яндекс Диске" })).toBeEnabled();
+    const entries = screen.getByRole("group", { name: "Откуда добавить файлы" });
+    expect(within(entries).getAllByRole("button")).toHaveLength(3);
+    const device = within(entries).getByRole("button", { name: "С устройства" });
+    device.focus();
+    await userEvent.tab();
+    expect(within(entries).getByRole("button", { name: "Из Google Drive" })).toHaveFocus();
+    await userEvent.tab();
+    expect(within(entries).getByRole("button", { name: "Из Яндекс Диска" })).toHaveFocus();
+    device.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(device).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Где обработать файлы с устройства")).toHaveFocus();
+    expect(screen.getByRole("radio", { name: /^В браузере/ })).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "К подготовке" }));
     await waitFor(() => expect(add).toHaveFocus());
     await userEvent.click(screen.getByRole("button", { name: "В Google Drive без обработки", exact: true }));

@@ -3235,7 +3235,7 @@ button.studio-accent-option {
 .audio-source-options small {
   color: var(--studio-muted);
 }
-.audio-source-options button[aria-selected="true"] {
+.audio-source-options button[aria-expanded="true"] {
   background: var(--studio-active-bg);
   border-color: var(--studio-primary);
 }
@@ -3253,6 +3253,17 @@ button.studio-accent-option {
   border: 1px solid var(--studio-border);
   border-radius: 14px;
   background: var(--studio-soft);
+}
+
+fieldset.audio-source-mode-panel {
+  min-inline-size: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: 12px;
+}
+
+fieldset.audio-source-mode-panel legend {
+  font-weight: 700;
+  padding-inline: 0.25rem;
 }
 
 .audio-source-mode-panel > p,

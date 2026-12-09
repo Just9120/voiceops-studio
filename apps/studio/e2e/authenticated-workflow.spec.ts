@@ -436,7 +436,7 @@ test('Audio workspace processes a device WAV in-browser without uploading source
   await expect(page).toHaveURL(/\/audio$/);
   await page.getByRole('button', { name: 'Добавить файлы', exact: true }).click();
   await page
-    .getByRole('tab', { name: 'Обработать на устройстве', exact: true })
+    .getByRole('button', { name: 'С устройства', exact: true })
     .click();
   await page
     .getByLabel('Выбрать файлы для обработки на устройстве')

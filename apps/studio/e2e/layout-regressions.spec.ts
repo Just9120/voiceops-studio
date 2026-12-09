@@ -520,7 +520,7 @@ test('local WAV result survives route navigation and a truncated WAV requests a 
   await fixtures(page);
   await page.goto('/audio');
   await page.getByRole('button', {name: 'Добавить файлы', exact: true}).click();
-  await page.getByRole('tab', {name: 'Обработать на устройстве', exact: true}).click();
+  await page.getByRole('button', { name: 'С устройства', exact: true }).click();
   const input = page.getByLabel('Выбрать файлы для обработки на устройстве');
   const process = page.getByRole('button', {name: 'Обработать на устройстве', exact: true});
   const wav = Buffer.alloc(44 + 16000 * 2);
@@ -541,6 +541,7 @@ test('local WAV result survives route navigation and a truncated WAV requests a 
   await process.click();
   await expect(page.getByText(/Структура WAV повреждена/)).toBeVisible();
   await page.getByRole('button', {name: 'Добавить файлы', exact: true}).click();
+  await page.getByRole('button', { name: 'С устройства', exact: true }).click();
   await input.setInputFiles({name: 'recording.wav', mimeType: 'audio/wav', buffer: wav});
   await process.click();
   const download = page.getByRole('link', {name: 'Скачать файл'});
