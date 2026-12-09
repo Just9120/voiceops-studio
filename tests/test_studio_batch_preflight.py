@@ -316,3 +316,31 @@ def test_batch_preflight_fails_closed_without_provider_attempt_authority():
             reprocess_existing=[False],
             provider_attempt_authorities={},
         )
+
+
+def test_preflight_quote_is_opt_in_and_uses_confirmed_duration_and_public_tariff():
+    from datetime import date
+
+    from studio_api.batch_preflight import build_batch_preflight_payload
+    from studio_api.transcript_catalog import ExistingResultMatch, ExistingResultMatchStatus, ProviderAttemptAuthorityStatus
+
+    source = SimpleNamespace(id="source", prepared_audio_context_json=json.dumps({
+        "job_id": "00000000-0000-0000-0000-000000000001", "input_duration_ms": 1800000,
+        "output_duration_ms": 900000, "pauses_removed": True,
+    }))
+    settings = SimpleNamespace(elevenlabs_scribe_v2_rate_per_hour_usd="0.44",
+        elevenlabs_pricing_effective_date=date(2026, 1, 1),
+        elevenlabs_pricing_source="elevenlabs_public_api_pricing")
+    inputs = dict(sources=[source], output_folders=[SimpleNamespace(name="Folder")], titles=[None],
+        language_mode="ru", diarization_enabled=False, reprocess_existing=[False],
+        existing_result_matches={"source": ExistingResultMatch(
+            status=ExistingResultMatchStatus.no_match, accepted_output_count=0, matching_settings_count=0)},
+        provider_attempt_authorities={"source": ProviderAttemptAuthorityStatus.available})
+
+    assert "cost_estimate" not in build_batch_preflight_payload(**inputs)
+    assert "cost_estimate" not in build_batch_preflight_payload(**inputs, pricing_settings=SimpleNamespace())
+    assert build_batch_preflight_payload(**inputs, pricing_settings=settings)["cost_estimate"] == {
+        "amount": "0.11000000", "currency": "USD",
+    }
+    source.prepared_audio_context_json = None
+    assert "cost_estimate" not in build_batch_preflight_payload(**inputs, pricing_settings=settings)

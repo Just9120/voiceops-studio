@@ -333,7 +333,7 @@ export function LiveTranscriptionPanel({
     : savedSessionOpen ? "Сохранённая Live-сессия"
     : sourceUnavailable ? "Источник недоступен"
     : recoveringConnection ? "Восстанавливаем соединение"
-    : running ? "Live-транскрибация" : null;
+    : running ? "Расшифровка в реальном времени" : null;
   const liveScreenDescription = clearRequested ? "Остальные сессии и скачанные файлы сохранятся."
     : exportFlow?.file ? LIVE_EXPORT_LABELS[exportFlow.file.format].description
     : exportFlow ? (exportTimingBlocker ?? "Подтверждённые таймкоды есть.")
@@ -1370,12 +1370,12 @@ export function LiveTranscriptionPanel({
   return (
     <section
       className="live-transcription"
-      aria-label="Live-транскрибация"
+      aria-label="Расшифровка в реальном времени"
     >
       <div className="live-workspace-content" hidden={focusedLiveView || running}>
       <header className="live-intro">
         <div>
-          <h2>Live-транскрибация</h2>
+          <h2>Расшифровка в реальном времени</h2>
           <p>
             Распознаёт микрофон, звук выбранной вкладки или экрана либо оба
             источника одновременно. Незавершённый текст можно восстановить
@@ -1886,7 +1886,7 @@ export function LiveTranscriptionPanel({
       <footer className="workspace-action-bar live-actions">
         {running
           ? <button type="button" onClick={openCaptionWindow}>Открыть окно субтитров</button>
-          : onOpenBatch && <button type="button" onClick={onOpenBatch}>Обычная транскрибация</button>}
+          : onOpenBatch && <button type="button" onClick={onOpenBatch}>К расшифровке</button>}
         <button className="primary" type="button" hidden={running} disabled={startDisabled} ref={startButtonRef} onClick={() => void start()}>
           Начать
         </button>
@@ -1897,7 +1897,7 @@ export function LiveTranscriptionPanel({
       </div>
       {savedSessionOpen && !exportFlow && !clearRequested && (
         <footer className="workspace-action-bar live-focused-actions live-saved-actions">
-          <button type="button" className="secondary" onClick={() => { setSavedSessionOpen(false); setExportNotice(""); }}>К настройкам Live</button>
+          <button type="button" className="secondary" onClick={() => { setSavedSessionOpen(false); setExportNotice(""); }}>К настройкам расшифровки</button>
           {exportSessionChoice}
           <button type="button" className="secondary" disabled={!actionableDraftText} onClick={() => void copyTranscript()}>Копировать</button>
           <button type="button" className="secondary" ref={clearTriggerRef} disabled={!actionableDraftText || clearPending || recoveryState === "loading"} onClick={openClearScreen}>Очистить сессию</button>

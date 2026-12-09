@@ -192,41 +192,29 @@ export function NotificationsPanel({
         </button>
       )}
       {preferences && (
-        <div className="notification-channel-grid">
-          {(
-            ["telegram"] as const
-          ).map((channelName) => {
-            const channel = preferences.channels[channelName];
-            const pending = pendingChannel === channelName;
-            return (
-              <article className="card notification-channel" key={channelName}>
-                <div>
-                  <h3>{CHANNEL_LABELS[channelName]}</h3>
-                  <p className="muted">
-                    {channel.enabled ? "Подписка включена" : "Подписка выключена"}
-                  </p>
-                  <p className="muted">
-                    {channel.configured ? "Канал настроен на сервере" : "Доставка недоступна: канал не настроен на сервере"}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className={channel.enabled ? "secondary" : "primary"}
-                  disabled={
-                    pendingChannel !== null ||
-                    (!channel.configured && !channel.enabled)
-                  }
-                  aria-busy={pending || undefined}
-                  onClick={() => {
-                    void patchChannel(channelName, !channel.enabled);
-                  }}
-                >
-                  {pending ? "Сохраняем…" : channel.enabled ? "Выключить" : "Включить"}
-                </button>
-              </article>
-            );
-          })}
-        </div>
+        <article className="card notification-channel">
+          <div>
+            <h3>Уведомления в Telegram</h3>
+            <p className="muted" role="status">
+              {preferences.channels.telegram.enabled && preferences.channels.telegram.configured ? "Включены" : "Выключены"}
+            </p>
+            {!preferences.channels.telegram.configured && (
+              <p className="muted">Попросите того, кто настроил Studio, подключить Telegram.</p>
+            )}
+          </div>
+          <button
+            type="button"
+            role="switch"
+            className={preferences.channels.telegram.enabled ? "secondary" : "primary"}
+            aria-label="Уведомления в Telegram"
+            aria-checked={preferences.channels.telegram.configured && preferences.channels.telegram.enabled}
+            disabled={pendingChannel !== null || !preferences.channels.telegram.configured}
+            aria-busy={pendingChannel === "telegram" || undefined}
+            onClick={() => void patchChannel("telegram", !preferences.channels.telegram.enabled)}
+          >
+            {pendingChannel === "telegram" ? "Сохраняем…" : preferences.channels.telegram.enabled ? "Выключить" : "Включить"}
+          </button>
+        </article>
       )}
       {message && (
         <p className="notice" role="status">

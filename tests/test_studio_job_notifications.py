@@ -418,7 +418,9 @@ def test_telegram_transport_covers_success_and_failure_without_job_content(
         None,
     )
     assert sent["body"]["chat_id"] == "123"
-    assert "Транскрибация" in sent["body"]["text"]
+    expected = ("Расшифровка готова.\nОткройте Studio, чтобы посмотреть результат."
+                if terminal_status == "completed" else "Не удалось завершить расшифровку.\nПодробности в Studio.")
+    assert expected in sent["body"]["text"]
     assert "recording.mp3" not in sent["body"]["text"]
     assert "private-job-123" not in sent["body"]["text"]
     assert sent["body"]["text"].endswith("\nhttps://studio.cloud-nodes.net/transcriptions")

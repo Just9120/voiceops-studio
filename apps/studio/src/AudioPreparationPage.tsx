@@ -1486,7 +1486,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
                   : <a className="button-like primary" href={`/api/audio-preparations/${job.id}/download`}>
                     {isReadyView && readyFormat ? `Скачать ${readyFormat}` : "Скачать файл"}</a>)}
                 {!isReadyView && canHandoff && <button className="primary" type="button" disabled={handoffBlocked(job)}
-                  onClick={() => void useOutput(job, "transcribe")}>Использовать для транскрибации</button>}
+                  onClick={() => void useOutput(job, "transcribe")}>Расшифровать аудио</button>}
                 {canSave && <button type="button" onClick={() => void saveResultToDrive(job)} disabled={busy || exporting || downloading}>
                   {exporting ? "Сохраняем в Google Drive…" : job.output_folder ? "Повторить сохранение в Google Drive" : "Сохранить в Google Drive"}
                 </button>}
@@ -1595,7 +1595,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
         <footer className="workspace-action-bar audio-job-focus-actions">
           <button type="button" className="secondary" onClick={closeJobView}>К подготовке</button>
           {canHandoffAudio(readyJob) && <button type="button" className="primary" disabled={handoffBlocked(readyJob)}
-            onClick={() => void useOutput(readyJob, "transcribe")}>Использовать для транскрибации</button>}
+            onClick={() => void useOutput(readyJob, "transcribe")}>Расшифровать аудио</button>}
         </footer>
       ) : selectingInput ? (
         <footer className="workspace-action-bar">

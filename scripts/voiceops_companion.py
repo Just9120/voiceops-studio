@@ -157,6 +157,7 @@ class CompanionWindow:
         self.download_disk = tk.StringVar()
         self.download_amount = tk.StringVar()
         self.download_repair = False
+        self.reconnect_worker = False
         self.integrity_return_view = "import"
         self.view = "pairing"
         window.title("VoiceOps Companion")
@@ -549,7 +550,8 @@ class CompanionWindow:
         self.probe_button.configure(state="normal" if self.identity and not busy else "disabled")
         self.remove_model_button.configure(state="normal" if self.identity and not busy else "disabled")
         self.model_choice.configure(state="readonly" if self.identity and not busy else "disabled")
-        self.start_button.configure(state="normal" if self.identity and not busy else "disabled")
+        self.start_button.configure(state="normal" if self.identity and not busy else "disabled",
+                                    text="Переподключиться" if self.reconnect_worker else "Запустить")
         self.stop_button.configure(state="normal" if busy else "disabled")
         self.auto_button.configure(state="normal" if getattr(sys, "frozen", False) else "disabled")
 
@@ -564,6 +566,9 @@ class CompanionWindow:
             except Stopped:
                 self.events.put(("status", cancelled))
             except WorkerError as error:
+                if isinstance(error, APIError) and error.status == 0 and self.view == "worker":
+                    self.events.put(("worker-disconnected", None))
+                    return
                 descriptions = {
                     "local_enrollment_expired": "Запрос истёк. Начните подключение заново.",
                     "local_device_unauthorized": "Доступ отозван. Переподключите компьютер.",
@@ -595,6 +600,9 @@ class CompanionWindow:
                 break
             if kind == "status":
                 self.status.set(data)
+            elif kind == "worker-disconnected":
+                self.reconnect_worker = True
+                self.status.set("Проверьте подключение к интернету и нажмите «Переподключиться». Последний этап задачи доступен в Studio.")
             elif kind == "approval":
                 self.approval_url = data
                 self.open_approval()
@@ -1063,6 +1071,7 @@ class CompanionWindow:
                     except APIError:
                         pass  # Studio expires the old heartbeat if it cannot be withdrawn.
 
+        self.reconnect_worker = False
         self.task(run_worker)
 
     def stop_task(self):

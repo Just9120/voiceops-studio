@@ -343,7 +343,7 @@ describe("AudioPreparationPage", () => {
       expect(screen.queryByRole("button", { name: "Подготовить файл для скачивания" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Сохранить в Google Drive" })).toBeNull();
       expect(screen.getByRole("button", { name: "Проверить исходник" })).toBeVisible();
-      await userEvent.click(screen.getByRole("button", { name: "Использовать для транскрибации" }));
+      await userEvent.click(screen.getByRole("button", { name: "Расшифровать аудио" }));
       await waitFor(() => expect(dispatch.mock.calls.some(([event]) => event.type === "studio:transcribe-source" &&
         (event as CustomEvent).detail.sourceId === "synthetic-drive-copy")).toBe(true));
       expect(mutations).toEqual(["/api/audio-preparations/drive-only/reuse-source"]);
@@ -677,7 +677,7 @@ describe("AudioPreparationPage", () => {
     const download = await screen.findByRole("link", { name: "Скачать файл" });
     expect(download).toHaveClass("button-like", "primary");
     await userEvent.click(
-      screen.getByRole("button", { name: "Использовать для транскрибации" }),
+      screen.getByRole("button", { name: "Расшифровать аудио" }),
     );
     expect(listener).toHaveBeenCalledTimes(1);
     expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({
@@ -907,7 +907,7 @@ describe("audio UX regression", () => {
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Восстановить готовый файл" }));
     expect(await screen.findByRole("link", { name: "Скачать файл" })).toHaveAttribute("href", "/api/audio-preparations/stuck/download");
-    expect(screen.getByRole("button", { name: "Использовать для транскрибации" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Расшифровать аудио" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Восстановить готовый файл" })).not.toBeInTheDocument();
     expect(posts).toEqual(["/api/audio-preparations/stuck/recover-output"]);
   });
@@ -1052,7 +1052,7 @@ describe("audio UX regression", () => {
     window.addEventListener("studio:transcribe-source", handoff);
     try {
       render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
-      await userEvent.click(await screen.findByRole("button", { name: "Использовать для транскрибации" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Расшифровать аудио" }));
       expect(screen.getByRole("status")).toHaveTextContent("Сохраняем копию в Google Drive для передачи");
       await waitFor(() => expect(handoff).toHaveBeenCalledTimes(1), { timeout: 3000 });
       expect(handoff.mock.calls[0][0].detail).toEqual({ sourceId: "drive-input" });

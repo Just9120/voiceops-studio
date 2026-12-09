@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Sequence
+
 from .media_context import known_prepared_duration_seconds
+from .provider_usage_accounting import ProviderUsageAccountingError, pricing_snapshot
 
 from .transcript_catalog import (
     CURRENT_TRANSCRIPTION_MODEL,
@@ -32,6 +35,7 @@ def build_batch_preflight_payload(
     include_attention_job_id: bool = False,
     decision_keys: Sequence[str] | None = None,
     media_clips: Sequence[Any] | None = None,
+    pricing_settings: Any | None = None,
 ) -> dict[str, Any]:
     """Build a browser-safe preview from validated targets and catalog evidence."""
     if not (
@@ -139,7 +143,7 @@ def build_batch_preflight_payload(
     blocked_count = sum(
         item["planned_outcome"] == "blocked" for item in items
     )
-    return {
+    response = {
         "provider": provider,
         "model": model,
         "operating_mode": operating_mode,
@@ -158,6 +162,31 @@ def build_batch_preflight_payload(
         },
         "confirmation_required": True,
     }
+    if pricing_settings is not None:
+        quote = _cost_estimate(items, provider, pricing_settings)
+        if quote is not None:
+            response["cost_estimate"] = quote
+    return response
+
+
+def _cost_estimate(items: list[dict[str, Any]], provider: str, settings: Any) -> dict[str, str] | None:
+    durations = []
+    for item in items:
+        if item["planned_outcome"] != "process":
+            continue
+        duration = item["source"]["duration_seconds"]
+        # Original-clock fragments of prepared media need the verified timeline.
+        if item["media_clip"] is not None or duration is None or duration <= 0:
+            return None
+        durations.append(Decimal(str(duration)))
+    if not durations:
+        return None
+    try:
+        tariff = pricing_snapshot(settings, provider=provider)
+    except ProviderUsageAccountingError:
+        return None
+    amount = (sum(durations) * tariff.rate_per_hour / 3600).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
+    return {"amount": format(amount, "f"), "currency": tariff.currency}
 
 
 def _optional_text(value: object, max_length: int) -> str | None:

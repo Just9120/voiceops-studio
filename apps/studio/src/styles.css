@@ -3538,6 +3538,17 @@ fieldset.audio-source-mode-panel legend {
   border-top: 1px solid var(--studio-border);
 }
 
+.transcription-live-compact {
+  display: none;
+}
+@media (max-width: 600px) {
+  .transcription-live-compact {
+    display: inline;
+  }
+  .transcription-live-wide {
+    display: none;
+  }
+}
 .audio-history-list {
   padding: 0;
   margin: 12px 0;

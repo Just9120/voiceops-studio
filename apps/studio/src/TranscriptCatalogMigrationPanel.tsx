@@ -1476,7 +1476,7 @@ export function TranscriptCatalogMigrationPanel({
   useEffect(() => {
     if (focusedScreen === "manifest") onScreenHeaderChange?.({
       title: "Экспорт манифеста",
-      description: "Сохраните список подтверждённых результатов в JSON.",
+      description: "Сохраните список документов и настройки в выбранную папку Google Drive.",
     });
     if (!focusedScreen && returnManifestFocus.current) {
       returnManifestFocus.current = false;
@@ -1618,7 +1618,7 @@ export function TranscriptCatalogMigrationPanel({
         || typeof result.web_view_url !== "string" || !/^https:\/\/drive\.google\.com\/file\/d\/[\w-]+(?:\/view)?$/.test(result.web_view_url)) {
         throw new Error("invalid_export_response");
       }
-      setExportMessage(`Манифест сохранён в выбранную папку Google Drive. Записей: ${result.entry_count}.`);
+      setExportMessage(`Список сохранён в выбранную папку Google Drive. Записей: ${result.entry_count}.`);
       setExportUrl(result.web_view_url);
     } catch {
       setExportMessage("Не удалось сохранить манифест. Проверьте подключение и доступ к папке, затем повторите. Учёт Studio сохранён.");
@@ -1815,10 +1815,10 @@ export function TranscriptCatalogMigrationPanel({
             <h3 id="transcript-manifest-title">Манифест</h3>
             <p>Сохраните JSON со связями исходников, настройками и готовыми документами в выбранную папку Google Drive. Текст транскрипций и ключи в файл не входят.</p>
             <button ref={manifestTrigger} type="button" className="secondary" disabled={!pickerReady || exportPending || clearPending} onClick={() => void chooseManifestFolder()}>
-              {exportPending ? "Открываем Google Drive…" : "Сохранить манифест в Google Drive"}
+              {exportPending ? "Открываем Google Drive…" : "Сохранить список в Google Drive"}
             </button>
             {!focusedScreen && exportMessage && <p role="status">{exportMessage}</p>}
-            {!focusedScreen && exportUrl && <a href={exportUrl} target="_blank" rel="noopener noreferrer">Открыть сохранённый манифест</a>}
+            {!focusedScreen && exportUrl && <a href={exportUrl} target="_blank" rel="noopener noreferrer">Открыть сохранённый список</a>}
           </section>
           <MaintenanceOperationCard
             workflow="catalog_import"
@@ -1856,21 +1856,21 @@ export function TranscriptCatalogMigrationPanel({
       {focusedScreen === "manifest" && exportFolder && (
         <div className="manifest-export-screen">
           <section className="card maintenance-review" aria-labelledby="manifest-export-heading">
-            <h3 id="manifest-export-heading">Экспорт</h3>
+            <h3 id="manifest-export-heading">Список документов для Google Drive</h3>
             <dl className="maintenance-manifest-folder">
               <dt>Папка Google Drive</dt>
               <dd>{exportFolder.name}</dd>
             </dl>
-            <p className="notice">Экспорт создаст отдельный файл JSON для учёта. Внешние документы останутся на диске.</p>
+            <p className="notice">Studio сохранит JSON со списком документов и настройками в выбранную папку. Тексты расшифровок и ключи в файл не входят.</p>
             {exportMessage && <p role="status">{exportMessage}</p>}
-            {exportUrl && <a href={exportUrl} target="_blank" rel="noopener noreferrer">Открыть сохранённый манифест</a>}
+            {exportUrl && <a href={exportUrl} target="_blank" rel="noopener noreferrer">Открыть сохранённый список</a>}
           </section>
           <footer className="actions maintenance-workspace-footer">
             <button type="button" className={exportUrl ? "primary" : "secondary"} disabled={exportPending} onClick={closeFocusedScreen}>
               {exportUrl ? "К документам" : "Назад"}
             </button>
             {!exportUrl && <button type="button" className="primary" disabled={exportPending || !pickerReady} onClick={() => void exportManifest()}>
-              {exportPending ? "Сохраняем…" : "Сохранить JSON"}
+              {exportPending ? "Сохраняем…" : "Сохранить список в Google Drive"}
             </button>}
           </footer>
         </div>

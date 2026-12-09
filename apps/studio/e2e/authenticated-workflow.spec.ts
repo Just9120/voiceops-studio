@@ -663,8 +663,8 @@ test('Live captures browser audio, exports text and restores its encrypted draft
 
   const navigation = await login(page);
   await openResultTranscriptions(page, navigation);
-  await page.getByRole('tab', { name: 'Live-транскрибация' }).click();
-  const live = page.getByRole('region', { name: 'Live-транскрибация' });
+  await page.getByRole('tab', { name: /В реальном времени|Вживую/ }).click();
+  const live = page.getByRole('region', { name: 'Расшифровка в реальном времени' });
   await expect(live).toBeVisible();
   const capture = live.getByRole('button', {name:'Захват',exact:true});
   await expect(capture).toContainText('Звук вкладки');
@@ -700,7 +700,7 @@ test('Live captures browser audio, exports text and restores its encrypted draft
 
   await page.getByRole('tab', { name: 'Обычная транскрибация' }).click();
   await expect(live).toBeHidden();
-  await page.getByRole('tab', { name: 'Live-транскрибация' }).click();
+  await page.getByRole('tab', { name: /В реальном времени|Вживую/ }).click();
   await expect(
     live.getByText('подтверждённый текст', { exact: true }),
   ).toBeVisible();
@@ -722,8 +722,8 @@ test('Live captures browser audio, exports text and restores its encrypted draft
   // The provider boundary remains synthetic; no new capability is requested.
   page.once('dialog', (dialog) => dialog.accept());
   await page.reload();
-  await page.getByRole('tab', { name: 'Live-транскрибация' }).click();
-  const recovered = page.getByRole('region', { name: 'Live-транскрибация' });
+  await page.getByRole('tab', { name: /В реальном времени|Вживую/ }).click();
+  const recovered = page.getByRole('region', { name: 'Расшифровка в реальном времени' });
   await recovered.getByRole('button', { name: 'Восстановить', exact: true }).click();
   await expect(recovered.getByText('подтверждённый текст', { exact: true })).toBeVisible();
   expect(capabilityRequests).toBe(1);

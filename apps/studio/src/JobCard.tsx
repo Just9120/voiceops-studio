@@ -186,6 +186,9 @@ export function JobCard({
     >
       {onSelect && <label className="check-row"><input type="checkbox" checked={selected} onChange={(e) => onSelect(e.target.checked)} aria-label={`Выбрать задачу: ${jobTitle(job)}`} />Выбрать</label>}
       <JobCardSummary job={job} />
+      {job.provider === "nemotron" && job.status === "queued" && <p className="notice">
+        Откройте VoiceOps Companion на рабочем компьютере и запустите обработчик. Когда компьютер будет готов, Studio продолжит эту задачу.
+      </p>}
       {!terminal && <div className="job-actions">
         <ActionMenu label={`Действия задания: ${title}`} title={title} items={[
           { id: "state", label: "Открыть состояние", onSelect: openRecord },

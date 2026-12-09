@@ -2884,6 +2884,7 @@ def preflight_transcription_jobs_batch(project_id: str, data: TranscriptionJobBa
         include_attention_job_id=include_attention_job_id,
         decision_keys=[_batch_decision_key(source,media_clip) for source,media_clip in zip(sources,media_clips,strict=True)],
         media_clips=media_clips,
+        pricing_settings=get_settings() if request.headers.get("x-studio-preflight-cost") == "1" else None,
     )
 
 @app.post("/api/projects/{project_id}/jobs/batch")

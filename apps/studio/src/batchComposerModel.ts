@@ -115,6 +115,7 @@ export type BatchPreflightResponse = {
     blocked_count: number;
   };
   confirmation_required: true;
+  cost_estimate?: { amount: string; currency: "USD" };
 };
 
 export function newComposerRow(): ComposerRow {
@@ -417,6 +418,7 @@ export function parseBatchPreflightResponse(
       "items",
       "summary",
       "confirmation_required",
+      ...(Object.prototype.hasOwnProperty.call(value, "cost_estimate") ? ["cost_estimate"] : []),
     ]) ||
     !["elevenlabs", "yandex", "tbank", "mistral", "gemini", "nemotron"].includes(String(value.provider)) ||
     typeof value.model !== "string" ||
@@ -429,6 +431,12 @@ export function parseBatchPreflightResponse(
     !isTranscriptionLanguageMode(value.language_mode) ||
     typeof value.diarization_enabled !== "boolean" ||
     value.confirmation_required !== true ||
+    (value.cost_estimate !== undefined && (
+      !isRecord(value.cost_estimate) || !hasExactKeys(value.cost_estimate, ["amount", "currency"]) ||
+      value.cost_estimate.currency !== "USD" || typeof value.cost_estimate.amount !== "string" ||
+      !/^\d{1,10}(?:\.\d{1,8})?$/.test(value.cost_estimate.amount) ||
+      (value.provider !== "elevenlabs" && value.provider !== "yandex")
+    )) ||
     !isRecord(value.existing_result_authority) ||
     !hasExactKeys(value.existing_result_authority, ["status", "reason_code"]) ||
     !["partial", "available"].includes(

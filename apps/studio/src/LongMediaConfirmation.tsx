@@ -35,7 +35,7 @@ export function LongMediaConfirmation({ quote, warningSeconds, pending, stale, o
             <dd>Облачное распознавание · {longMediaProviderLabel(quote.provider)}</dd>
           </div>
           <div>
-            <dt>Расчётный расход</dt>
+            <dt>Оценка по тарифу</dt>
             <dd>{cost}</dd>
           </div>
         </dl>
@@ -43,8 +43,8 @@ export function LongMediaConfirmation({ quote, warningSeconds, pending, stale, o
           <strong>Требуется отдельное согласие</strong>
           <p>Порог подтверждения для записи — {formatSelectedDuration(warningSeconds)}. Лимит источника после подготовки — {formatSelectedDuration(quote.maximum_seconds_per_source)}.</p>
           {quote.nominal_cost === null
-            ? <p>Тариф недоступен. Провайдер может списать средства.</p>
-            : <p>Номинальная оценка по тарифу {quote.rate_per_hour} {quote.currency}/ч от {quote.effective_date}. Фактическое списание зависит от квоты, подписки и разбиения записи.</p>}
+            ? <p>Стоимость пока неизвестна. Выберите другой сервис или проверьте позже.</p>
+            : <p>Номинальная оценка по тарифу {quote.rate_per_hour} {quote.currency}/ч от {quote.effective_date}. Фактическое списание зависит от подписки и лимита у сервиса.</p>}
           {quote.additional_source_count > 0 &&
             <p>Других исходников в задаче: {quote.additional_source_count}. Их длительность и расход ещё не определены.</p>}
         </aside>

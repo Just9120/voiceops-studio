@@ -64,7 +64,7 @@ export function CompanionRelease({ onRequestDownload }: { onRequestDownload?: (r
     {release && <div className="companion-release-panels">
       <div>
         <p>Закрытая тестовая сборка для Windows x64, версия {release.version}, {Math.ceil(release.bytes / 1048576)} МиБ.
-          Установщик не подписан. Сверьте SHA‑256 перед запуском.</p>
+          Установщик без цифровой подписи. Сравните SHA‑256 скачанного файла со значением на этом экране. Запускайте файл только при совпадении.</p>
         <CompanionDownloadLink release={release} onRequest={() => onRequestDownload?.(release)} />
         <p>После запуска подтвердите подключение в браузере. Модели устанавливаются отдельно.</p>
       </div>

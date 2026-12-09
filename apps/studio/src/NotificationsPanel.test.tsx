@@ -49,10 +49,10 @@ describe("NotificationsPanel", () => {
     const onCsrf = vi.fn();
     render(<NotificationsPanel csrf="csrf-safe" onCsrf={onCsrf} />);
 
-    expect(await screen.findByText("Telegram")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Уведомления в Telegram" })).toBeInTheDocument();
     expect(screen.queryByText("Уведомления в браузере")).not.toBeInTheDocument();
     expect(screen.queryByText("Email")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Включить" }));
+    await userEvent.click(screen.getByRole("switch", { name: "Уведомления в Telegram" }));
 
     await waitFor(() =>
       expect(mutateWithCsrfRetry).toHaveBeenCalledWith(
@@ -68,34 +68,18 @@ describe("NotificationsPanel", () => {
     expect(await screen.findByText("Канал включён.")).toBeInTheDocument();
   });
 
-  it("allows an existing opt-in to be disabled when its transport is unavailable", async () => {
+  it("explains unconfigured Telegram and does not send a preference update", async () => {
+    vi.mocked(mutateWithCsrfRetry).mockClear();
     vi.mocked(api).mockResolvedValue({
       ...payload,
-      channels: {
-        ...payload.channels,
-        telegram: { enabled: true, configured: false },
-      },
+      channels: { ...payload.channels, telegram: { enabled: true, configured: false } },
     });
-    vi.mocked(mutateWithCsrfRetry).mockResolvedValue(payload);
-    const onCsrf = vi.fn();
-    render(<NotificationsPanel csrf="csrf-safe" onCsrf={onCsrf} />);
-
-    const disable = await screen.findByRole("button", { name: "Выключить" });
-    expect(disable).toBeEnabled();
-    expect(screen.getByText("Подписка включена")).toBeInTheDocument();
-    expect(screen.getByText(/Доставка недоступна/)).toBeInTheDocument();
-    await userEvent.click(disable);
-
-    await waitFor(() =>
-      expect(mutateWithCsrfRetry).toHaveBeenCalledWith(
-        "/notifications/preferences",
-        "csrf-safe",
-        onCsrf,
-        expect.objectContaining({
-          method: "PATCH",
-          body: JSON.stringify({ telegram_enabled: false }),
-        }),
-      ),
-    );
+    render(<NotificationsPanel csrf="csrf-safe" onCsrf={vi.fn()} />);
+    const toggle = await screen.findByRole("switch", { name: "Уведомления в Telegram" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText("Попросите того, кто настроил Studio, подключить Telegram.")).toBeInTheDocument();
+    await userEvent.click(toggle);
+    expect(mutateWithCsrfRetry).not.toHaveBeenCalled();
   });
 });
