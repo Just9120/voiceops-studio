@@ -1640,6 +1640,7 @@ function PreparationPanel({
   onReloadSources,
   onReloadJobs,
   onLoadMoreJobs,
+  onRefreshHistory,
   pendingJobMutations,
   jobMutationNotices,
   beginJobMutation,
@@ -1681,6 +1682,7 @@ function PreparationPanel({
   onReloadSources: (projectId: string) => void;
   onReloadJobs: (projectId: string) => void;
   onLoadMoreJobs: (projectId: string, cursor: string) => void;
+  onRefreshHistory: (projectId: string) => void;
   pendingJobMutations: ReadonlySet<string>;
   jobMutationNotices: Readonly<Record<string, JobMutationNotice>>;
   beginJobMutation: (kind: JobMutationKind, jobId: string) => boolean;
@@ -1839,6 +1841,9 @@ function PreparationPanel({
   const historySelectionTriggerRef = useRef<HTMLButtonElement>(null);
   const historyClearBackRef = useRef<HTMLButtonElement>(null);
   const historySummaryRef = useRef<HTMLElement>(null);
+  const historyResultsHeading = useRef<HTMLHeadingElement>(null);
+  const historyPageRequest = useRef<{ count: number; trigger: HTMLButtonElement } | null>(null);
+  const [historyPageMessage, setHistoryPageMessage] = useState("");
   const returnHistoryFocusRef = useRef(false);
   useEffect(() => {
     if (historyClearOpen) {
@@ -4736,10 +4741,39 @@ function PreparationPanel({
   const selectedHistory = selectableHistory.filter((job) => historySelection.has(job.id));
   const bulkHistory = selectableHistory.slice(0, 50);
   const allShownHistorySelected = bulkHistory.length > 0 && bulkHistory.every((job) => historySelection.has(job.id));
+  const historyRefreshNeeded = jobs.historyPage === "refresh";
+  const historyPageFailed = jobs.historyPage === "retry" || historyRefreshNeeded;
+  const historyPagePending = jobs.historyPage === "pending";
+  const historyCanRequest = Boolean(jobs.nextCursor) || historyRefreshNeeded || historyPagePending;
+
+  useEffect(() => {
+    const request = historyPageRequest.current;
+    if (!request || jobs.loading || historyPagePending) return;
+    historyPageRequest.current = null;
+    if (jobs.historyPage !== "appended" && jobs.historyPage !== "refreshed") return;
+    const count = Math.max(0, recentTranscriptions.length - request.count);
+    const end = jobs.nextCursor ? "" : " Больше записей нет.";
+    setHistoryPageMessage(jobs.historyPage === "refreshed"
+      ? `Список обновлён. Загружено записей: ${recentTranscriptions.length}.${end}`
+      : `Добавлено записей: ${count}.${end}`);
+    const focus = document.activeElement;
+    if (!jobs.nextCursor && (focus === request.trigger || focus === document.body)) {
+      historyResultsHeading.current?.focus();
+    }
+  }, [historyPagePending, jobs.loading, jobs.historyPage, jobs.nextCursor, recentTranscriptions.length]);
+
+  function requestHistoryPage(event: React.MouseEvent<HTMLButtonElement>) {
+    if (jobs.loading || jobs.loadingMore || historyPageRequest.current) return;
+    historyPageRequest.current = { count: recentTranscriptions.length, trigger: event.currentTarget };
+    setHistoryPageMessage("");
+    if (historyRefreshNeeded || !jobs.nextCursor) onRefreshHistory(project.id);
+    else onLoadMoreJobs(project.id, jobs.nextCursor);
+  }
+
   function changeHistoryPage(page: number) {
     setHistoryPage(page);
     setHistorySelection(new Set());
-    requestAnimationFrame(() => { const heading=document.getElementById("history-results"); heading?.focus({preventScroll:true}); heading?.scrollIntoView?.({block:"start"}); });
+    requestAnimationFrame(() => historyResultsHeading.current?.focus());
   }
   useEffect(() => {
     for (const job of displayJobs) {
@@ -6393,54 +6427,6 @@ function PreparationPanel({
           </p>
         )}
         <div className="history-workbench" hidden={historyClearOpen}>
-          <section className="card history-list" aria-label="Результаты истории">
-            <p className="muted" role="status">Найдено групп: {filteredHistory.length} · среди загруженных: {recentTranscriptions.length}</p>
-            {filteredHistory.length === 0 && <p role="status">Среди загруженных задач совпадений нет.</p>}
-            {shownHistory.map((presentation) => (
-              <div key={presentation.id} className="history-selection-row">
-                {renderTranscriptionPresentation(presentation, true)}
-                {presentation.jobs.map((job) => (
-                  <label key={job.id} className="history-selection-check">
-                    <input
-                      type="checkbox"
-                      checked={historySelection.has(job.id)}
-                      disabled={historyClearPending || (!historySelection.has(job.id) && selectedHistory.length >= 50)}
-                      onChange={(event) => changeHistorySelection(job.id, event.currentTarget.checked)}
-                    />
-                    Выбрать «{jobTitle(job)}»
-                  </label>
-                ))}
-              </div>
-            ))}
-            {bulkHistory.length > 0 && (
-              <label className="history-selection-check">
-                <input
-                  type="checkbox"
-                  checked={allShownHistorySelected}
-                  disabled={historyClearPending}
-                  onChange={(event) => setHistorySelection(new Set(event.currentTarget.checked ? bulkHistory.map((job) => job.id) : []))}
-                />
-                Выбрать показанные записи · {bulkHistory.length}
-              </label>
-            )}
-            {filteredHistory.length > 10 && <nav className="actions" aria-label="Страницы истории">
-              <button type="button" disabled={currentHistoryPage === 0} onClick={() => changeHistoryPage(currentHistoryPage - 1)}>Предыдущая страница истории</button>
-              <span role="status">Страница {currentHistoryPage + 1} из {historyPageCount}</span>
-              <button type="button" disabled={currentHistoryPage + 1 === historyPageCount} onClick={() => changeHistoryPage(currentHistoryPage + 1)}>Следующая страница истории</button>
-            </nav>}
-            {jobs.nextCursor && (
-              <button
-                type="button"
-                className="secondary"
-                disabled={jobs.loadingMore}
-                onClick={() => onLoadMoreJobs(project.id, jobs.nextCursor ?? "")}
-              >
-                {jobs.loadingMore
-                  ? "Загружаем транскрибации…"
-                  : "Показать ещё транскрибации"}
-              </button>
-            )}
-          </section>
           <section className="card history-tools" aria-labelledby="history-filters-title">
             <h3 id="history-filters-title">Фильтры</h3>
             <div className="history-filters">
@@ -6486,8 +6472,64 @@ function PreparationPanel({
               )}
             </div>
           </section>
+          <section className="card history-list" aria-labelledby="history-results-heading">
+            <h3 id="history-results-heading" tabIndex={-1} ref={historyResultsHeading}>Результаты истории</h3>
+            {jobs.error && historyOnly && <p role="alert" className="error">{jobs.error}</p>}
+            <p className="muted" role="status">Найдено групп: {filteredHistory.length} · среди загруженных: {recentTranscriptions.length}</p>
+            {filteredHistory.length === 0 && <p role="status">Среди загруженных задач совпадений нет.</p>}
+            {shownHistory.map((presentation) => (
+              <div key={presentation.id} className="history-selection-row">
+                {renderTranscriptionPresentation(presentation, true)}
+                {presentation.jobs.map((job) => (
+                  <label key={job.id} className="history-selection-check">
+                    <input
+                      type="checkbox"
+                      checked={historySelection.has(job.id)}
+                      disabled={historyClearPending || (!historySelection.has(job.id) && selectedHistory.length >= 50)}
+                      onChange={(event) => changeHistorySelection(job.id, event.currentTarget.checked)}
+                    />
+                    Выбрать «{jobTitle(job)}»
+                  </label>
+                ))}
+              </div>
+            ))}
+            {bulkHistory.length > 0 && (
+              <label className="history-selection-check">
+                <input
+                  type="checkbox"
+                  checked={allShownHistorySelected}
+                  disabled={historyClearPending}
+                  onChange={(event) => setHistorySelection(new Set(event.currentTarget.checked ? bulkHistory.map((job) => job.id) : []))}
+                />
+                Выбрать показанные записи · {bulkHistory.length}
+              </label>
+            )}
+            {filteredHistory.length > 10 && <nav className="actions" aria-label="Страницы истории">
+              <button type="button" disabled={currentHistoryPage === 0} onClick={() => changeHistoryPage(currentHistoryPage - 1)}>Предыдущая страница истории</button>
+              <span role="status">Страница {currentHistoryPage + 1} из {historyPageCount}</span>
+              <button type="button" disabled={currentHistoryPage + 1 === historyPageCount} onClick={() => changeHistoryPage(currentHistoryPage + 1)}>Следующая страница истории</button>
+            </nav>}
+            <div className="history-collection-actions">
+              <p className="muted">Загружено записей: {recentTranscriptions.length}</p>
+              <p className="visually-hidden" role="status">{historyPageMessage}</p>
+              {historyPageFailed && (
+                <p className="error" role="alert">{historyRefreshNeeded
+                  ? "Список записей изменился. Обновите список."
+                  : "Не удалось загрузить записи. Попробуйте ещё раз."}</p>
+              )}
+              {(historyCanRequest || Boolean(jobs.error && historyOnly)) && (
+                <button type="button" className="secondary" aria-disabled={jobs.loading || jobs.loadingMore}
+                  onClick={requestHistoryPage}>
+                  {historyPagePending ? "Загружаем записи…"
+                    : historyRefreshNeeded || (jobs.error && !jobs.nextCursor) ? "Обновить список"
+                    : historyPageFailed ? "Повторить загрузку"
+                    : "Загрузить ещё записи"}
+                </button>
+              )}
+            </div>
+          </section>
         </div>
-        {!historyClearOpen && (
+        {!historyClearOpen && selectedHistory.length > 0 && (
           <div className="history-selection-footer">
             <button
               type="button"
@@ -7459,16 +7501,18 @@ function ProjectsPage({
       },
     );
   };
-  const loadJobs = (projectId: string, cursor: string | null = null) => {
+  const loadJobs = (projectId: string, cursor: string | null = null, refreshHistory = false) => {
     const append = cursor !== null;
+    const historyRequest = append || refreshHistory;
     const requestKey = `jobs:${projectId}`;
     setJobs((current) => ({
       ...current,
       [projectId]: {
         ...(current[projectId] ?? emptyJobState),
-        loading: !append,
-        loadingMore: append,
+        loading: !historyRequest,
+        loadingMore: historyRequest,
         error: "",
+        historyPage: historyRequest ? "pending" : undefined,
       },
     }));
     void settleLatestRequest(
@@ -7487,15 +7531,19 @@ function ProjectsPage({
               ? appendUniqueItems(current[projectId]?.items ?? [], page.items)
               : page.items,
             nextCursor: page.nextCursor,
+            historyPage: append ? "appended" : refreshHistory ? "refreshed" : undefined,
           },
         })),
-      () =>
+      (failure) =>
         setJobs((current) => ({
           ...current,
           [projectId]: {
             loading: false,
             loadingMore: false,
-            error: "Не удалось загрузить задачи проекта.",
+            error: historyRequest ? "" : "Не удалось загрузить задачи проекта.",
+            historyPage: refreshHistory || (append && failure instanceof ApiError && failure.status === 422)
+              ? "refresh"
+              : append ? "retry" : undefined,
             loaded: true,
             items: current[projectId]?.items ?? [],
             nextCursor: current[projectId]?.nextCursor ?? null,
@@ -7708,6 +7756,7 @@ function ProjectsPage({
                   }
                   onReloadSources={loadSources}
                   onReloadJobs={loadJobs}
+                  onRefreshHistory={(projectId) => loadJobs(projectId, null, true)}
                   onLoadMoreJobs={(projectId, cursor) =>
                     loadJobs(projectId, cursor)
                   }

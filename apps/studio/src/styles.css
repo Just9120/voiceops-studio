@@ -4998,8 +4998,18 @@ button.studio-accent-option {
 .history-list {
   min-width: 0;
 }
+.history-tools { grid-area: tools; }
+.history-list { grid-area: results; }
+.history-workbench { grid-template-areas: "tools" "results"; }
+.history-collection-actions {
+  display: grid;
+  justify-items: start;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+.history-collection-actions > p { margin: 0; }
 .history-tools > h3,
-.history-list > p:first-child {
+.history-list > h3 {
   margin-top: 0;
 }
 .history-clear-actions:not(:empty) {
@@ -5037,6 +5047,7 @@ button.studio-accent-option {
 }
 @media (min-width: 900px) {
   .history-workbench {
+    grid-template-areas: "results tools";
     grid-template-columns: minmax(0, 1fr) minmax(0, .72fr);
   }
   .history-workbench .history-filters {

@@ -278,7 +278,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await recordingMenu.click();
     await historyMenu.getByRole('menuitem', {name:'Снять выбор'}).click();
     await expect(checkbox).not.toBeChecked();
-    await expect(page.getByRole('button', {name:'Очистить выбранное · 0'})).toBeDisabled();
+    await expect(page.getByRole('button', {name:/Очистить выбранное/})).toHaveCount(0);
     await recordingMenu.click();
     await historyMenu.getByRole('menuitem', {name:'Открыть запись'}).click();
     const recordDetails = page.getByRole('dialog', {name:'Разбор дорожной карты',exact:true});

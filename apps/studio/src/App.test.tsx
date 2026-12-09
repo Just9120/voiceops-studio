@@ -10296,6 +10296,62 @@ describe("Studio PWA", () => {
     );
   });
 
+  it("keeps history context through a retry and refreshes an expired cursor before the final page", async () => {
+    installFocusedOutputFixture({ jobStatus: "completed", terminalDismissedAt: "2026-07-02T00:04:00Z" });
+    const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+    const fallback = mockFetch.getMockImplementation()!;
+    const fixture = await (await fallback("/api/projects/p1/jobs")).json();
+    const requests: Array<string | null> = [];
+    let refresh = false;
+    let rejected = 0;
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      const path = new URL(url, "http://localhost");
+      if (path.pathname !== "/api/projects/p1/jobs" || init?.method) return fallback(url, init);
+      const cursor = path.searchParams.get("cursor");
+      requests.push(cursor);
+      if (cursor === "expired") {
+        rejected++;
+        if (rejected === 1) return json({}, false, 503);
+        refresh = true;
+        return json({ detail: "Invalid jobs cursor" }, false, 422);
+      }
+      if (cursor === "fresh") {
+        return json({
+          jobs: [{ ...fixture.jobs[0], id: "job-last", title: "Focused last job" }],
+          next_cursor: null, page_size: 50,
+        });
+      }
+      return json({ ...fixture, next_cursor: refresh ? "fresh" : "expired", page_size: 1 });
+    });
+
+    await openFocusedJobsList();
+    await userEvent.click(screen.getByRole("tab", { name: "История" }));
+    const search = screen.getByRole("searchbox", { name: /Поиск по названию/ });
+    await userEvent.type(search, "Focused");
+    const results = screen.getByRole("region", { name: "Результаты истории" });
+    requests.length = 0;
+
+    await userEvent.click(within(results).getByRole("button", { name: "Загрузить ещё записи" }));
+    const retry = await within(results).findByRole("button", { name: "Повторить загрузку" });
+    expect(within(results).getByRole("alert")).toHaveTextContent("Не удалось загрузить записи");
+    expect(retry).toHaveFocus();
+    expect(within(results).getByText("Focused output job")).toBeVisible();
+
+    await userEvent.click(retry);
+    const reload = await within(results).findByRole("button", { name: "Обновить список" });
+    expect(within(results).getByRole("alert")).toHaveTextContent("Список записей изменился");
+    expect(reload).toHaveFocus();
+    expect(search).toHaveValue("Focused");
+    await userEvent.click(reload);
+    await userEvent.click(await within(results).findByRole("button", { name: "Загрузить ещё записи" }));
+
+    expect(await within(results).findByText("Focused last job")).toBeVisible();
+    expect(within(results).getByText("Добавлено записей: 1. Больше записей нет.")).toBeInTheDocument();
+    expect(within(results).getByRole("heading", { name: "Результаты истории" })).toHaveFocus();
+    expect(search).toHaveValue("Focused");
+    expect(requests).toEqual(["expired", "expired", null, "fresh"]);
+  });
+
   it("clears only the confirmed history selection", async () => {
     installFocusedOutputFixture({ jobStatus: "completed", terminalDismissedAt: "2026-07-02T00:04:00Z" });
     const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
@@ -10314,7 +10370,7 @@ describe("Studio PWA", () => {
 
     await openFocusedJobsList();
     await userEvent.click(screen.getByText(/Недавние транскрибации/));
-    expect(screen.getByRole("button", { name: "Очистить выбранное · 0" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Очистить выбранное/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("checkbox", { name: "Выбрать «Focused output job»" }));
     const trigger = screen.getByRole("button", { name: "Очистить выбранное · 1" });
     await userEvent.click(trigger);
