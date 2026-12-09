@@ -159,7 +159,10 @@ from .direct_drive_upload import (
     verify_direct_drive_upload_result,
 )
 from .audio_preparation_service import (
+    AUDIO_PREPARATION_HISTORY_PAGE_SIZE,
     AudioPreparationServiceError,
+    list_audio_preparation_history,
+    list_audio_preparation_workspace,
     audio_preparation_payload,
     recover_audio_preparation_output,
     cancel_audio_preparation_job,
@@ -2881,6 +2884,7 @@ def preflight_transcription_jobs_batch(project_id: str, data: TranscriptionJobBa
         include_attention_job_id=include_attention_job_id,
         decision_keys=[_batch_decision_key(source,media_clip) for source,media_clip in zip(sources,media_clips,strict=True)],
         media_clips=media_clips,
+        pricing_settings=get_settings() if request.headers.get("x-studio-preflight-cost") == "1" else None,
     )
 
 @app.post("/api/projects/{project_id}/jobs/batch")
@@ -3384,13 +3388,43 @@ def _raise_audio_preparation_error(exc: Exception) -> None:
 
 
 @app.get("/api/projects/{project_id}/audio-preparations")
-def list_audio_preparations(project_id: str, pair=Depends(current_session), db: Session=Depends(get_db)):
-    _, user = pair
+def list_audio_preparations(
+    project_id: str,
+    view: Literal["all", "workspace", "history"] = "all",
+    cursor: str | None = Query(None, max_length=MAX_COLLECTION_CURSOR_LENGTH),
+    pair=Depends(current_session),
+    db: Session=Depends(get_db),
+):
+    session, user = pair
+    now = utcnow()
+    if view == "history":
+        project = owned_project_or_404(db, user, project_id)
+        cursor_context = {
+            "secret": session.csrf_hash,
+            "owner_user_id": user.id,
+            "surface": "audio-preparation-history",
+            "scope": {"project_id": project.id},
+        }
+        try:
+            position = decode_collection_cursor(cursor, **cursor_context)
+        except CollectionCursorError:
+            raise HTTPException(422, "Invalid audio preparation history cursor") from None
+        rows = list_audio_preparation_history(db, owner_user_id=user.id, project_id=project.id, now=now, position=position)
+        rows, next_cursor = page_envelope(
+            rows, page_size=AUDIO_PREPARATION_HISTORY_PAGE_SIZE, timestamp_attribute="finished_at", **cursor_context
+        )
+        return {"jobs": [audio_preparation_payload(row, now=now) for row in rows], "next_cursor": next_cursor}
+    if cursor is not None:
+        raise HTTPException(422, "Audio preparation cursor requires history view")
+    loader = list_audio_preparation_workspace if view == "workspace" else list_owned_audio_preparation_jobs
     try:
-        rows = list_owned_audio_preparation_jobs(db, owner_user_id=user.id, project_id=project_id)
+        rows = loader(db, owner_user_id=user.id, project_id=project_id)
     except AudioPreparationServiceError as exc:
         _raise_audio_preparation_error(exc)
-    return {"jobs": [audio_preparation_payload(row) for row in rows]}
+    response = {"jobs": [audio_preparation_payload(row, now=now) for row in rows]}
+    if view == "workspace":
+        response["view"] = "workspace"
+    return response
 
 
 @app.post("/api/projects/{project_id}/audio-preparations")

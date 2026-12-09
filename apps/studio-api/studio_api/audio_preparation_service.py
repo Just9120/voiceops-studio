@@ -146,22 +146,96 @@ def load_owned_audio_preparation_job(db: Session, *, owner_user_id: str, job_id:
     return job
 
 
+AUDIO_PREPARATION_HISTORY_DAYS = 30
+AUDIO_PREPARATION_HISTORY_PAGE_SIZE = 20
+
+
+def _owned_audio_preparation_query(db: Session, owner_user_id: str, project_id: str):
+    _owned_project(db, owner_user_id, project_id)
+    return (
+        select(AudioPreparationJob)
+        .options(selectinload(AudioPreparationJob.inputs).selectinload(AudioPreparationJobInput.source))
+        .where(
+            AudioPreparationJob.owner_user_id == owner_user_id,
+            AudioPreparationJob.project_id == project_id,
+        )
+    )
+
+
 def list_owned_audio_preparation_jobs(
     db: Session, *, owner_user_id: str, project_id: str, limit: int = 50
 ) -> list[AudioPreparationJob]:
-    _owned_project(db, owner_user_id, project_id)
-    return list(
-        db.execute(
-            select(AudioPreparationJob)
-            .options(selectinload(AudioPreparationJob.inputs).selectinload(AudioPreparationJobInput.source))
-            .where(
-                AudioPreparationJob.owner_user_id == owner_user_id,
-                AudioPreparationJob.project_id == project_id,
-            )
-            .order_by(AudioPreparationJob.created_at.desc(), AudioPreparationJob.id.desc())
-            .limit(max(1, min(limit, 100)))
-        ).scalars().all()
+    query = (
+        _owned_audio_preparation_query(db, owner_user_id, project_id)
+        .order_by(AudioPreparationJob.created_at.desc(), AudioPreparationJob.id.desc())
+        .limit(max(1, min(limit, 100)))
     )
+    return list(db.scalars(query))
+
+
+def list_audio_preparation_workspace(
+    db: Session, *, owner_user_id: str, project_id: str
+) -> list[AudioPreparationJob]:
+    job = AudioPreparationJob
+    latest_result = (
+        select(job.id)
+        .where(
+            job.owner_user_id == owner_user_id,
+            job.project_id == project_id,
+            job.status == AudioPreparationStatus.completed,
+            job.output_filename.is_not(None),
+        )
+        .order_by(job.finished_at.desc().nulls_last(), job.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    query = (
+        _owned_audio_preparation_query(db, owner_user_id, project_id)
+        .where(or_(
+            job.status.not_in(TERMINAL_AUDIO_PREPARATION_STATUSES),
+            and_(
+                job.status == AudioPreparationStatus.failed,
+                job.error_code.in_((
+                    AudioPreparationServiceReason.source_unavailable.value,
+                    AudioPreparationServiceReason.source_version_unavailable.value,
+                )),
+            ),
+            and_(
+                job.status == AudioPreparationStatus.completed,
+                job.current_stage.in_((*AUDIO_DRIVE_EXPORT_STAGES, "google_drive_export_failed")),
+            ),
+            job.download_slot == 1,
+            job.id == latest_result,
+        ))
+        .order_by(job.created_at.desc(), job.id.desc())
+    )
+    return list(db.scalars(query))
+
+
+def list_audio_preparation_history(
+    db: Session,
+    *,
+    owner_user_id: str,
+    project_id: str,
+    now: datetime,
+    position: tuple[datetime, str] | None,
+) -> list[AudioPreparationJob]:
+    job = AudioPreparationJob
+    cutoff = _naive_utc(now).replace(tzinfo=timezone.utc) - timedelta(days=AUDIO_PREPARATION_HISTORY_DAYS)
+    query = _owned_audio_preparation_query(db, owner_user_id, project_id).where(
+        job.status.in_(TERMINAL_AUDIO_PREPARATION_STATUSES),
+        job.finished_at >= cutoff,
+    )
+    if position is not None:
+        finished_at, row_id = position
+        finished_at = finished_at.replace(tzinfo=timezone.utc)
+        query = query.where(or_(
+            job.finished_at < finished_at,
+            and_(job.finished_at == finished_at, job.id < row_id),
+        ))
+    return list(db.scalars(
+        query.order_by(job.finished_at.desc(), job.id.desc()).limit(AUDIO_PREPARATION_HISTORY_PAGE_SIZE + 1)
+    ))
 
 
 def update_audio_trim(db: Session, *, owner_user_id: str, job_id: str,

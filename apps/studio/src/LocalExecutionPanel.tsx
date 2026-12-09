@@ -160,7 +160,7 @@ export function LocalExecutionPanel({ csrf, onCsrf, onBack, onUseModel }: {
         <div><dt>Размер</dt><dd>{Math.ceil(screen.release.bytes / 1048576)} МиБ</dd></div>
         <div><dt>SHA-256</dt><dd><code>{screen.release.sha256}</code></dd></div>
       </dl>
-      <p className="notice"><strong>Установщик без цифровой подписи</strong><br />Сверьте SHA-256 скачанного файла перед запуском.</p>
+      <p className="notice"><strong>Установщик без цифровой подписи</strong><br />Сравните SHA‑256 скачанного файла со значением на этом экране. Запускайте файл только при совпадении.</p>
       {screen.requested && <p role="status">Скачивание запрошено. Проверьте список загрузок браузера.</p>}
     </section>}
     {!modelTitle && <footer className="workspace-action-bar">

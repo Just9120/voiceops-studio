@@ -1,5 +1,5 @@
 import { CollectionPagination } from "./CollectionPagination";
-import { openYandexDiskPicker, diskFailureMessage, type DiskPickerMode } from "./YandexDiskPicker";
+import { openYandexDiskPicker, diskDisplayPath, diskFailureMessage, type DiskPickerMode } from "./YandexDiskPicker";
 import { parseProjectSourceCollection } from "./projectCollectionContracts";
 import { YandexDiskConnectionPanel } from "./YandexDiskConnectionPanel";
 import { LocalExecutionPanel } from "./LocalExecutionPanel";
@@ -2453,7 +2453,7 @@ function PreparationPanel({
   useEffect(() => {
     onBatchReviewHeader(activeCancelReview ? {
       projectId: project.id,
-      title: "Отменить транскрибацию?",
+      title: "Отменить расшифровку?",
       description: "Текущий этап остановится в безопасной точке.",
       focusRequest: activeCancelReview.focusRequest,
     } : activeLongMedia ? {
@@ -2912,7 +2912,7 @@ function PreparationPanel({
         if (verified.status !== "completed" || verified.value.provider !== "yandex_disk" ||
             typeof verified.value.name !== "string" || !isApprovedOutputUrl(verified.value.web_view_url)) throw new Error("unconfirmed_disk_folder");
         applyVerifiedOutputFolder(rowId, { folder_id: folder.id, name: verified.value.name,
-          web_view_url: verified.value.web_view_url, provider: "yandex_disk" }, segmentId);
+          path: diskDisplayPath(folder.path), web_view_url: verified.value.web_view_url, provider: "yandex_disk" }, segmentId);
       } else if (result.resources.length) {
         const intake = await runBoundedRequest(signal => csrfMutate<unknown>(
           `/projects/${projectId}/sources/yandex-disk`, csrf, onCsrf,
@@ -3691,6 +3691,7 @@ function PreparationPanel({
       const outputFolder = {
         folder_id: folderId,
         name: verified.name,
+        path: result.docs[0]?.path,
         web_view_url: verified.web_view_url,
       };
       applyVerifiedOutputFolder(rowId, outputFolder, segmentId);
@@ -4043,7 +4044,7 @@ function PreparationPanel({
             onCsrf,
             {
               method: "POST",
-              headers: { "x-studio-preflight-recovery": "1" },
+              headers: { "x-studio-preflight-recovery": "1", "x-studio-preflight-cost": "1" },
               body: JSON.stringify(requestBody),
               signal,
             },
@@ -5158,7 +5159,7 @@ function PreparationPanel({
             <h2 id="cancel-job-review-title">Что произойдёт</h2>
             <aside className="batch-decision-warning">
               <strong>Задание будет отменено</strong>
-              <p>Распознавание больше не продолжится. Успешно созданные внешние документы сохранятся.</p>
+              <p>Studio удалит временный текст этой задачи. Готовые документы в облаке останутся. Обработка может остановиться с задержкой.</p>
             </aside>
             {!canConfirmCancel && !cancelReviewPending && <p className="notice" role="status">Задание уже изменило состояние. Вернитесь к очереди.</p>}
           </div>
@@ -5556,7 +5557,7 @@ function PreparationPanel({
                           : "Папка результата"}
                       </span>
                       <span>
-                        {row.output_folder?.name || "Папка не выбрана"}
+                        {row.output_folder?.path || row.output_folder?.name || "Папка не выбрана"}
                         {row.output_folder?.provider === "yandex_disk" && <small> · Яндекс Диск · DOCX</small>}
                       </span>
                       {row.segmentation_enabled && (
@@ -5782,7 +5783,7 @@ function PreparationPanel({
                             </label>
                             {segmentIssue && <p id={segmentErrorId} className="error segment-error">{segmentIssue}</p>}
                             <details className="segment-folder-control" open={(!segment.output_folder && !row.output_folder) || undefined}>
-                              <summary>{segment.output_folder || row.output_folder ? "Папка: " : ""}<span>{segment.output_folder?.name ?? row.output_folder?.name ?? "Папка не выбрана"}</span>{segment.output_folder ? " · собственная" : row.output_folder ? " · общая" : ""}</summary>
+                              <summary>{segment.output_folder || row.output_folder ? "Папка: " : ""}<span>{(segment.output_folder ?? row.output_folder)?.path || (segment.output_folder ?? row.output_folder)?.name || "Папка не выбрана"}</span>{segment.output_folder ? " · собственная" : row.output_folder ? " · общая" : ""}</summary>
                               <small className="muted">
                                 {segment.output_folder
                                   ? "Собственная папка этого фрагмента."
@@ -6032,7 +6033,7 @@ function PreparationPanel({
           >
             <input
               type="checkbox"
-              aria-label="Разделять на спикеров"
+              aria-label="Разделять реплики по говорящим"
               checked={diarizationEnabled}
               disabled={selectedModeCapability?.diarization === false || (selectedProvider === "nemotron" && selectedLocalModel?.model === PARAKEET_MODEL)}
               onChange={(event) => {
@@ -6043,13 +6044,13 @@ function PreparationPanel({
               }}
             />
             <span>
-              <strong>Разделять на спикеров</strong>
+              <strong>Разделять реплики по говорящим</strong>
               <span
                 className="diarization-state"
                 aria-live="polite"
               >
-                Разделение спикеров:{" "}
-                {diarizationEnabled ? "включено" : "выключено"}
+                Разделение по говорящим ·{" "}
+                {diarizationEnabled ? "Включено" : "Выключено"}
               </span>
               <small>
                 {diarizationEnabled
@@ -6102,8 +6103,8 @@ function PreparationPanel({
             Можно загрузить аудио или видео размером до{" "}
             {formatUploadLimit(sourceUploadPolicy.max_upload_bytes)}.
             {" "}Загруженная копия для разовой транскрибации удалится после
-            создания всех полных документов. Ошибки и незавершённые задачи
-            сохраняют копию до срока хранения; оригинал на устройстве не меняется.
+            создания всех полных документов. Если срок истёк во время обработки,
+            Studio удалит копию после неё. Исходный файл на устройстве сохранится.
           </p>
         ) : sourceUploadPolicy ? (
           <p className="notice">Локальная загрузка временно недоступна.</p>
@@ -6162,15 +6163,19 @@ function PreparationPanel({
                     activePreflight.diarization_enabled ? " is-enabled" : ""
                   }`}
                 >
-                  Разделение спикеров:{" "}
+                  Разделение по говорящим ·{" "}
                   {activePreflight.diarization_enabled
-                    ? "включено"
-                    : "выключено"}
+                    ? "Включено"
+                    : "Выключено"}
                 </p>
                 <p className="muted batch-review-cost">
-                  {activePreflight.provider === "nemotron"
-                    ? "Расход: ресурсы выбранного компьютера."
-                    : "Расход: облачное распознавание. Денежная оценка для плана недоступна."}
+                  {activePreflight.provider === "nemotron" ? "Используются ресурсы выбранного компьютера."
+                    : activePreflight.cost_estimate ? <>
+                      <b>Оценка по тарифу · {Number(activePreflight.cost_estimate.amount).toLocaleString("ru-RU", {
+                        maximumFractionDigits: 8,
+                      })} {activePreflight.cost_estimate.currency}</b>
+                      <br />Фактическое списание зависит от подписки и лимита у сервиса.
+                    </> : "Стоимость пока неизвестна. Выберите другой сервис или проверьте позже."}
                 </p>
               </div>
             </div>
@@ -6611,6 +6616,7 @@ function PreparationPanel({
                 </div>
               </div>
             )}
+            <p>Удаление из истории убирает записи из Studio. Готовые файлы останутся в облачных папках.</p>
             {!historyConfirmation && <dl>
               <dt>Исчезнут из списка</dt>
               <dd>Завершённые, отменённые и обычные неуспешные задачи.</dd>
@@ -7085,8 +7091,8 @@ function OverviewPage({
 
 const transcriptionSections = [
   { id: "batch", label: "Обычная", accessibleName: "Обычная транскрибация", title: "Новая транскрибация", intro: "Выберите запись или фрагмент, проверьте план и место сохранения." },
-  { id: "live", label: "Live", accessibleName: "Live-транскрибация", title: "Live-транскрибация", intro: "Выберите источник звука и профиль распознавания." },
-  { id: "history", label: "История", accessibleName: "История", title: "История транскрибаций", intro: "Найдите завершённую задачу или проверьте её результат." },
+  { id: "live", label: "В реальном времени", accessibleName: "В реальном времени", title: "Расшифровка в реальном времени", intro: "Выберите источник звука и профиль распознавания." },
+  { id: "history", label: "История", accessibleName: "История", title: "История расшифровок", intro: "Найдите завершённую задачу или проверьте её результат." },
   { id: "maintenance", label: "Документы", accessibleName: "Документы", title: "Обслуживание документов", intro: "Проверьте выбранный документ или папку перед применением." },
 ] as const;
 const transcriptionSectionIds = transcriptionSections.map(({ id }) => id);
@@ -7759,14 +7765,17 @@ function ProjectsPage({
                 key={id}
                 type="button"
                 role="tab"
-                aria-label={accessibleName}
+                aria-label={id === "live" ? undefined : accessibleName}
                 aria-controls={`transcription-panel-${id}`}
                 aria-selected={transcriptionMode === id}
                 tabIndex={transcriptionMode === id ? 0 : -1}
                 onClick={() => selectTranscriptionMode(id)}
                 onKeyDown={(event) => navigateTabList(event, transcriptionSectionIds, selectTranscriptionMode)}
               >
-                {label}
+                {id === "live" ? <>
+                  <span className="transcription-live-wide">{label}</span>
+                  <span className="transcription-live-compact">Вживую</span>
+                </> : label}
               </button>
             ))}
           </div>
@@ -11560,6 +11569,9 @@ function PlatformShell() {
         {audioOpened && (
           <div hidden={page !== "audio"}>
             <AudioPreparationPage
+            key={user.id}
+            userId={user.id}
+            active={page === "audio"}
             csrf={csrf}
             onCsrf={(token) => {
               setSession((current) => ({ ...current, csrf: token }));

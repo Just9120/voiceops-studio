@@ -163,7 +163,7 @@ function AccountCard({
                       subscription.next_invoice.amount_due_cents,
                       subscription.next_invoice.currency,
                     )
-                  : "Нет данных"}
+                  : "На момент обновления счёт не был выставлен"}
               </strong>
               <small>
                 {subscription.next_invoice?.payment_attempt_at

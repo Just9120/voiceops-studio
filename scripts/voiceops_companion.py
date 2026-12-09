@@ -1,4 +1,5 @@
 """Windows launcher for the existing VoiceOps local worker."""
+from math import isqrt
 import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
@@ -25,6 +26,7 @@ from local_worker.worker import run
 AUTOSTART_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_NAME = "VoiceOps Studio Companion"
 APP_MUTEX = r"Local\VoiceOpsStudioCompanion"
+MODEL_PATH_ERROR = "Выберите папку с латинским названием. Родительские папки тоже должны быть без кириллицы и других символов вне ASCII."
 
 
 def legacy_identity(profile):
@@ -116,6 +118,18 @@ COMPANION_PALETTES = {
 }
 
 
+def paint_button_surface(image, radius, fill, border):
+    size = 2 * radius + 3
+    image.blank()
+    for y in range(size):
+        curve = max(radius - y, y - (size - 1 - radius), 0)
+        outer_left = radius - isqrt(radius ** 2 - curve ** 2)
+        image.put(border, to=(outer_left, y, size - outer_left, y + 1))
+        if curve < radius:
+            inner_left = radius - isqrt((radius - 1) ** 2 - curve ** 2)
+            image.put(fill, to=(inner_left, y, size - inner_left, y + 1))
+
+
 class CompanionWindow:
     def __init__(self, window, *, background=False):
         self.window = window
@@ -143,6 +157,7 @@ class CompanionWindow:
         self.download_disk = tk.StringVar()
         self.download_amount = tk.StringVar()
         self.download_repair = False
+        self.reconnect_worker = False
         self.integrity_return_view = "import"
         self.view = "pairing"
         window.title("VoiceOps Companion")
@@ -154,6 +169,7 @@ class CompanionWindow:
 
         self.style = ttk.Style(window)
         self.style.theme_use("clam")
+        self.button_surfaces = {}
         self.theme = tk.StringVar(value="Светлая")
         try:
             saved_theme = self.theme_path.read_text(encoding="utf-8").strip()
@@ -225,8 +241,11 @@ class CompanionWindow:
 
         model_import = ttk.LabelFrame(body, text="Файлы модели", padding=12, style="CompanionCard.TLabelframe")
         ttk.Label(model_import, text="Папка", style="CompanionCard.TLabel").pack(anchor="w")
-        self.import_path_field = ttk.Entry(model_import, textvariable=self.import_directory, state="readonly")
-        self.import_path_field.pack(fill="x", pady=(6, 8), ipady=5)
+        import_path_row = ttk.Frame(model_import, style="CompanionCard.TFrame")
+        import_path_row.pack(fill="x", pady=(6, 8))
+        self.import_path_field = ttk.Entry(import_path_row, textvariable=self.import_directory, state="readonly")
+        self.import_path_field.pack(fill="x", ipady=5)
+        self.import_path_error = ttk.Label(import_path_row, style="CompanionPathError.TLabel", takefocus=True)
         self.import_browse_button = ttk.Button(model_import, text="Выбрать папку", command=self.choose_import_directory)
         self.import_browse_button.pack(anchor="w", pady=(0, 8))
         self.import_hint = ttk.Label(model_import,
@@ -242,8 +261,11 @@ class CompanionWindow:
         disk = ttk.LabelFrame(body, text="Выберите диск", padding=12, style="CompanionCard.TLabelframe")
         self.disk_label = ttk.Label(disk, textvariable=self.download_disk, style="CompanionCard.TLabel")
         self.disk_label.pack(fill="x")
-        self.download_path_field = ttk.Entry(disk, textvariable=self.download_directory, state="readonly")
-        self.download_path_field.pack(fill="x", pady=(6, 8), ipady=5)
+        download_path_row = ttk.Frame(disk, style="CompanionCard.TFrame")
+        download_path_row.pack(fill="x", pady=(6, 8))
+        self.download_path_field = ttk.Entry(download_path_row, textvariable=self.download_directory, state="readonly")
+        self.download_path_field.pack(fill="x", ipady=5)
+        self.download_path_error = ttk.Label(download_path_row, style="CompanionPathError.TLabel", takefocus=True)
         self.download_browse_button = ttk.Button(disk, text="Выбрать диск или папку", command=self.choose_download_directory)
         self.download_browse_button.pack(side="left")
         self.download_import_button = ttk.Button(disk, text="Выбрать файлы", command=self.import_models)
@@ -270,8 +292,8 @@ class CompanionWindow:
             length = max(1, event.width - 32)
             for widget in (self.step_intro, self.status_label, self.worker_model, self.connection_label):
                 widget.configure(wraplength=length)
-            self.import_hint.configure(wraplength=max(1, length - 24))
-            self.disk_label.configure(wraplength=max(1, length - 24))
+            for widget in (self.import_hint, self.disk_label, self.import_path_error, self.download_path_error):
+                widget.configure(wraplength=max(1, length - 28))
 
         self.canvas.bind("<Configure>", resize_panels)
         ttk.Separator(window).grid(row=2, column=0, sticky="ew")
@@ -297,8 +319,9 @@ class CompanionWindow:
         window.bind("<MouseWheel>", self.scroll_window, add="+")
         for control in (self.label_field, self.import_connection, self.approve_button,
                         self.model_choice, self.import_model, self.install_model, self.probe_button,
-                        self.remove_model_button, self.auto_button, self.import_path_field, self.import_browse_button,
-                        self.download_path_field, self.download_browse_button, self.download_import_button):
+                        self.remove_model_button, self.auto_button, self.import_path_field, self.import_path_error,
+                        self.import_browse_button, self.download_path_field, self.download_path_error,
+                        self.download_browse_button, self.download_import_button):
             control.bind("<FocusIn>", self.reveal_control, add="+")
         restore_active = False
         try:
@@ -331,6 +354,23 @@ class CompanionWindow:
             if restore_active:
                 window.after(0, self.start)
 
+    def apply_button_surface(self, style_name, radius, fills, border):
+        style = self.style
+        if style_name not in self.button_surfaces:
+            images = tuple(tk.PhotoImage(master=self.window, width=2 * radius + 3, height=2 * radius + 3)
+                           for _ in fills)
+            self.button_surfaces[style_name] = images
+            element = "VoiceOps." + style_name + ".surface"
+            ordinary, hover, disabled = images
+            style.element_create(element, "image", ordinary, ("disabled", disabled), ("active", hover),
+                                 border=radius, padding=0, sticky="nswe")
+            button_content = [("Button.focus", {"sticky": "nswe", "children": [
+                ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})
+            ]})]
+            style.layout(style_name, [(element, {"sticky": "nswe", "children": button_content})])
+        for image, fill in zip(self.button_surfaces[style_name], fills, strict=True):
+            paint_button_surface(image, radius, fill, border)
+
     def apply_theme(self):
         colors = COMPANION_PALETTES[self.theme.get()]
         style = self.style
@@ -344,6 +384,7 @@ class CompanionWindow:
                         foreground=colors["text"], font=("Segoe UI", 12, "bold"))
         style.configure("CompanionCard.TFrame", background=colors["surface"])
         style.configure("CompanionCard.TLabel", background=colors["surface"])
+        style.configure("CompanionPathError.TLabel", background=colors["surface"], foreground=colors["danger_text"])
         for name in ("TButton", "TMenubutton"):
             style.configure(name, padding=(10, 8), font=("Segoe UI", 10), background=colors["button"],
                             foreground=colors["text"], bordercolor=colors["border"])
@@ -356,11 +397,18 @@ class CompanionWindow:
         style.configure("CompanionStop.TButton", background=colors["danger"], foreground=colors["danger_text"])
         style.map("CompanionStop.TButton", background=[("active", colors["danger_hover"])],
                   foreground=[("disabled", colors["muted"]), ("!disabled", colors["danger_text"])])
+        self.apply_button_surface("TButton", 11, (colors["button"], colors["hover"], colors["surface"]), colors["border"])
+        self.apply_button_surface("CompanionPrimary.TButton", 20,
+                                  (colors["primary"], colors["primary_hover"], colors["hover"]), colors["border"])
+        self.apply_button_surface("CompanionStop.TButton", 11,
+                                  (colors["danger"], colors["danger_hover"], colors["surface"]), colors["border"])
+        style.configure("TButton", focuscolor=colors["primary"])
+        style.configure("CompanionPrimary.TButton", focuscolor=colors["primary_text"])
         for name in ("TEntry", "TCombobox"):
             style.configure(name, background=colors["button"], foreground=colors["text"],
-                            fieldbackground=colors["surface"], bordercolor=colors["border"],
+                            fieldbackground=colors["header"], bordercolor=colors["border"],
                             insertcolor=colors["text"], arrowcolor=colors["text"])
-            style.map(name, fieldbackground=[("readonly", colors["surface"]), ("disabled", colors["surface"])],
+            style.map(name, fieldbackground=[("readonly", colors["header"]), ("disabled", colors["surface"])],
                       foreground=[("readonly", colors["text"]), ("disabled", colors["muted"])])
         style.configure("TCheckbutton", background=colors["surface"], foreground=colors["text"],
                         indicatorbackground=colors["button"], indicatorforeground=colors["text"])
@@ -483,20 +531,27 @@ class CompanionWindow:
         self.import_connection.configure(state="normal" if self.legacy and not self.identity and not busy else "disabled")
         self.approve_button.configure(state="normal" if self.approval_url else "disabled")
         self.import_model.configure(state="normal" if self.identity and not busy else "disabled")
-        self.import_browse_button.configure(state="normal" if self.identity and not busy else "disabled")
+        self.import_browse_button.configure(
+            state="normal" if self.identity and not busy else "disabled",
+            text="Выбрать другую папку" if self.import_path_error.cget("text") else "Выбрать папку",
+        )
         self.validate_import_button.configure(state="normal" if self.identity and self.import_directory.get() and not busy
                                               else "disabled")
         self.begin_download_button.configure(
             text="Загрузить заново" if self.download_repair else "Скачать",
             state="normal" if self.identity and self.download_directory.get() and not busy else "disabled",
         )
-        self.download_browse_button.configure(state="disabled" if busy else "normal")
+        self.download_browse_button.configure(
+            state="disabled" if busy else "normal",
+            text="Выбрать другую папку" if self.download_path_error.cget("text") else "Выбрать диск или папку",
+        )
         self.download_import_button.configure(state="disabled" if busy else "normal")
         self.install_model.configure(state="normal" if self.identity and not busy else "disabled")
         self.probe_button.configure(state="normal" if self.identity and not busy else "disabled")
         self.remove_model_button.configure(state="normal" if self.identity and not busy else "disabled")
         self.model_choice.configure(state="readonly" if self.identity and not busy else "disabled")
-        self.start_button.configure(state="normal" if self.identity and not busy else "disabled")
+        self.start_button.configure(state="normal" if self.identity and not busy else "disabled",
+                                    text="Переподключиться" if self.reconnect_worker else "Запустить")
         self.stop_button.configure(state="normal" if busy else "disabled")
         self.auto_button.configure(state="normal" if getattr(sys, "frozen", False) else "disabled")
 
@@ -511,6 +566,9 @@ class CompanionWindow:
             except Stopped:
                 self.events.put(("status", cancelled))
             except WorkerError as error:
+                if isinstance(error, APIError) and error.status == 0 and self.view == "worker":
+                    self.events.put(("worker-disconnected", None))
+                    return
                 descriptions = {
                     "local_enrollment_expired": "Запрос истёк. Начните подключение заново.",
                     "local_device_unauthorized": "Доступ отозван. Переподключите компьютер.",
@@ -542,6 +600,9 @@ class CompanionWindow:
                 break
             if kind == "status":
                 self.status.set(data)
+            elif kind == "worker-disconnected":
+                self.reconnect_worker = True
+                self.status.set("Проверьте подключение к интернету и нажмите «Переподключиться». Последний этап задачи доступен в Studio.")
             elif kind == "approval":
                 self.approval_url = data
                 self.open_approval()
@@ -712,6 +773,7 @@ class CompanionWindow:
         if not self.identity or not self.selected_model() or self.thread:
             return
         self.import_directory.set("")
+        self.show_model_path(self.import_path_field, self.import_path_error)
         self.status.set("")
         self.show_step("import")
 
@@ -721,14 +783,28 @@ class CompanionWindow:
         if not chosen:
             return
         directory = Path(chosen).resolve()
-        if not str(directory).isascii():
-            self.import_directory.set("")
-            self.status.set("Эта версия движка требует путь без кириллицы. Выберите папку с латинским названием.")
-            self.enable_controls()
-            return
-        self.import_directory.set(str(directory))
+        self.import_directory.set("")
         self.status.set("")
+        if str(directory).isascii():
+            self.import_directory.set(str(directory))
+            self.show_model_path(self.import_path_field, self.import_path_error)
+        else:
+            self.show_model_path(
+                self.import_path_field, self.import_path_error, directory,
+                MODEL_PATH_ERROR,
+            )
         self.enable_controls()
+
+    def show_model_path(self, field, message, directory=None, error=""):
+        if error:
+            field.pack_forget()
+            message.configure(text=f"{directory}\n{error}")
+            message.pack(fill="x")
+            message.focus_set()
+        else:
+            message.pack_forget()
+            message.configure(text="")
+            field.pack(fill="x", ipady=5)
 
     def validate_import(self):
         identity = self.identity
@@ -812,6 +888,7 @@ class CompanionWindow:
         self.model_choice.current(self.model_choices.index(choice))
         self.download_repair = repair
         self.download_directory.set("")
+        self.show_model_path(self.download_path_field, self.download_path_error)
         size = sum(item.size for item in choice[1].files)
         self.download_disk.set(f"Выберите папку для модели объёмом {size / 1_000_000:,.0f} МБ.".replace(",", " "))
         self.status.set("")
@@ -823,21 +900,29 @@ class CompanionWindow:
         if not chosen:
             return
         self.download_directory.set("")
+        self.status.set("")
         directory = Path(chosen).resolve()
+        self.download_disk.set("")
         if not str(directory).isascii():
-            self.status.set("Эта версия движка требует путь без кириллицы. Выберите корень диска или папку с латинским названием.")
+            self.show_model_path(
+                self.download_path_field, self.download_path_error, directory,
+                MODEL_PATH_ERROR,
+            )
             self.enable_controls()
             return
         try:
             free = shutil.disk_usage(directory).free
         except OSError:
-            self.status.set("Не удалось проверить доступное место. Выберите другую папку.")
+            self.show_model_path(
+                self.download_path_field, self.download_path_error, directory,
+                "Не удалось проверить доступное место.",
+            )
             self.enable_controls()
             return
         capacity = f"{free / 1_000_000_000:.1f}".replace(".", ",")
         self.download_disk.set(f"Диск {directory.drive} · доступно {capacity} ГБ")
         self.download_directory.set(str(directory))
-        self.status.set("")
+        self.show_model_path(self.download_path_field, self.download_path_error)
         self.enable_controls()
 
     def show_download_progress(self, done, total):
@@ -986,6 +1071,7 @@ class CompanionWindow:
                     except APIError:
                         pass  # Studio expires the old heartbeat if it cannot be withdrawn.
 
+        self.reconnect_worker = False
         self.task(run_worker)
 
     def stop_task(self):

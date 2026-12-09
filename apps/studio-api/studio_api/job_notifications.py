@@ -401,14 +401,17 @@ def claim_next_job_notification(
 def _notification_payload(claim: JobNotificationClaim) -> dict[str, str]:
     if claim.terminal_status == "completed":
         return {
-            "title": "Транскрибация готова",
-            "body": "Результат сохранён. Откройте VoiceOps Studio.",
+            "title": "Расшифровка готова." if claim.channel == "telegram" else "Транскрибация готова",
+            "body": ("Откройте Studio, чтобы посмотреть результат." if claim.channel == "telegram"
+                     else "Результат сохранён. Откройте VoiceOps Studio."),
             "url": "/transcriptions",
             "kind": "job_completed",
         }
     return {
-        "title": "Транскрибация завершилась с ошибкой",
-        "body": "Откройте VoiceOps Studio, чтобы посмотреть подробности.",
+        "title": ("Не удалось завершить расшифровку." if claim.channel == "telegram"
+                  else "Транскрибация завершилась с ошибкой"),
+        "body": ("Подробности в Studio." if claim.channel == "telegram"
+                 else "Откройте VoiceOps Studio, чтобы посмотреть подробности."),
         "url": "/transcriptions",
         "kind": "job_failed",
     }

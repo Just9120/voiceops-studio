@@ -69,7 +69,7 @@ export function timedExportUnavailable(input: LiveExportInput): string | null {
   if (input.partial) return "Неподтверждённый фрагмент ещё не имеет надёжных таймкодов. Сохраните TXT, Markdown или DOCX.";
   if (!input.segments.length || !validSegmentMetadataList(input.metadata, input.segments.length) ||
     input.metadata.some((item) => !item || item.start_seconds === undefined || item.end_seconds === undefined)) {
-    return "Для этого текста нет полных таймкодов. Доступны TXT, Markdown и DOCX.";
+    return "У части текста нет меток времени. Доступны TXT, Markdown и DOCX.";
   }
   const sessions = new Set(input.metadata.map((item) => item?.session_id ?? "legacy"));
   if (sessions.size > 1) return "Текст относится к разным Live-сессиям. Для SRT/VTT выберите одну сессию; весь текст доступен в TXT, Markdown и DOCX.";

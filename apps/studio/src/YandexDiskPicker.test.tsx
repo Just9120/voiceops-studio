@@ -67,6 +67,26 @@ describe("Disk picker", () => {
     expect(seen).toEqual(["disk:/", "disk:/one.flac", "disk:/two.flac"]);
   });
 
+  it("returns from the open folder to its search without losing the selected file", async () => {
+    const selected = vi.fn();
+    const list = vi.fn(async () => json({ folder, items: [file("one.flac"), file("two.flac")], next_offset: null }));
+    vi.stubGlobal("fetch", list);
+    render(<YandexDiskPicker mode="sources" csrf="csrf" onCsrf={() => {}} onFinish={selected} />);
+    const search = screen.getByRole("searchbox", { name: "Поиск в текущей папке" });
+    await screen.findByRole("button", { name: /one.flac/ });
+    fireEvent.change(search, { target: { value: "one" } });
+    fireEvent.click(screen.getByRole("button", { name: /one.flac.*Выбрать/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Показать в папке" }));
+    expect(search).toHaveValue("");
+    expect(screen.getByRole("button", { name: /two.flac/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "К результатам поиска" }));
+    expect(search).toHaveValue("one");
+    expect(search).toHaveFocus();
+    expect(screen.getByRole("button", { name: /one.flac.*Выбрано/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /two.flac/ })).not.toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
   it("does not confirm a stale file or expose raw external errors", async () => {
     const selected = vi.fn();
     vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => String(url).endsWith("/select")

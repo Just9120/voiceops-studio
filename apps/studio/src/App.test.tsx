@@ -1791,13 +1791,13 @@ describe("Studio PWA", () => {
     ordinaryTab.focus();
     await userEvent.keyboard("{ArrowRight}");
     expect(
-      screen.getByRole("tab", { name: "Live-транскрибация" }),
+      screen.getByRole("tab", { name: /В реальном времени|Вживую/ }),
     ).toHaveFocus();
     expect(
-      screen.getByRole("tab", { name: "Live-транскрибация" }),
+      screen.getByRole("tab", { name: /В реальном времени|Вживую/ }),
     ).toHaveAttribute("aria-selected", "true");
     const livePanel = await screen.findByRole("region", {
-      name: "Live-транскрибация",
+      name: "Расшифровка в реальном времени",
     });
     expect(livePanel).toBeInTheDocument();
     expect(
@@ -1821,7 +1821,7 @@ describe("Studio PWA", () => {
     );
     expect(
       screen.getByRole("region", {
-        name: "Live-транскрибация",
+        name: "Расшифровка в реальном времени",
         hidden: true,
       }),
     ).toBe(livePanel);
@@ -1830,7 +1830,7 @@ describe("Studio PWA", () => {
       within(navigation).getByRole("button", { name: "Транскрибации" }),
     );
     expect(
-      await screen.findByRole("region", { name: "Live-транскрибация" }),
+      await screen.findByRole("region", { name: "Расшифровка в реальном времени" }),
     ).toBe(livePanel);
 
     await userEvent.click(
@@ -1841,7 +1841,7 @@ describe("Studio PWA", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("region", {
-        name: "Live-транскрибация",
+        name: "Расшифровка в реальном времени",
         hidden: true,
       }),
     ).toBe(livePanel);
@@ -3262,7 +3262,7 @@ describe("Studio PWA", () => {
       screen.getByRole("tab", { name: "Обычная транскрибация" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Live-транскрибация" }),
+      screen.getByRole("tab", { name: /В реальном времени|Вживую/ }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Новый проект" }),
@@ -3278,7 +3278,7 @@ describe("Studio PWA", () => {
     const composer = screen.getByRole("form", { name: "Композитор пакетных задач" });
     await userEvent.click(screen.getByRole("tab", { name: "История" }));
     expect(window.location.search).toBe("?mode=history");
-    expect(screen.getByRole("heading", { name: "История транскрибаций", level: 1 })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "История расшифровок", level: 1 })).toBeVisible();
     expect(screen.getByRole("tabpanel", { name: "История" })).toBeVisible();
     expect(composer).not.toBeVisible();
     await userEvent.click(screen.getByRole("tab", { name: "Обычная транскрибация" }));
@@ -3327,7 +3327,7 @@ describe("Studio PWA", () => {
       expect(heading).toHaveFocus();
       expect(scrollTo).toHaveBeenCalledWith(0, 0);
       await userEvent.click(screen.getByRole("button", { name: "Добавить файлы", exact: true }));
-      await userEvent.click(screen.getByRole("tab", { name: "Обработать на устройстве" }));
+      await userEvent.click(screen.getByRole("button", { name: "С устройства", exact: true }));
       const wav = encodeWav({ sampleRate: 48_000, channels: [Float32Array.from([0.2, -0.2])] });
       const file = new File([wav], "safe.wav", { type: "audio/wav" });
       Object.defineProperty(file, "arrayBuffer", {
@@ -5281,7 +5281,7 @@ describe("Studio PWA", () => {
       await screen.findByRole("tab", { name: "Обычная транскрибация" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Live-транскрибация" }),
+      screen.getByRole("tab", { name: /В реальном времени|Вживую/ }),
     ).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith(
       "/api/projects",
@@ -5581,13 +5581,13 @@ describe("Studio PWA", () => {
     await userEvent.click(screen.getByLabelText("Язык транскрибации"));
     await userEvent.click(screen.getByRole("button", { name: "Определить автоматически" }));
     await userEvent.click(screen.getByRole("button", { name: "Готово", exact: true }));
-    const diarizationToggle = screen.getByLabelText("Разделять на спикеров");
+    const diarizationToggle = screen.getByLabelText("Разделять реплики по говорящим");
     expect(
-      screen.getByText("Разделение спикеров: выключено"),
+      screen.getByText("Разделение по говорящим · Выключено"),
     ).toBeInTheDocument();
     await userEvent.click(diarizationToggle);
     expect(
-      screen.getByText("Разделение спикеров: включено"),
+      screen.getByText("Разделение по говорящим · Включено"),
     ).toBeInTheDocument();
     expect(diarizationToggle.closest("label")).toHaveClass("is-enabled");
 
@@ -5600,7 +5600,7 @@ describe("Studio PWA", () => {
     );
     expect(preview).toHaveTextContent("ElevenLabs scribe_v2");
     expect(preview).toHaveTextContent("Автоопределение");
-    expect(preview).toHaveTextContent("Разделение спикеров: включено");
+    expect(preview).toHaveTextContent("Разделение по говорящим · Включено");
     expect(preview).toHaveTextContent("Safe source 1");
     expect(preview).toHaveTextContent("Safe folder 1");
     expect(preview).toHaveTextContent("План: обработать");
@@ -5653,11 +5653,11 @@ describe("Studio PWA", () => {
     await chooseExistingSource(1, "Лекция 1");
     await chooseResultFolder(1);
 
-    const diarizationToggle = screen.getByLabelText("Разделять на спикеров");
+    const diarizationToggle = screen.getByLabelText("Разделять реплики по говорящим");
     expect(diarizationToggle).not.toBeChecked();
     expect(diarizationToggle.closest("label")).not.toHaveClass("is-enabled");
     expect(
-      screen.getByText("Разделение спикеров: выключено"),
+      screen.getByText("Разделение по говорящим · Выключено"),
     ).toBeInTheDocument();
 
     await userEvent.click(
@@ -5666,9 +5666,9 @@ describe("Studio PWA", () => {
     const preview = await screen.findByLabelText(
       "Проверка перед созданием задач",
     );
-    expect(preview).toHaveTextContent("Разделение спикеров: выключено");
+    expect(preview).toHaveTextContent("Разделение по говорящим · Выключено");
     expect(
-      within(preview).getByText("Разделение спикеров: выключено"),
+      within(preview).getByText("Разделение по говорящим · Выключено"),
     ).not.toHaveClass("is-enabled");
   });
 
@@ -6998,7 +6998,7 @@ describe("Studio PWA", () => {
     await userEvent.click(languageSelect);
     await userEvent.click(screen.getByRole("button", { name: "Английский", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "Готово", exact: true }));
-    const diarizationToggle = screen.getByLabelText("Разделять на спикеров");
+    const diarizationToggle = screen.getByLabelText("Разделять реплики по говорящим");
     expect(diarizationToggle).not.toBeChecked();
     await userEvent.click(diarizationToggle);
     await reviewAndConfirmBatch();

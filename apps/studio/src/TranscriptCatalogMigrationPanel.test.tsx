@@ -415,16 +415,16 @@ describe("TranscriptCatalogMigrationPanel", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     renderPanel();
-    await userEvent.click(screen.getByRole("button", { name: "Сохранить манифест в Google Drive" }));
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить список в Google Drive" }));
     if (action === "picked") {
-      const screenExport = await screen.findByRole("region", { name: "Экспорт" });
+      const screenExport = await screen.findByRole("region", { name: "Список документов для Google Drive" });
       expect(screenExport).toHaveTextContent("Synthetic");
       expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/api/transcript-catalog/export"))).toBe(false);
       await userEvent.click(screen.getByRole("button", { name: "Назад", exact: true }));
-      expect(screen.getByRole("button", { name: "Сохранить манифест в Google Drive" })).toHaveFocus();
-      await userEvent.click(screen.getByRole("button", { name: "Сохранить манифест в Google Drive" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Сохранить JSON", exact: true }));
-      expect(await screen.findByText(/Манифест сохранён в выбранную папку/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Сохранить список в Google Drive" })).toHaveFocus();
+      await userEvent.click(screen.getByRole("button", { name: "Сохранить список в Google Drive" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Сохранить список в Google Drive", exact: true }));
+      expect(await screen.findByText(/Список сохранён в выбранную папку/)).toBeInTheDocument();
       expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/transcript-catalog/export"), expect.objectContaining({ body: JSON.stringify({ folder_id: "chosen-folder" }) }));
       expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/api/transcript-catalog/export"))).toHaveLength(1);
     } else {

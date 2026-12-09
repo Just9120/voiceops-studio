@@ -109,7 +109,7 @@ describe("JobDetailSection", () => {
 
     const detail = screen.getByLabelText("Подробности транскрибации");
     expect(detail).toHaveTextContent("Язык: Русский");
-    expect(detail).toHaveTextContent("Разделение спикеров: Включено");
+    expect(detail).toHaveTextContent("Разделение по говорящим · Включено");
     expect(detail).toHaveTextContent(
       "Для этой задачи нет подтверждённых данных о расходе.",
     );

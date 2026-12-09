@@ -11,7 +11,7 @@ export type PickerMode =
   | "catalog-folder"
   | "transcript-folder"
   | "transcript-document";
-export type PickerSelection = { id: string; name?: string; mimeType?: string };
+export type PickerSelection = { id: string; name?: string; mimeType?: string; path?: string };
 export type PickerResult =
   | { action: "picked"; docs: PickerSelection[] }
   | { action: "cancel" }

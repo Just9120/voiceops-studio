@@ -208,9 +208,10 @@ export function AccountSecurityPanel({
         Для ключей, подключения или отключения Google Drive, управления сессиями и очистки данных Studio просит заново подтвердить личность. Подтверждение действует недолго.
       </p>
       {status?.trusted_device_supported && (
-        <p className="muted">Доверенный браузер позволяет выполнять операции с данными, Google Drive и ключами без повторного ввода пароля в течение 30 дней. Вход с двухфакторной защитой, изменение 2FA и управление сессиями всё равно требуют обычного подтверждения.</p>
+        <p className="muted">После входа с этого браузера некоторые действия можно подтверждать без повторного ввода пароля. Изменения настроек защиты и управление сессиями требуют подтверждения. Доверие можно отозвать в разделе «Где выполнен вход».</p>
       )}
       <form onSubmit={reauthenticate} className="security-form security-reauth-form">
+        <h4>Подтвердите действие</h4>
         <label>Пароль<input name="password" type="password" autoComplete="current-password" required /></label>
         {status?.totp_enabled && (
           <>

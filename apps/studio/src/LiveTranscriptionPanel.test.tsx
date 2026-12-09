@@ -794,7 +794,7 @@ describe("LiveTranscriptionPanel", () => {
     expect(screen.getByText("неподтверждённое продолжение")).toBeInTheDocument();
     expect(onSegmentsChange).toHaveBeenCalledWith(["Восстановленный фрагмент"]);
     expect(screen.queryByRole("button", { name: "Начать" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "К настройкам Live" }));
+    await userEvent.click(screen.getByRole("button", { name: "К настройкам расшифровки" }));
     expect(screen.getByRole("button", { name: "Начать" })).toBeEnabled();
     await waitFor(() =>
       expect(

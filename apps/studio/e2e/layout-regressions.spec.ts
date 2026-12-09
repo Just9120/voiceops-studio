@@ -175,7 +175,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await page.getByRole('tab', {name:'Уведомления', exact:true}).click();
     const telegram = page.locator('.notification-channel');
     const title = telegram.getByRole('heading', {name:'Telegram', exact:true});
-    const toggle = telegram.getByRole('button', {name:'Выключить', exact:true});
+    const toggle = telegram.getByRole('switch', {name:'Уведомления в Telegram', exact:true});
     await expect(toggle).toBeVisible();
     const card = (await telegram.boundingBox())!;
     const heading = (await title.boundingBox())!;
@@ -314,7 +314,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     }
     await jobMenu.click();
     await page.getByRole('menuitem', {name:'Отменить задание…',exact:true}).click();
-    const heading = page.getByRole('heading', {name:'Отменить транскрибацию?',exact:true});
+    const heading = page.getByRole('heading', {name:'Отменить расшифровку?',exact:true});
     await expect(heading).toBeFocused();
     const continueButton = page.getByRole('button', {name:'Продолжить обработку',exact:true});
     const confirmButton = page.getByRole('button', {name:'Отменить задание',exact:true});
@@ -413,7 +413,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
       preview:{input_duration_seconds:7200,estimated_output_duration_seconds:7200,copy_compatible:true,
         visual:{removed_seconds:0,sources:[{position:0,duration_seconds:7200,peaks:[0.1,0.8,0.5,0.2],silences:[],silence_count:0,intervals_truncated:false,
           speech_status:'available',speech_intervals:[{start:100,end:200}],speech_truncated:false}]}},output:null};
-    await page.route('**/api/projects/*/audio-preparations',route=>route.fulfill({json:{jobs:[audio]}}));
+    await page.route(/\/api\/projects\/[^/]+\/audio-preparations(?:\?view=workspace)?$/,route=>route.fulfill({json:{jobs:[audio]}}));
     const requests: unknown[] = [];
     await page.route('**/api/audio-preparations/synthetic-trim/trim',async route=>{
       const value=route.request().postDataJSON(); requests.push(value);
@@ -520,7 +520,7 @@ test('local WAV result survives route navigation and a truncated WAV requests a 
   await fixtures(page);
   await page.goto('/audio');
   await page.getByRole('button', {name: 'Добавить файлы', exact: true}).click();
-  await page.getByRole('tab', {name: 'Обработать на устройстве', exact: true}).click();
+  await page.getByRole('button', { name: 'С устройства', exact: true }).click();
   const input = page.getByLabel('Выбрать файлы для обработки на устройстве');
   const process = page.getByRole('button', {name: 'Обработать на устройстве', exact: true});
   const wav = Buffer.alloc(44 + 16000 * 2);
@@ -541,6 +541,7 @@ test('local WAV result survives route navigation and a truncated WAV requests a 
   await process.click();
   await expect(page.getByText(/Структура WAV повреждена/)).toBeVisible();
   await page.getByRole('button', {name: 'Добавить файлы', exact: true}).click();
+  await page.getByRole('button', { name: 'С устройства', exact: true }).click();
   await input.setInputFiles({name: 'recording.wav', mimeType: 'audio/wav', buffer: wav});
   await process.click();
   const download = page.getByRole('link', {name: 'Скачать файл'});
@@ -709,7 +710,7 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
     const missing = {...history[2], title:'Созвон без ссылки', primary_output_url:undefined, source_count:0, source_names:[]};
     await page.route('**/api/projects/*/jobs*', route => route.fulfill({json:{jobs:[task, doc, missing], next_cursor:null}}));
     await page.route('**/api/jobs/synthetic-job-0', route => route.fulfill({json:task}));
-    await page.route('**/api/projects/*/audio-preparations', route => route.fulfill({json:{jobs:[{
+    await page.route(/\/api\/projects\/[^/]+\/audio-preparations(?:\?view=workspace)?$/, route => route.fulfill({json:{jobs:[{
       id:'synthetic-overview', project_id:project.id, status:'processing', title:'Подготовка записи', source_ids:[],
       progress:{percent:60, stage:'audio_processing', work:{
         stage:'audio_processing', completed:3, total:5, unit:'parts', started_at:history[0].created_at,
@@ -896,7 +897,7 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
     }
     for (const mode of ['live', 'maintenance']) {
       await page.goto(`/transcriptions?mode=${mode}`);
-      const tabName = mode === 'live' ? 'Live-транскрибация' : 'Документы';
+      const tabName = mode === 'live' ? /В реальном времени|Вживую/ : 'Документы';
       await expect(page.getByRole('tab', {name:tabName, exact:true})).toHaveAttribute('aria-selected', 'true');
       await page.reload();
       await expect(page.getByRole('tab', {name:tabName, exact:true})).toHaveAttribute('aria-selected', 'true');
@@ -1063,7 +1064,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await check.click();
     const access = page.getByRole('heading',{level:1,name:'Нужен доступ к Google Drive'});
     await expect(access).toBeFocused();
-    await expect(page.getByRole('button',{name:'Сохранить манифест в Google Drive'})).toBeHidden();
+    await expect(page.getByRole('button',{name:'Сохранить список в Google Drive'})).toBeHidden();
     await expect(operation.getByRole('button',{name:'К подключениям'})).toBeVisible();
     expect(applies).toBe(0);
     await page.reload();
@@ -1114,24 +1115,24 @@ test('manifest export confirms the chosen folder before saving JSON', async ({pa
     return route.fulfill({json:{ok:true,entry_count:2,web_view_url:'https://drive.google.com/file/d/synthetic-manifest/view'}});
   });
   await page.goto('/transcriptions?mode=maintenance');
-  const trigger = page.getByRole('button',{name:'Сохранить манифест в Google Drive'});
+  const trigger = page.getByRole('button',{name:'Сохранить список в Google Drive'});
   const choose = async () => {
     await trigger.click();
     await page.getByRole('dialog').getByRole('button',{name:'Выбрать эту папку',exact:true}).click();
-    await expect(page.getByRole('heading',{level:1,name:'Экспорт манифеста'})).toBeFocused();
+    await expect(page.getByRole('heading',{level:1,name:'Список документов для Google Drive'})).toBeFocused();
   };
   await choose();
-  await expect(page.getByRole('region',{name:'Экспорт',exact:true}).getByText('Мой диск')).toBeVisible();
-  await expect(page.getByText(/Внешние документы останутся на диске/)).toBeVisible();
+  await expect(page.getByRole('region',{name:'Список документов для Google Drive',exact:true}).getByText('Мой диск')).toBeVisible();
+  await expect(page.getByText(/Тексты расшифровок и ключи в файл не входят/)).toBeVisible();
   expect(exports).toBe(0);
   await page.getByRole('button',{name:'Назад',exact:true}).click();
   await expect(trigger).toBeFocused();
   expect(exports).toBe(0);
   await choose();
-  const save = page.getByRole('button',{name:'Сохранить JSON',exact:true});
+  const save = page.getByRole('button',{name:'Сохранить список в Google Drive',exact:true});
   await expect(save).toBeInViewport({ratio:1});
   await save.click();
-  await expect(page.getByRole('link',{name:'Открыть сохранённый манифест',exact:true})).toHaveAttribute(
+  await expect(page.getByRole('link',{name:'Открыть сохранённый список',exact:true})).toHaveAttribute(
     'href','https://drive.google.com/file/d/synthetic-manifest/view',
   );
   await expect(page.getByText(/Записей: 2/)).toBeVisible();
@@ -1207,7 +1208,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     expect(attempts).toEqual([expected,expected]);
     expect(projectWideClears).toBe(0);
     await page.reload();
-    await expect(page.getByRole('heading',{level:1,name:'История транскрибаций'})).toBeVisible();
+    await expect(page.getByRole('heading',{level:1,name:'История расшифровок'})).toBeVisible();
     await expect(page.getByRole('checkbox',{name:'Выбрать «Запись 2»',exact:true})).toBeVisible();
     await expect(page.getByRole('checkbox',{name:'Выбрать «Запись 1»',exact:true})).toHaveCount(0);
   });
@@ -1228,7 +1229,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await page.goto('/transcriptions');
     const trigger=page.getByRole('button',{name:'Выбрать папку Яндекс Диска для задачи 1',exact:true});
     await trigger.click();
-    const dialog=page.getByRole('dialog',{name:'Выберите папку Яндекс Диска',exact:true});
+    const dialog=page.getByRole('dialog',{name:'Выберите папку результата на Яндекс Диске',exact:true});
     await expect(dialog.getByRole('button',{name:'Выбрать эту папку'})).toBeEnabled();
     await noHorizontalOverflow(page);
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth+1)).toBe(true);
@@ -1347,6 +1348,9 @@ test('Yandex selection can be reviewed across folders on mobile', async ({page})
   const selection = picker.locator('summary').filter({hasText:'Выбранные файлы'});
   await expect(selection).toHaveText('Выбранные файлы (2)');
   await selection.focus();
+  await expect(selection.locator('..')).toHaveAttribute('open', '');
+  await page.keyboard.press('Enter');
+  await expect(selection.locator('..')).not.toHaveAttribute('open', '');
   await page.keyboard.press('Enter');
   await expect(picker.getByRole('button', {name:'Выбрать файлы (2)'})).toBeInViewport({ratio:1});
   const remove = picker.getByRole('button', {name:'Убрать файл «Первая запись.wav»'});
@@ -1487,7 +1491,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {
     const downloadHeading = page.getByRole('heading', {name: 'Скачивание установщика', level: 1});
     await expect(downloadHeading).toBeFocused();
     await expect(page.locator('.companion-file-details code')).toHaveText(digest);
-    await expect(page.getByText('Установщик без цифровой подписи')).toBeVisible();
+    await expect(page.locator('.companion-focused-card').getByText('Установщик без цифровой подписи', {exact:true})).toBeVisible();
     await noHorizontalOverflow(page);
     await page.getByRole('button', {name: 'К сведениям о файле'}).click();
     await expect(page.getByRole('heading', {name: 'Сведения об установщике', level: 1})).toBeFocused();
@@ -1556,7 +1560,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
 test('Live caption popup displays only its own channel and project', async ({page}) => {
   await fixtures(page);
   await page.goto('/transcriptions');
-  await page.getByRole('tab', {name: 'Live-транскрибация'}).click();
+  await page.getByRole('tab', {name: /В реальном времени|Вживую/}).click();
   await page.getByText('Субтитры и внешние получатели', {exact: true}).click();
   const popupPending = page.waitForEvent('popup');
   await page.getByRole('button', {name: 'Открыть окно субтитров'}).click();
@@ -1643,7 +1647,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {
     });
     await page.route(`**/api/projects/*/realtime/drafts/${otherId}`, route => route.fulfill({json: {draft: other}}));
     await page.goto('/transcriptions');
-    await page.getByRole('tab', {name: /Live/}).click();
+    await page.getByRole('tab', {name: /В реальном времени|Вживую/}).click();
     await page.locator('.live-session-history > summary').click();
     const openSession = page.getByRole('button', {name: 'Открыть сессию'});
     await expect(openSession).toHaveCount(2);
@@ -1738,7 +1742,7 @@ test('Live source without audio releases video and returns to settings without a
     return route.abort();
   });
   await page.goto('/transcriptions');
-  await page.getByRole('tab', {name: /Live/}).click();
+  await page.getByRole('tab', {name: /В реальном времени|Вживую/}).click();
   const start = page.getByRole('button', {name: 'Начать', exact: true});
   await expect(start).toBeEnabled();
   const capture = page.getByRole('button', {name: 'Захват', exact:true});
@@ -1755,7 +1759,7 @@ test('Live source without audio releases video and returns to settings without a
   expect(await page.evaluate(() => (window as Window & {captureOptions?: DisplayMediaStreamOptions}).captureOptions?.video)).toEqual({displaySurface:'window'});
   await noHorizontalOverflow(page);
   await page.getByRole('button', {name: 'Выбрать источник', exact: true}).click();
-  await expect(page.getByRole('heading', {name: 'Live-транскрибация', level: 1})).toBeFocused();
+  await expect(page.getByRole('heading', {name: 'Расшифровка в реальном времени', level: 1})).toBeFocused();
   await expect(capture).toContainText('Звук окна или экрана');
   await expect(start).toBeEnabled();
   expect(capabilityRequests).toBe(0);
@@ -1815,7 +1819,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {
       return route.fallback();
     });
     await page.goto('/transcriptions');
-    await page.getByRole('tab', {name: /Live/}).click();
+    await page.getByRole('tab', {name: /В реальном времени|Вживую/}).click();
     await page.getByRole('button', {name:'Захват',exact:true}).click();
     const capturePicker = page.getByRole('dialog', {name:'Захват',exact:true});
     await capturePicker.getByRole('button', {name:'Микрофон',exact:true}).click();

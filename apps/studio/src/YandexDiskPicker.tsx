@@ -18,6 +18,11 @@ type Props = {
   onFinish: (result: DiskPickerResult) => void;
 };
 
+export function diskDisplayPath(path: string) {
+  const segments = path.slice("disk:/".length).split("/").filter(Boolean);
+  return ["Мой диск", ...segments].join(" › ");
+}
+
 function parseResource(value: unknown): DiskResource | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
@@ -68,6 +73,8 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
   const [sort, setSort] = useState("name");
   const [reload, setReload] = useState(0);
   const [search, setSearch] = useState("");
+  const [returnQuery, setReturnQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [page, setPage] = useState<Page | null>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
@@ -206,17 +213,42 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
     });
   }
 
+  const visitFolder = (nextPath: string) => {
+    setPath(nextPath);
+    setSearch("");
+    setReturnQuery("");
+  };
+  const showInFolder = () => {
+    setReturnQuery(search);
+    setSearch("");
+  };
+  const returnToSearch = () => {
+    setSearch(returnQuery);
+    setReturnQuery("");
+    searchInput.current?.focus();
+  };
+
+  const pathSegments = path.slice("disk:/".length).split("/").filter(Boolean);
   const shown = page?.items.filter((item) => (item.is_folder || isDiskMedia(item)) && item.name.toLocaleLowerCase("ru").includes(search.toLocaleLowerCase("ru"))) ?? [];
   return <div className="confirm-clear-backdrop"><section ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={`${titleId}-description`}
     className="card google-drive-folder-picker-dialog yandex-disk-picker-dialog" data-studio-scroll-lock-allow onKeyDown={keyDown}>
-    <header className="google-drive-folder-picker-header"><div><h2 id={titleId} tabIndex={-1}>{mode === "sources" ? "Выберите записи на Яндекс Диске" : "Выберите папку Яндекс Диска"}</h2>
+    <header className="google-drive-folder-picker-header"><div><h2 id={titleId} tabIndex={-1}>{mode === "sources" ? "Выберите записи на Яндекс Диске"
+        : mode === "output-folder" ? "Выберите папку результата на Яндекс Диске" : "Выберите папку с записями на Яндекс Диске"}</h2>
       <p id={`${titleId}-description`}>{mode === "source-folder" ? "Будут найдены аудио и видео в текущей папке и всех подпапках. Сначала проверьте состав и причины исключений, затем подтвердите выбор. Пустую папку тоже можно выбрать." : mode === "output-folder" ? "Откройте нужную папку и подтвердите её. Результат сохранится как DOCX." : "Можно выбрать до 50 аудио и видео, в том числе из разных папок."}</p></div>
     </header>
-    <nav className="yandex-disk-picker-navigation" aria-label="Путь на Яндекс Диске"><div className="actions"><button type="button" disabled={pending || path === "disk:/"} onClick={() => { setPath("disk:/"); setSearch(""); }}>Мой диск</button>
-      <button type="button" disabled={pending || path === "disk:/"} onClick={() => { const parent = path.slice(0, path.lastIndexOf("/")); setPath(parent === "disk:" ? "disk:/" : parent); setSearch(""); }}>На уровень выше</button>
-      </div><span className="muted" title={path === "disk:/" ? "Мой диск" : path.slice(6)}>{path === "disk:/" ? "Мой диск" : path.slice(6)}</span></nav>
+    <nav className="google-drive-folder-breadcrumbs" aria-label="Путь на Яндекс Диске">
+      {["Мой диск", ...pathSegments].map((label, index, folders) => {
+        const target = "disk:/" + pathSegments.slice(0, index).join("/");
+        return index === folders.length - 1
+          ? <span key={target} className="google-drive-current-crumb" aria-current="page" title={label}>{label}</span>
+          : <button type="button" className="secondary" key={target} disabled={pending} onClick={() => visitFolder(target)}>
+            {label}
+          </button>;
+      })}
+    </nav>
+    {returnQuery && <button type="button" className="secondary" onClick={returnToSearch}>К результатам поиска</button>}
     <div className="yandex-disk-picker-toolbar">
-      <label>Поиск в текущей папке<input type="search" value={search} disabled={pending} onChange={(event) => setSearch(event.target.value)} aria-describedby={`${titleId}-search-hint`} /></label>
+      <label>Поиск в текущей папке<input ref={searchInput} type="search" value={search} disabled={pending} onChange={(event) => { setSearch(event.target.value); setReturnQuery(""); }} aria-describedby={`${titleId}-search-hint`} /></label>
       <label>Сортировка<select value={sort} disabled={pending} onChange={(event) => setSort(event.target.value)}>
         <option value="name">По имени А–Я</option><option value="-name">По имени Я–А</option>
         <option value="-modified">Сначала недавно изменённые</option><option value="modified">Сначала давно изменённые</option></select></label>
@@ -227,7 +259,7 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
     {busy && <p role="status">Загружаем список…</p>}
     {page && mode !== "sources" && <div className="google-drive-picker-current-folder">
       <strong>{page.folder.name}</strong>
-      <span className="muted">Текущая папка · Яндекс Диск</span>
+      <span className="muted">{diskDisplayPath(page.folder.path)}</span>
     </div>}
     {folderPreview && <section aria-label="Состав папки и подпапок">
       <h3>Состав выбранной папки</h3>
@@ -239,8 +271,13 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
       {!folderPreview.resources.length && <p className="muted">Поддерживаемых записей нет. Можно подтвердить пустой выбор без создания исходников.</p>}
     </section>}
     {page && <><ul className="google-drive-folder-list">{shown.map((item) => <li key={item.path}>
-      {item.is_folder ? <button type="button" className="google-drive-folder-row" disabled={pending} onClick={() => { setPath(item.path); setSearch(""); }}><span aria-hidden="true">📁</span><span className="yandex-disk-picker-name">{item.name}</span><span className="google-drive-picker-row-action">Открыть</span></button> : mode === "source-folder" ? <span className="google-drive-folder-row"><span aria-hidden="true">🎧</span><span className="yandex-disk-picker-name">{item.name}</span></span> : mode === "sources" && <button type="button" className="google-drive-folder-row google-drive-file-row" aria-pressed={selection.has(item.path)} disabled={pending || (!selection.has(item.path) && selection.size >= 50)}
-        onClick={() => toggleFile(item)}><span aria-hidden="true">🎧</span><span className="yandex-disk-picker-name">{item.name}</span><span className="google-drive-picker-row-action">{selection.has(item.path) ? "Выбрано" : "Выбрать"}</span></button>}
+      {item.is_folder ? <button type="button" className="google-drive-folder-row" disabled={pending} onClick={() => visitFolder(item.path)}><span aria-hidden="true">📁</span><span className="yandex-disk-picker-name"><strong>{item.name}</strong>
+        {search && <small>{diskDisplayPath(item.path)}</small>}</span><span className="google-drive-picker-row-action">Открыть</span></button> : mode === "source-folder" ? <span className="google-drive-folder-row"><span aria-hidden="true">🎧</span><span className="yandex-disk-picker-name">{item.name}</span></span> : mode === "sources" && <button type="button" className="google-drive-folder-row google-drive-file-row" aria-pressed={selection.has(item.path)} disabled={pending || (!selection.has(item.path) && selection.size >= 50)}
+        onClick={() => toggleFile(item)}><span aria-hidden="true">🎧</span><span className="yandex-disk-picker-name"><strong>{item.name}</strong>
+          {search && <small>{diskDisplayPath(path)}</small>}</span><span className="google-drive-picker-row-action">{selection.has(item.path) ? "Выбрано" : "Выбрать"}</span></button>}
+      {search && <button type="button" className="secondary google-drive-picker-parent" disabled={pending} onClick={showInFolder}>
+        Показать в папке
+      </button>}
     </li>)}</ul>
       {!shown.length && !busy && <p className="muted">{search ? "Совпадений среди загруженных элементов нет." : mode === "sources" ? "Подходящих аудио и видео на этой странице нет." : "Подходящих элементов на этой странице нет. Текущую папку можно выбрать."}</p>}
       <CollectionPagination key={`${path}:${sort}:${reload}`} count={page.items.length} hasMore={page.next_offset !== null}
@@ -249,7 +286,7 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
     </>}
     </div>
     {mode === "sources" && selection.size > 0 && (
-      <details className="yandex-disk-picker-selection">
+      <details className="yandex-disk-picker-selection" open>
         <summary ref={selectedSummary}>Выбранные файлы ({selection.size})</summary>
         <div className="google-drive-picker-selection">
           <ul>
@@ -267,8 +304,9 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
                     toggleFile(item);
                   }}
                 >
-                  {item.path.slice("disk:/".length)} ×
+                  {item.name} ×
                 </button>
+                <small>{diskDisplayPath(item.path)}</small>
               </li>
             ))}
           </ul>

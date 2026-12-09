@@ -38,7 +38,7 @@ export type DriveSourceMimePolicy = {
   supported_mime_types: string[];
 };
 
-type DriveItem = PickerSelection & { driveId?: string };
+type DriveItem = PickerSelection & { driveId?: string; parentId?: string; ancestors?: DriveItem[] | null };
 
 type DrivePage = {
   items: DriveItem[];
@@ -131,6 +131,8 @@ function parseDriveItem(
       isFolder ? "Папка Google Drive" : "Файл Google Drive",
     ),
     mimeType,
+    parentId: Array.isArray(candidate.parents) && typeof candidate.parents[0] === "string" && candidate.parents[0]
+      ? candidate.parents[0] : undefined,
     driveId:
       typeof candidate.driveId === "string" && candidate.driveId.trim()
         ? candidate.driveId
@@ -222,9 +224,64 @@ async function loadRootFolder(
   return { ...root, name: safeItemName(candidate.name, "Мой диск") };
 }
 
+function drivePathLabel(path: DriveItem[]) {
+  return path.map((folder) => folder.name).join(" › ");
+}
+
+async function loadSearchAncestors(items: DriveItem[], roots: DriveItem[], accessToken: string, signal: AbortSignal) {
+  const knownRoots = new Map(roots.map((root) => [root.id, root]));
+  const pendingFolders = new Map<string, Promise<DriveItem | null>>();
+  const results = [...items];
+
+  function readFolder(id: string) {
+    let request = pendingFolders.get(id);
+    if (!request) {
+      request = fetchDriveJson(driveApiUrl(`/files/${encodeURIComponent(id)}`, {
+        fields: "id,name,mimeType,parents,driveId,trashed", supportsAllDrives: "true",
+      }), accessToken, signal).then((payload) => {
+        const item = parseDriveItem(payload, "output-folder", DEFAULT_SOURCE_MIME_POLICY);
+        return item?.id === id && !(payload as Record<string, unknown>).trashed ? item : null;
+      }, () => null);
+      pendingFolders.set(id, request);
+    }
+    return request;
+  }
+
+  async function resolveAncestors(item: DriveItem) {
+    if (knownRoots.has(item.id)) return [];
+    const ancestors: DriveItem[] = [];
+    const seen = new Set([item.id]);
+    let parent = item.parentId;
+    while (parent && !signal.aborted && !seen.has(parent) && ancestors.length < 32) {
+      const root = knownRoots.get(parent);
+      if (root) return [root, ...ancestors];
+      seen.add(parent);
+      const folder = await readFolder(parent);
+      if (!folder) return null;
+      ancestors.unshift(folder);
+      if (folder.driveId === folder.id) return ancestors;
+      parent = folder.parentId;
+    }
+    return null;
+  }
+
+  let nextIndex = 0;
+  async function resolvePaths() {
+    while (nextIndex < items.length && !signal.aborted) {
+      const index = nextIndex++;
+      const item = items[index];
+      results[index] = { ...item, ancestors: await resolveAncestors(item) };
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(items.length, 6) }, resolvePaths));
+  return results;
+}
+
 async function loadItemPage({
   parent,
   searchTerm,
+  searchRoots = [],
   mode,
   policy,
   accessToken,
@@ -234,6 +291,7 @@ async function loadItemPage({
 }: {
   parent?: DriveItem;
   searchTerm?: string;
+  searchRoots?: DriveItem[];
   mode: AppOwnedDrivePickerMode;
   policy: DriveSourceMimePolicy;
   accessToken: string;
@@ -250,7 +308,7 @@ async function loadItemPage({
   }
   const params: Record<string, string> = {
     q: clauses.join(" and "),
-    fields: "nextPageToken,files(id,name,mimeType,driveId)",
+    fields: "nextPageToken,files(id,name,mimeType,driveId,parents)",
     pageSize: String(PAGE_SIZE),
     orderBy,
     spaces: "drive",
@@ -277,7 +335,7 @@ async function loadItemPage({
         .filter((item): item is DriveItem => item !== null)
     : [];
   return {
-    items,
+    items: searchTerm ? await loadSearchAncestors(items, searchRoots, accessToken, signal) : items,
     nextPageToken:
       typeof payload.nextPageToken === "string" && payload.nextPageToken
         ? payload.nextPageToken
@@ -470,6 +528,9 @@ function GoogleDrivePickerDialog({
   const searchId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const focusNewFolder = useRef(false);
+  const focusSearch = useRef(false);
+  const searchFieldRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<DriveItem | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const requestRef = useRef<AbortController | null>(null);
@@ -488,6 +549,9 @@ function GoogleDrivePickerDialog({
   const [sharedDrivePage, setSharedDrivePage] =
     useState<DrivePage>(EMPTY_PAGE);
   const [searchPage, setSearchPage] = useState<DrivePage>(EMPTY_PAGE);
+  const [searchReturn, setSearchReturn] = useState<{
+    term: string; input: string; results: DrivePage; path: DriveItem[]; browse: DrivePage;
+  } | null>(null);
   const [selected, setSelected] = useState<Map<string, DriveItem>>(new Map());
   const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -511,6 +575,12 @@ function GoogleDrivePickerDialog({
     breadcrumb.querySelector<HTMLElement>('[aria-current="page"]')?.focus({ preventScroll: true });
   }, [path]);
 
+  useLayoutEffect(() => {
+    if (!focusSearch.current || !searchTerm) return;
+    focusSearch.current = false;
+    searchFieldRef.current?.focus();
+  }, [searchTerm]);
+
   useEffect(() => {
     returnFocusRef.current = returnFocusTo ?? (
       document.activeElement instanceof HTMLElement
@@ -526,6 +596,7 @@ function GoogleDrivePickerDialog({
         if (controller.signal.aborted || epoch !== requestEpochRef.current) {
           return;
         }
+        rootRef.current = root;
         setCurrent(root);
         setPath([root]);
         const [children, shared, drives] = await Promise.allSettled([
@@ -597,6 +668,8 @@ function GoogleDrivePickerDialog({
     setSearchTerm("");
     setSearchPage(EMPTY_PAGE);
     setSearchError("");
+    setSearchLoading(false);
+    setLoadingMore(null);
     setBrowsePage(EMPTY_PAGE);
     setError("");
     setLoading(true);
@@ -631,6 +704,33 @@ function GoogleDrivePickerDialog({
     );
   };
 
+  const showInFolder = (item: DriveItem) => {
+    const parent = item.ancestors?.at(-1);
+    if (!parent || !item.ancestors) return;
+    setSearchReturn({ term: searchTerm, input: searchInput, results: searchPage, path, browse: browsePage });
+    visitFolder(parent, item.ancestors);
+  };
+
+  const returnToSearch = () => {
+    if (!searchReturn) return;
+    requestRef.current?.abort();
+    requestEpochRef.current += 1;
+    focusSearch.current = true;
+    setSearchInput(searchReturn.input);
+    setSearchTerm(searchReturn.term);
+    setSearchPage(searchReturn.results);
+    setPath(searchReturn.path);
+    setCurrent(searchReturn.path.at(-1) ?? null);
+    setBrowsePage(searchReturn.browse);
+    setSearchReturn(null);
+    setError("");
+    setSearchError("");
+    setLoading(false);
+    setLoadingMore(null);
+  };
+
+  const searchRoots = () => [...(rootRef.current ? [rootRef.current] : []), ...sharedDrivePage.items];
+
   const clearSearch = () => {
     requestRef.current?.abort();
     requestEpochRef.current += 1;
@@ -656,12 +756,14 @@ function GoogleDrivePickerDialog({
     const controller = new AbortController();
     requestRef.current = controller;
     const epoch = ++requestEpochRef.current;
+    setSearchReturn(null);
     setSearchTerm(term);
     setSearchPage(EMPTY_PAGE);
     setSearchError("");
     setSearchLoading(true);
     void loadItemPage({
       searchTerm: term,
+      searchRoots: searchRoots(),
       mode,
       policy,
       orderBy: sort,
@@ -707,7 +809,7 @@ function GoogleDrivePickerDialog({
     const results = await Promise.allSettled([
       loadItemPage({ parent: current, mode, policy, accessToken, orderBy, signal: controller.signal }),
       loadSharedFolderPage({ accessToken, orderBy, signal: controller.signal }),
-      searchTerm ? loadItemPage({ searchTerm, mode, policy, accessToken, orderBy, signal: controller.signal }) : Promise.resolve(null),
+      searchTerm ? loadItemPage({ searchTerm, searchRoots: searchRoots(), mode, policy, accessToken, orderBy, signal: controller.signal }) : Promise.resolve(null),
     ]);
     if (controller.signal.aborted || epoch !== requestEpochRef.current) return;
     const [children, shared, search] = results;
@@ -771,6 +873,7 @@ function GoogleDrivePickerDialog({
             : await loadItemPage({
                 parent: kind === "browse" ? current ?? undefined : undefined,
                 searchTerm: kind === "search" ? searchTerm : undefined,
+                searchRoots: kind === "search" ? searchRoots() : undefined,
                 mode,
                 policy,
                 orderBy: sort,
@@ -860,6 +963,18 @@ function GoogleDrivePickerDialog({
       atRoot &&
       (sharedFolderPage.items.length > 0 || sharedDrivePage.items.length > 0));
 
+  const locationFor = (item: DriveItem, includeName = false) => {
+    const ancestors = searchTerm ? item.ancestors : path;
+    if (!ancestors) return "Путь недоступен";
+    return drivePathLabel(includeName ? [...ancestors, item] : ancestors);
+  };
+
+  const renderParentAction = (item: DriveItem) => searchTerm && item.ancestors?.length ? (
+    <button type="button" className="secondary google-drive-picker-parent" onClick={() => showInFolder(item)}>
+      Показать в папке
+    </button>
+  ) : null;
+
   const renderFolderButton = (
     folder: DriveItem,
     nextPath: DriveItem[],
@@ -873,11 +988,12 @@ function GoogleDrivePickerDialog({
         aria-label={`Открыть папку «${folder.name}»`}
       >
         <span aria-hidden="true">📁</span>
-        <span>{folder.name}</span>
+        <span><strong>{folder.name}</strong>{searchTerm && <small>{locationFor(folder, true)}</small>}</span>
         <span className="google-drive-picker-row-action" aria-hidden="true">
           Открыть
         </span>
       </button>
+      {renderParentAction(folder)}
     </li>
   );
 
@@ -943,6 +1059,7 @@ function GoogleDrivePickerDialog({
           })}
         </nav>
 
+        {searchReturn && <button type="button" className="secondary" onClick={returnToSearch}>К результатам поиска</button>}
         <div className="google-drive-picker-controls">
           <form
             className="google-drive-picker-search"
@@ -953,6 +1070,7 @@ function GoogleDrivePickerDialog({
             <div>
               <input
                 id={searchId}
+                ref={searchFieldRef}
                 type="search"
                 value={searchInput}
                 maxLength={256}
@@ -992,7 +1110,7 @@ function GoogleDrivePickerDialog({
           {mode !== "sources" && mode !== "transcript-document" && current && (
             <div className="google-drive-picker-current-folder">
               <strong>{current.name}</strong>
-              <span className="muted">Текущая папка · Google Drive</span>
+              <span className="muted">{drivePathLabel(path)}</span>
             </div>
           )}
           {activeLoading && (
@@ -1030,7 +1148,7 @@ function GoogleDrivePickerDialog({
                 {folders.map((folder) =>
                   renderFolderButton(
                     folder,
-                    searchTerm ? [folder] : [...path, folder],
+                    searchTerm ? [...(folder.ancestors ?? []), folder] : [...path, folder],
                     searchTerm ? "search-folder" : "folder",
                   ),
                 )}
@@ -1057,19 +1175,20 @@ function GoogleDrivePickerDialog({
                           !checked &&
                           selected.size >= MAX_SOURCE_SELECTIONS
                         }
-                        onClick={() => toggleFile(file)}
+                        onClick={() => toggleFile({ ...file, path: locationFor(file) })}
                       >
                         <span aria-hidden="true">
                           {mode === "sources" ? "🎧" : "📄"}
                         </span>
                         <span>
                           <strong>{file.name}</strong>
-                          <small>{file.mimeType}</small>
+                          <small>{searchTerm ? locationFor(file) : file.mimeType}</small>
                         </span>
                         <span className="google-drive-picker-row-action" aria-hidden="true">
                           {checked ? "Выбрано" : "Выбрать"}
                         </span>
                       </button>
+                      {renderParentAction(file)}
                     </li>
                   );
                 })}
@@ -1131,6 +1250,7 @@ function GoogleDrivePickerDialog({
                   >
                     {file.name} ×
                   </button>
+                  {file.path && <small>{file.path}</small>}
                 </li>
               ))}
             </ul>
@@ -1162,7 +1282,7 @@ function GoogleDrivePickerDialog({
               type="button"
               className="primary"
               disabled={current === null}
-              onClick={() => current && onSelect([current])}
+              onClick={() => current && onSelect([{ ...current, path: drivePathLabel(path) }])}
             >
               Выбрать эту папку
             </button>
@@ -1256,6 +1376,7 @@ export function openGoogleDrivePicker(
               id: item.id,
               name: item.name,
               mimeType: item.mimeType,
+              path: item.path,
             })),
           })
         }

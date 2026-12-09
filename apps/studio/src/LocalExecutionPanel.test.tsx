@@ -25,7 +25,7 @@ describe("local computer pairing", () => {
     expect(await screen.findByRole("link", { name: "Скачать установщик Windows" }))
       .toHaveAttribute("href", `/api/local-execution/companion-release/${sha256}/download`);
     expect(screen.getByText(sha256)).toBeVisible();
-    expect(screen.getByText(/Установщик не подписан/)).toBeVisible();
+    expect(screen.getByText(/Установщик без цифровой подписи/)).toBeVisible();
   });
 
   it.each([

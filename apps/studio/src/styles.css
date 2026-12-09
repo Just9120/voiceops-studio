@@ -45,7 +45,7 @@
   --studio-on-primary: #ffffff;
   --studio-secondary-bg: #f7f9fd;
   --studio-secondary-text: #152440;
-  --studio-input-bg: #ffffff;
+  --studio-input-bg: #f7f9fd;
   --studio-input-border: #677b99;
   --studio-code-bg: #111827;
   --studio-code-text: #bfdbfe;
@@ -393,6 +393,22 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.google-drive-folder-row small,
+.google-drive-picker-selection li > small {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--studio-muted);
+  overflow-wrap: anywhere;
+}
+
+.google-drive-picker-parent {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.cloud-destination-path {
+  overflow-wrap: anywhere;
+}
+
 .google-drive-folder-row:hover {
   border-color: var(--studio-primary);
   background: var(--studio-soft);
@@ -598,7 +614,7 @@ textarea {
 button,
 .button-like {
   border: 1px solid transparent;
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 0.8rem 1rem;
   cursor: pointer;
   text-decoration: none;
@@ -656,6 +672,9 @@ select {
 textarea {
   min-height: 110px;
   resize: vertical;
+}
+:is(input, select, textarea)[aria-invalid="true"] {
+  border-color: var(--studio-error);
 }
 h1,
 h2,
@@ -818,6 +837,7 @@ code {
 }
 
 .primary {
+  border-radius: 999px;
   background: var(--studio-primary);
   color: var(--studio-on-primary);
   font-weight: 800;
@@ -830,7 +850,7 @@ code {
 .card,
 .hero {
   background: var(--studio-surface);
-  border: 1px solid var(--studio-border);
+  border: 1px solid color-mix(in srgb, var(--studio-border) 80%, var(--studio-surface));
   box-shadow: var(--studio-shadow);
   border-radius: var(--studio-radius);
   padding: 1.25rem;
@@ -3235,7 +3255,7 @@ button.studio-accent-option {
 .audio-source-options small {
   color: var(--studio-muted);
 }
-.audio-source-options button[aria-selected="true"] {
+.audio-source-options button[aria-expanded="true"] {
   background: var(--studio-active-bg);
   border-color: var(--studio-primary);
 }
@@ -3253,6 +3273,17 @@ button.studio-accent-option {
   border: 1px solid var(--studio-border);
   border-radius: 14px;
   background: var(--studio-soft);
+}
+
+fieldset.audio-source-mode-panel {
+  min-inline-size: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: 12px;
+}
+
+fieldset.audio-source-mode-panel legend {
+  font-weight: 700;
+  padding-inline: 0.25rem;
 }
 
 .audio-source-mode-panel > p,
@@ -3505,6 +3536,24 @@ button.studio-accent-option {
 .audio-job-result {
   padding-top: 1rem;
   border-top: 1px solid var(--studio-border);
+}
+
+.transcription-live-compact {
+  display: none;
+}
+@media (max-width: 600px) {
+  .transcription-live-compact {
+    display: inline;
+  }
+  .transcription-live-wide {
+    display: none;
+  }
+}
+.audio-history-list {
+  padding: 0;
+  margin: 12px 0;
+  list-style: none;
+  overflow-wrap: anywhere;
 }
 
 .audio-job-result:first-of-type {
