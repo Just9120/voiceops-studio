@@ -2432,6 +2432,89 @@ def test_transcription_workspace_reuses_active_and_never_unarchives_legacy_data(
         db.close()
 
 
+def test_audio_preparation_history_pages_by_finish_date_and_preserves_workspace(monkeypatch):
+    from studio_api.models import AudioPreparationJob, AudioPreparationStatus
+
+    email = "audio-history-owner@example.com"
+    password = admin(email)
+    client = TestClient(app)
+    csrf = login(client, password, email)
+    workspace = client.post(
+        "/api/transcriptions/workspace", headers={"origin": "https://studio.test", "x-csrf-token": csrf}
+    ).json()["project"]
+    project_id = workspace["id"]
+    now = utcnow()
+    monkeypatch.setattr("studio_api.main.utcnow", lambda: now)
+    finished_at = now - timedelta(days=2)
+    cutoff = now - timedelta(days=30)
+    with SessionLocal() as db:
+        owner = db.execute(select(User).where(User.email == email)).scalar_one()
+
+        def job(title, status, finished, *, days_ago=3, **fields):
+            record = AudioPreparationJob(
+                owner_user_id=owner.id, project_id=project_id, title=title, status=status,
+                options_json="{}", created_at=now - timedelta(days=days_ago),
+                finished_at=finished, current_stage=status.value, **fields,
+            )
+            db.add(record)
+            return record
+
+        working = job("Old active", AudioPreparationStatus.processing, None, days_ago=32)
+        latest = job("Latest ready", AudioPreparationStatus.completed, now, output_filename="ready.wav")
+        recoverable = job(
+            "Old missing source", AudioPreparationStatus.failed, cutoff - timedelta(days=1),
+            days_ago=32, error_code="source_unavailable",
+        )
+        too_old = job("Expires before cutoff", AudioPreparationStatus.cancelled, cutoff - timedelta(seconds=1), days_ago=32)
+        boundary = job("At cutoff", AudioPreparationStatus.cancelled, cutoff, days_ago=32)
+        same_finish = [job(f"History {index}", AudioPreparationStatus.completed, finished_at) for index in range(51)]
+        db.flush()
+        latest_id = latest.id
+        workspace_ids = {working.id, latest_id, recoverable.id}
+        expected_ids = [latest_id, *sorted((row.id for row in same_finish), reverse=True), boundary.id]
+        too_old_id = too_old.id
+        db.commit()
+
+    endpoint = f"/api/projects/{project_id}/audio-preparations"
+    old_client = client.get(endpoint).json()
+    assert len(old_client["jobs"]) == 50
+    assert not workspace_ids.issubset({row["id"] for row in old_client["jobs"]})
+    working_response = client.get(endpoint, params={"view": "workspace"}).json()
+    assert {row["id"] for row in working_response["jobs"]} == workspace_ids
+
+    first = client.get(endpoint, params={"view": "history"})
+    assert first.status_code == 200
+    page = first.json()
+    read_ids = [row["id"] for row in page["jobs"]]
+    assert len(read_ids) == 20
+    first_cursor = page["next_cursor"]
+    sizes = [len(read_ids)]
+    while page["next_cursor"]:
+        page_response = client.get(endpoint, params={"view": "history", "cursor": page["next_cursor"]})
+        assert page_response.status_code == 200
+        page = page_response.json()
+        sizes.append(len(page["jobs"]))
+        read_ids.extend(row["id"] for row in page["jobs"])
+        assert len(read_ids) <= len(expected_ids)
+    assert sizes == [20, 20, 13]
+    assert read_ids == expected_ids
+    assert client.get(endpoint, params={"view": "history", "cursor": "invalid"}).status_code == 422
+
+    other_email = "audio-history-other@example.com"
+    other_password = admin(other_email)
+    other = TestClient(app)
+    other_csrf = login(other, other_password, other_email)
+    other_workspace = other.post(
+        "/api/transcriptions/workspace", headers={"origin": "https://studio.test", "x-csrf-token": other_csrf}
+    ).json()["project"]
+    assert other.get(endpoint, params={"view": "history"}).status_code == 404
+    other_endpoint = f"/api/projects/{other_workspace['id']}/audio-preparations"
+    assert other.get(other_endpoint, params={"view": "history"}).json() == {"jobs": [], "next_cursor": None}
+    assert other.get(other_endpoint, params={"view": "history", "cursor": first_cursor}).status_code == 422
+    with SessionLocal() as db:
+        assert db.get(AudioPreparationJob, too_old_id) is not None
+
+
 def test_audio_preparation_api_create_list_detail_and_owner_boundary():
     from studio_api.models import AudioPreparationJob, AudioPreparationStatus
     email = "audio-preparation-owner@example.com"
