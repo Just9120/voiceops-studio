@@ -1,4 +1,5 @@
 """Windows launcher for the existing VoiceOps local worker."""
+from math import isqrt
 import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
@@ -117,6 +118,18 @@ COMPANION_PALETTES = {
 }
 
 
+def paint_button_surface(image, radius, fill, border):
+    size = 2 * radius + 3
+    image.blank()
+    for y in range(size):
+        curve = max(radius - y, y - (size - 1 - radius), 0)
+        outer_left = radius - isqrt(radius ** 2 - curve ** 2)
+        image.put(border, to=(outer_left, y, size - outer_left, y + 1))
+        if curve < radius:
+            inner_left = radius - isqrt((radius - 1) ** 2 - curve ** 2)
+            image.put(fill, to=(inner_left, y, size - inner_left, y + 1))
+
+
 class CompanionWindow:
     def __init__(self, window, *, background=False):
         self.window = window
@@ -155,6 +168,7 @@ class CompanionWindow:
 
         self.style = ttk.Style(window)
         self.style.theme_use("clam")
+        self.button_surfaces = {}
         self.theme = tk.StringVar(value="Светлая")
         try:
             saved_theme = self.theme_path.read_text(encoding="utf-8").strip()
@@ -339,6 +353,23 @@ class CompanionWindow:
             if restore_active:
                 window.after(0, self.start)
 
+    def apply_button_surface(self, style_name, radius, fills, border):
+        style = self.style
+        if style_name not in self.button_surfaces:
+            images = tuple(tk.PhotoImage(master=self.window, width=2 * radius + 3, height=2 * radius + 3)
+                           for _ in fills)
+            self.button_surfaces[style_name] = images
+            element = "VoiceOps." + style_name + ".surface"
+            ordinary, hover, disabled = images
+            style.element_create(element, "image", ordinary, ("disabled", disabled), ("active", hover),
+                                 border=radius, padding=0, sticky="nswe")
+            button_content = [("Button.focus", {"sticky": "nswe", "children": [
+                ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})
+            ]})]
+            style.layout(style_name, [(element, {"sticky": "nswe", "children": button_content})])
+        for image, fill in zip(self.button_surfaces[style_name], fills, strict=True):
+            paint_button_surface(image, radius, fill, border)
+
     def apply_theme(self):
         colors = COMPANION_PALETTES[self.theme.get()]
         style = self.style
@@ -365,11 +396,18 @@ class CompanionWindow:
         style.configure("CompanionStop.TButton", background=colors["danger"], foreground=colors["danger_text"])
         style.map("CompanionStop.TButton", background=[("active", colors["danger_hover"])],
                   foreground=[("disabled", colors["muted"]), ("!disabled", colors["danger_text"])])
+        self.apply_button_surface("TButton", 11, (colors["button"], colors["hover"], colors["surface"]), colors["border"])
+        self.apply_button_surface("CompanionPrimary.TButton", 20,
+                                  (colors["primary"], colors["primary_hover"], colors["hover"]), colors["border"])
+        self.apply_button_surface("CompanionStop.TButton", 11,
+                                  (colors["danger"], colors["danger_hover"], colors["surface"]), colors["border"])
+        style.configure("TButton", focuscolor=colors["primary"])
+        style.configure("CompanionPrimary.TButton", focuscolor=colors["primary_text"])
         for name in ("TEntry", "TCombobox"):
             style.configure(name, background=colors["button"], foreground=colors["text"],
-                            fieldbackground=colors["surface"], bordercolor=colors["border"],
+                            fieldbackground=colors["header"], bordercolor=colors["border"],
                             insertcolor=colors["text"], arrowcolor=colors["text"])
-            style.map(name, fieldbackground=[("readonly", colors["surface"]), ("disabled", colors["surface"])],
+            style.map(name, fieldbackground=[("readonly", colors["header"]), ("disabled", colors["surface"])],
                       foreground=[("readonly", colors["text"]), ("disabled", colors["muted"])])
         style.configure("TCheckbutton", background=colors["surface"], foreground=colors["text"],
                         indicatorbackground=colors["button"], indicatorforeground=colors["text"])

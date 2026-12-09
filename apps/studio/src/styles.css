@@ -45,7 +45,7 @@
   --studio-on-primary: #ffffff;
   --studio-secondary-bg: #f7f9fd;
   --studio-secondary-text: #152440;
-  --studio-input-bg: #ffffff;
+  --studio-input-bg: #f7f9fd;
   --studio-input-border: #677b99;
   --studio-code-bg: #111827;
   --studio-code-text: #bfdbfe;
@@ -614,7 +614,7 @@ textarea {
 button,
 .button-like {
   border: 1px solid transparent;
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 0.8rem 1rem;
   cursor: pointer;
   text-decoration: none;
@@ -672,6 +672,9 @@ select {
 textarea {
   min-height: 110px;
   resize: vertical;
+}
+:is(input, select, textarea)[aria-invalid="true"] {
+  border-color: var(--studio-error);
 }
 h1,
 h2,
@@ -834,6 +837,7 @@ code {
 }
 
 .primary {
+  border-radius: 999px;
   background: var(--studio-primary);
   color: var(--studio-on-primary);
   font-weight: 800;
@@ -846,7 +850,7 @@ code {
 .card,
 .hero {
   background: var(--studio-surface);
-  border: 1px solid var(--studio-border);
+  border: 1px solid color-mix(in srgb, var(--studio-border) 80%, var(--studio-surface));
   box-shadow: var(--studio-shadow);
   border-radius: var(--studio-radius);
   padding: 1.25rem;
