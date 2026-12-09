@@ -9545,10 +9545,13 @@ function SettingsPage({
           {section === "connections" && (
             <section aria-labelledby="connections-settings-title">
           <h2 id="connections-settings-title">Подключения</h2>
-          <nav className="connection-group-nav" aria-label="Группы подключений">
-            <a href="#connection-providers">Провайдеры</a>
-            <a href="#connection-storage">Облачные диски</a>
-            <a href="#connection-computer">Компьютер</a>
+          <nav className="connection-group-nav" aria-label="На этой странице">
+            <p className="connection-group-nav-title" aria-hidden="true">На этой странице</p>
+            <div className="connection-group-links">
+              <a href="#connection-providers"><span aria-hidden="true">↓</span> Провайдеры</a>
+              <a href="#connection-storage"><span aria-hidden="true">↓</span> Облачные диски</a>
+              <a href="#connection-computer"><span aria-hidden="true">↓</span> Компьютер</a>
+            </div>
           </nav>
           {oauthMessage && (
             <p className="notice" role="status">

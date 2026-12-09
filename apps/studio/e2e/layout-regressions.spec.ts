@@ -212,6 +212,12 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
       return route.fulfill({json:{ok:true}});
     });
     await page.goto('/settings/connections');
+    const anchors = page.getByRole('navigation', {name:'На этой странице'});
+    const computer = page.getByRole('heading', {name:'Компьютер', exact:true});
+    await anchors.getByRole('link', {name:'Компьютер', exact:true}).press('Enter');
+    await expect(computer).toBeFocused();
+    await expect(computer).toHaveCSS('outline-width', '2px');
+    await expect(computer).toBeInViewport();
     await page.getByRole('button', {name:'Добавить ключ', exact:true}).click();
     const provider = page.getByRole('button', {name:'Провайдер', exact:true});
     await provider.focus();

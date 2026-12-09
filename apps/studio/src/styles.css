@@ -4805,20 +4805,41 @@ button.studio-accent-option {
   min-width: 0;
 }
 .connection-group-nav {
+  display: grid;
+  gap: .4rem;
+  margin-bottom: 1rem;
+  padding: .65rem;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius);
+  background: var(--studio-surface);
+}
+.connection-group-nav-title {
+  margin: 0;
+  font-weight: 600;
+}
+.connection-group-links {
   display: flex;
   flex-wrap: wrap;
   gap: .4rem .65rem;
-  border-block: 1px solid var(--studio-border);
-  padding-block: .5rem;
 }
-.connection-group-nav a {
+.connection-group-links a {
   display: inline-flex;
   align-items: center;
+  gap: .4rem;
   min-height: 2.75rem;
   padding-inline: .65rem;
+  border: 1px solid var(--studio-input-border);
+  border-radius: .65rem;
+  background: var(--studio-soft);
 }
 :is(#connection-providers, #connection-storage, #connection-computer) {
   scroll-margin-top: 1rem;
+}
+:is(#connection-providers, #connection-storage, #connection-computer):target {
+  border-radius: .5rem;
+  outline: 2px solid var(--studio-focus);
+  outline-offset: .2rem;
+  background: var(--studio-soft);
 }
 @media (min-width: 1120px) {
   .settings-account-panels {
