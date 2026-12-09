@@ -11560,6 +11560,9 @@ function PlatformShell() {
         {audioOpened && (
           <div hidden={page !== "audio"}>
             <AudioPreparationPage
+            key={user.id}
+            userId={user.id}
+            active={page === "audio"}
             csrf={csrf}
             onCsrf={(token) => {
               setSession((current) => ({ ...current, csrf: token }));

@@ -20,7 +20,7 @@ async function setup(statuses: unknown[] = [active([1]), active([1, 2]), active(
     expires_at: "2099-01-01T00:00:00Z", deleted_at: null,
   };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
+    const url = String(input).replace(/\?view=workspace$/, "");
     if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" } });
     if (url.endsWith("/sources")) return json({ sources: uploaded ? [uploadedSource] : [] });
     if (url.endsWith("/audio-preparations")) return json({ jobs: [] });

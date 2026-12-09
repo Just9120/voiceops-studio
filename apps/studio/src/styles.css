@@ -3507,6 +3507,13 @@ button.studio-accent-option {
   border-top: 1px solid var(--studio-border);
 }
 
+.audio-history-list {
+  padding: 0;
+  margin: 12px 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 .audio-job-result:first-of-type {
   padding-top: 0;
   border-top: 0;

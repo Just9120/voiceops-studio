@@ -45,10 +45,61 @@ function previewJob(id: string, title: string, sourceIds: string[]) {
 }
 
 describe("AudioPreparationPage", () => {
+  it("loads history only when expanded, retries both pages and restores the preference", async () => {
+    localStorage.clear();
+    const older = { ...previewJob("older", "Файл из истории", []), status: "cancelled",
+      finished_at: "2026-12-01T00:00:00Z", progress: { stage: "cancelled", percent: 0 } };
+    const latest = { ...previewJob("latest", "Последний файл", []), status: "completed",
+      finished_at: "2026-12-02T00:00:00Z", progress: { stage: "completed", percent: 100 },
+      output: { filename: "latest.wav", download_ready: false, source_id: null, google_drive_url: null } };
+    const active = { ...previewJob("active", "Текущая задача", []), status: "preview_ready" };
+    let firstRequests = 0;
+    let nextRequests = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
+      if (url.endsWith("/sources")) return json({ sources: [] });
+      if (url.endsWith("?view=workspace")) return json({ view: "workspace", jobs: [latest, active] });
+      if (url.endsWith("?view=history")) {
+        firstRequests += 1;
+        return firstRequests === 1 ? new Response(null, { status: 503 }) : json({ jobs: [older], next_cursor: "next" });
+      }
+      if (url.endsWith("?view=history&cursor=next")) {
+        nextRequests += 1;
+        return nextRequests === 1 ? new Response(null, { status: 503 }) : json({ jobs: [latest], next_cursor: null });
+      }
+      throw new Error("Unexpected request");
+    }));
+    const props = { csrf: "csrf", onCsrf: vi.fn(), userId: "audio-owner" };
+    const view = render(<AudioPreparationPage {...props} />);
+    await screen.findByRole("heading", { name: /Последний файл/ });
+    expect(screen.getByRole("heading", { name: /Текущая задача/ })).toBeInTheDocument();
+    expect(firstRequests).toBe(0);
+    await userEvent.click(screen.getByRole("button", { name: "Показать историю" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Повторить загрузку" }));
+    const list = await screen.findByRole("list", { name: "Завершённые задачи подготовки аудио" });
+    expect(within(list).getByText("Файл из истории")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Загрузить ещё" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Повторить загрузку" }));
+    expect(await within(list).findByText("Последний файл")).toBeVisible();
+    expect(screen.getByText(/Больше записей нет/)).toBeVisible();
+    expect(list).toHaveFocus();
+
+    view.rerender(<AudioPreparationPage {...props} active={false} />);
+    view.rerender(<AudioPreparationPage {...props} active />);
+    await waitFor(() => expect(firstRequests).toBe(3));
+    view.unmount();
+    render(<AudioPreparationPage {...props} />);
+    expect(screen.getByRole("button", { name: "Скрыть историю" })).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("Файл из истории")).toBeVisible();
+    await waitFor(() => expect(firstRequests).toBeGreaterThanOrEqual(4));
+    localStorage.clear();
+  });
+
   it("blocks a restored removed source and lets the user clear only unavailable selections", async () => {
     sessionStorage.setItem("studio-form-draft:v1:audio:project-id", JSON.stringify({sourceMode:"studio",selected:["removed-source"]}));
     const fetchMock = vi.fn(async(input: RequestInfo | URL, init?: RequestInit) => {
-      const url=String(input);
+      const url=String(input).replace(/\?view=workspace$/, "");
       if(url.endsWith("/workspace")) return json({project:{id:"project-id",title:"Studio"}});
       if(url.endsWith("/sources")) return json({sources:[]});
       if(url.endsWith("/audio-preparations") && (init?.method ?? "GET") === "GET") return json({jobs:[]});
@@ -80,7 +131,7 @@ describe("AudioPreparationPage", () => {
       output: { ...expired.output, google_drive_url: "https://drive.google.com/file/d/synthetic/view" },
     };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       expect(init?.method ?? "GET").toBe("GET");
       if (url.endsWith("/sources")) return json({ sources: [] });
@@ -118,7 +169,7 @@ describe("AudioPreparationPage", () => {
       progress: { stage: "failed", percent: 0 },
     };
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [failed] });
@@ -149,7 +200,7 @@ describe("AudioPreparationPage", () => {
     });
     let polls = 0;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [first, other] });
@@ -200,7 +251,7 @@ describe("AudioPreparationPage", () => {
     };
     const requests: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [ready] });
@@ -237,7 +288,7 @@ describe("AudioPreparationPage", () => {
     };
     const mutations: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [completed] });
@@ -274,7 +325,7 @@ describe("AudioPreparationPage", () => {
     const dispatch = vi.spyOn(window, "dispatchEvent");
     const mutations: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [completed] });
@@ -317,7 +368,7 @@ describe("AudioPreparationPage", () => {
     };
     const mutations: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [completed] });
@@ -356,7 +407,7 @@ describe("AudioPreparationPage", () => {
     });
     let firstRequest = true;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) {
@@ -398,7 +449,7 @@ describe("AudioPreparationPage", () => {
       docs: [{ id: "drive-audio", name: "Lecture.wav" }],
     });
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
@@ -429,7 +480,7 @@ describe("AudioPreparationPage", () => {
     const ready = { ...previewJob("ready", "Готовое аудио", []), status: "completed", progress: { percent: 100, stage: "completed" }, output: { download_ready: true, source_id: "out", google_drive_url: null } };
     const picker = vi.spyOn(googlePicker, "openGooglePicker").mockResolvedValue({ action: "cancel" });
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [ready] });
@@ -467,7 +518,7 @@ describe("AudioPreparationPage", () => {
       .mockResolvedValueOnce({ action: "cancel" })
       .mockResolvedValueOnce({ action: "picked", docs: [{ id: "folder", name: "Выбранная папка" }] });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
@@ -490,7 +541,7 @@ describe("AudioPreparationPage", () => {
     const pending = { ...previewJob("older-preview", "Подготовка исходного файла", ["source-id"]), status: "preview_ready", progress: { percent: 100, stage: "preview_ready" } };
     const latest = { ...previewJob("latest-result", "Последний результат", []), status: "completed", progress: { percent: 100, stage: "completed" } };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [latest, pending] });
@@ -511,7 +562,7 @@ describe("AudioPreparationPage", () => {
 
   it("loads the owner workspace, displays the actual source deadline and enables preview after selection", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/api/projects/project-id/sources")) return json({ sources: [{ id: "source-id", project_id: "project-id", source_type: "local_upload", original_filename: "meeting.wav", mime_type: "audio/wav", size_bytes: 100, drive_file_url: null, upload_status: "uploaded", uploaded_at: "2026-08-24T20:00:00Z", source_created_at: "2026-08-24T19:00:00Z", source_created_at_provenance: "embedded_media_metadata", expires_at: "2027-08-25T20:00:00Z", deleted_at: null, delete_reason: null, created_at: "2026-08-24T20:00:00Z", updated_at: "2026-08-24T20:00:00Z" }] });
       if (url.endsWith("/api/projects/project-id/audio-preparations")) return json({ jobs: [] });
@@ -543,7 +594,7 @@ describe("AudioPreparationPage", () => {
 
   it("defaults to preserving the source and exposes conversion controls explicitly", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
       return json({ jobs: [] });
@@ -578,7 +629,7 @@ describe("AudioPreparationPage", () => {
   it("submits a friendly naming choice using known creation metadata without exposing template syntax", async () => {
     const calls: Record<string, unknown>[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [source("lecture", "Лекция 1. Предмет.flac", "2026-10-06T12:34:56Z")] });
       if (url.endsWith("/audio-preparations") && init?.method === "POST") {
@@ -602,7 +653,7 @@ describe("AudioPreparationPage", () => {
 
   it("renders consistent terminal actions and hands the exact output source to transcriptions", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [{
@@ -645,7 +696,7 @@ describe("AudioPreparationPage", () => {
       source("source-c", "anything-c.wav", "2026-08-24T19:00:00Z"),
     ];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: rows });
       if (url.endsWith("/audio-preparations") && init?.method === "POST") {
@@ -677,7 +728,7 @@ describe("AudioPreparationPage", () => {
       source("source-c", "arbitrary-y.wav", "2026-08-24T19:00:00Z"),
     ];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: rows });
       if (url.endsWith("/audio-preparations") && init?.method === "POST") {
@@ -709,7 +760,7 @@ describe("AudioPreparationPage", () => {
   it("explains an aggregate server size rejection without starting processing", async () => {
     const row = source("source-a", "large.wav", "2026-08-24T20:00:00Z");
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [row] });
       if (url.endsWith("/audio-preparations") && init?.method === "POST") return new Response(JSON.stringify({ detail: { reason: "input_too_large" } }), { status: 422, headers: { "content-type": "application/json" } });
@@ -728,7 +779,7 @@ describe("AudioPreparationPage", () => {
 
   it("keeps device files browser-local until the user explicitly chooses Studio upload", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
@@ -756,7 +807,7 @@ describe("AudioPreparationPage", () => {
 
   it("discloses the bounded FLAC output precision", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
@@ -777,7 +828,7 @@ describe("AudioPreparationPage", () => {
   it("sends separately selected audio retention and retains it after an upload admission error", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       void init;
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
@@ -802,7 +853,7 @@ describe("AudioPreparationPage", () => {
 
   it("exposes keyboard-accessible source tabs and isolates direct Drive upload from processing controls", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
@@ -838,7 +889,7 @@ describe("audio UX regression", () => {
     const recovered = { ...stuck, status: "completed", recoverable_output: false, output: { download_ready: true, source_id: "ready-source", google_drive_url: null } };
     const posts: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [stuck] });
@@ -857,7 +908,7 @@ describe("audio UX regression", () => {
   it("keeps empty/minus drafts and sends comma/point decimals as numbers only after validation", async () => {
     const requests: Record<string, unknown>[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [source("s", "Лекция.wav", null)] });
       if (url.endsWith("/audio-preparations") && init?.method === "POST") {
@@ -907,7 +958,7 @@ describe("audio UX regression", () => {
     const saved = { ...previewJob("ready", "Готовое аудио", []), status: "completed", progress: { percent: 100, stage: "completed" }, output: { download_ready: true, source_id: "ready-source", google_drive_url: null } };
     const posts: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [saved] });
@@ -937,7 +988,7 @@ describe("audio UX regression", () => {
     const posts: unknown[] = [];
     let failed = false;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [{ ...ready, ...(failed ? { progress: { percent: 100, stage: "google_drive_export_failed" }, output_folder: { id: "original", name: "Папка" } } : {}) }] });
@@ -960,7 +1011,7 @@ describe("audio UX regression", () => {
       output_folder: { id: "original", name: "Материалы" },
       output: { download_ready: true, source_id: "out", google_drive_url: null } };
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [ready] });
@@ -979,7 +1030,7 @@ describe("audio UX regression", () => {
     vi.spyOn(googlePicker, "openGooglePicker").mockResolvedValue({ action: "picked", docs: [{ id: "folder", name: "Материалы", mimeType: "application/vnd.google-apps.folder" }] });
     const posts: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [ready] });

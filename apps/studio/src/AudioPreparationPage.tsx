@@ -34,6 +34,7 @@ import { isUsableJobSource, type Source } from "./sourceModel";
 import { isSafeDisplayUrl } from "./resourceLinks";
 import { diskFailureMessage, openYandexDiskPicker } from "./YandexDiskPicker";
 import { parseProjectSourceCollection } from "./projectCollectionContracts";
+import { CollectionPagination } from "./CollectionPagination";
 
 type Project = { id: string; title: string };
 type AudioJob = {
@@ -51,9 +52,21 @@ type AudioJob = {
   cancel_requested?: boolean;
   output_folder?: { id: string; name: string } | null;
   error_code: string | null;
+  finished_at?: string | null;
 };
 
-type Props = { csrf: string; onCsrf: (value: string) => void };
+type Props = { csrf: string; onCsrf: (value: string) => void; userId?: string; active?: boolean };
+type AudioHistory = {
+  jobs: AudioJob[];
+  nextCursor: string | null;
+  loaded: boolean;
+  loading: boolean;
+  error: string;
+  restart: boolean;
+};
+const emptyAudioHistory: AudioHistory = {
+  jobs: [], nextCursor: null, loaded: false, loading: false, error: "", restart: false,
+};
 type AudioJobView = { jobId: string; kind: "progress" | "recovery" | "ready" };
 
 const terminal = new Set(["cancelled", "failed", "completed"]);
@@ -226,7 +239,12 @@ function localErrorLabel(reason: unknown) {
   return "Локальная обработка не завершена. Попробуйте обработку через Studio или другой поддерживаемый файл.";
 }
 
-export function AudioPreparationPage({ csrf, onCsrf }: Props) {
+export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Props) {
+  const historyKey = userId ? `voiceops.studio.audio-history.v1:${userId}` : null;
+  const [historyExpanded, setHistoryExpanded] = useState(() => {
+    try { return historyKey !== null && localStorage.getItem(historyKey) === "expanded"; }
+    catch { return false; }
+  });
   const [project, setProject] = useState<Project | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -251,6 +269,11 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
   const [saveToDrive, setSaveToDrive] = useState(false);
   const [driveFolder, setDriveFolder] = useState<{ id: string; name: string } | null>(null);
   const [jobs, setJobs] = useState<AudioJob[]>([]);
+  const [workspaceView, setWorkspaceView] = useState(false);
+  const [history, setHistory] = useState(emptyAudioHistory);
+  const historyRequest = useRef<AbortController | null>(null);
+  const historyInspection = useRef(new Set<string>());
+  const historyFocus = useRef<HTMLElement | null>(null);
   const [jobView, setJobView] = useState<AudioJobView | null>(null);
   const resultToFocus = useRef<string | null>(null);
   const [progressFailures, setProgressFailures] = useState<Set<string>>(new Set());
@@ -338,6 +361,11 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
       (card ?? resultsSection.current)?.focus();
       resultToFocus.current = null;
     }
+    if (!jobView && historyFocus.current) {
+      if (historyFocus.current.isConnected) historyFocus.current.focus();
+      else document.getElementById("audio-preparation-history-toggle")?.focus();
+      historyFocus.current = null;
+    }
   }, [selectingInput, jobView]);
 
   function openSourceStep() {
@@ -403,16 +431,73 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
         if (!active) return;
         setProject(workspace);
         await reloadSources(workspace.id);
-        const collection = await api<unknown>(`/projects/${workspace.id}/audio-preparations`, { cache: "no-store" });
-        const jobs = collection && typeof collection === "object" && Array.isArray((collection as { jobs?: unknown }).jobs)
-          ? (collection as { jobs: unknown[] }).jobs
-          : [];
-        if (active) setJobs(jobs.map(parseJob));
+        const collection = await api<{ jobs?: unknown[]; view?: string }>(
+          `/projects/${workspace.id}/audio-preparations?view=workspace`, { cache: "no-store" },
+        );
+        if (active) {
+          setJobs(Array.isArray(collection?.jobs) ? collection.jobs.map(parseJob) : []);
+          setWorkspaceView(collection?.view === "workspace");
+        }
       })
       .catch((reason) => active && setError(reason instanceof Error ? reason.message : "Не удалось открыть обработку аудио."))
       .finally(() => active && setBusy(false));
     return () => { active = false; };
   }, []);
+
+  const projectId = project?.id;
+  const historyRevision = jobs.filter((job) => terminal.has(job.status) && !historyInspection.current.has(job.id))
+    .map((job) => `${job.id}:${job.status}:${job.finished_at ?? ""}`).sort().join("|");
+
+  const loadHistory = useCallback(async (cursor: string | null) => {
+    if (!projectId || historyRequest.current) return;
+    const controller = new AbortController();
+    historyRequest.current = controller;
+    setHistory((current) => ({ ...(cursor ? current : emptyAudioHistory), loading: true, error: "" }));
+    try {
+      const query = new URLSearchParams({ view: "history" });
+      if (cursor) query.set("cursor", cursor);
+      const page = await api<{ jobs?: unknown[]; next_cursor?: unknown }>(
+        `/projects/${projectId}/audio-preparations?${query}`, { cache: "no-store", signal: controller.signal },
+      );
+      if (!page || !Array.isArray(page.jobs) || !(page.next_cursor === null ||
+          (typeof page.next_cursor === "string" && /^[A-Za-z0-9_-]{1,1200}$/.test(page.next_cursor)))) {
+        throw new Error("Invalid history page");
+      }
+      const rows = page.jobs.map(parseJob);
+      const nextCursor = page.next_cursor;
+      if (!controller.signal.aborted) setHistory((current) => {
+        const unique = new Map((cursor ? current.jobs : []).map((job) => [job.id, job]));
+        for (const row of rows) unique.set(row.id, row);
+        return { ...emptyAudioHistory, jobs: [...unique.values()], nextCursor, loaded: true };
+      });
+    } catch (reason) {
+      const restart = Boolean(cursor && reason instanceof ApiError && reason.status === 422);
+      if (!controller.signal.aborted) setHistory((current) => ({
+        ...current, loading: false, restart, error: restart
+          ? "История изменилась. Загрузите её заново."
+          : "Не удалось загрузить историю подготовки аудио.",
+      }));
+    } finally {
+      if (historyRequest.current === controller) historyRequest.current = null;
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!active || !historyExpanded || !projectId) return;
+    void loadHistory(null);
+    return () => {
+      historyRequest.current?.abort();
+      historyRequest.current = null;
+    };
+  }, [active, historyExpanded, historyRevision, loadHistory, projectId]);
+
+  function toggleHistory() {
+    const expanded = !historyExpanded;
+    setHistoryExpanded(expanded);
+    try {
+      if (historyKey) localStorage.setItem(historyKey, expanded ? "expanded" : "collapsed");
+    } catch { /* The panel remains available with in-memory preference. */ }
+  }
 
   useEffect(() => {
     if (!hasPollingJobs) return;
@@ -1043,6 +1128,15 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
     setJobView(null);
   }
 
+  function openHistoryJob(job: AudioJob, trigger: HTMLElement, kind: "ready" | "recovery") {
+    historyFocus.current = trigger;
+    if (!jobs.some((candidate) => candidate.id === job.id)) {
+      historyInspection.current.add(job.id);
+      setJobs((current) => current.some((candidate) => candidate.id === job.id) ? current : [...current, job]);
+    }
+    openJobView(job.id, kind);
+  }
+
   function showProgressDetails(job: AudioJob) {
     if (needsSourceRecovery(job)) {
       openJobView(job.id, "recovery");
@@ -1103,6 +1197,16 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
   const readyRange = audioTrimRange(readyJob?.options);
   const readyDriveUrl = readyJob?.output?.google_drive_url;
   const readyHasDriveCopy = Boolean(readyDriveUrl && isSafeDisplayUrl(readyDriveUrl));
+  const lastResult = workspaceView ? jobs
+    .filter((job) => !historyInspection.current.has(job.id) && job.status === "completed" && job.output)
+    .reduce<AudioJob | undefined>((latest, job) =>
+      !latest || (job.finished_at ?? "") > (latest.finished_at ?? "") ? job : latest, undefined) : undefined;
+  const workJobs = workspaceView ? jobs.filter((job) => !historyInspection.current.has(job.id) && (
+    !terminal.has(job.status) || needsSourceRecovery(job) || driveExportActive(job) ||
+    job.progress.stage === "google_drive_export_failed" || job.download_active || activeDownloads.has(job.id) ||
+    job.id === lastResult?.id
+  )) : jobs;
+  const displayedJobs = readyJob ? [readyJob] : workJobs;
   const showFocusedJob = Boolean(progressJob || recoveryJob);
   const progressHasDetails = progressJob && ["completed", "failed", "preview_ready"].includes(progressJob.status);
   const directDrive = sourceMode === "direct-drive";
@@ -1301,10 +1405,10 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
 
       </section>
       {localResults.length > 0 && <section className="card audio-preparation-card" hidden={selectingInput || !!readyJob} aria-live="polite"><h2>Локальные результаты</h2>{localResults.map((result, index) => <article className="audio-job-result" key={result.url}><h3>{localResults.length > 1 ? `Результат ${index + 1}: ${result.filename}` : result.filename}</h3><p>Исходно: {duration(result.inputDurationSeconds)} · результат: {duration(result.outputDurationSeconds)}</p><AudioTrimEditor local duration={result.inputDurationSeconds} visual={result.visual} options={result.trim ?? { output_format: "wav" }} disabled={busy} onDirtyChange={(dirty) => setDirtyTrims((current) => { const next = new Set(current); if (dirty) next.add(result.url); else next.delete(result.url); return next; })} onSave={(value) => trimLocalResult(result, value)} /><audio controls preload="none" aria-label={`Прослушать ${result.filename}`} src={result.url} /><div className="actions"><a className="button-like primary" href={dirtyTrims.has(result.url) || busy ? undefined : result.url} aria-disabled={dirtyTrims.has(result.url) || busy} download={result.filename}>Скачать файл</a><button type="button" onClick={() => void uploadLocalResult(result)} disabled={busy || dirtyTrims.has(result.url)}>Загрузить в Studio для Drive или транскрибации</button></div></article>)}</section>}
-      {jobs.length > 0 && <div className={readyJob ? "audio-ready-grid" : undefined} hidden={selectingInput}>
+      {displayedJobs.length > 0 && <div className={readyJob ? "audio-ready-grid" : undefined} hidden={selectingInput}>
         <section className="card audio-preparation-card" aria-live="polite" tabIndex={-1} ref={resultsSection}>
           {!readyJob && <h2>Результаты и прогресс</h2>}
-          {jobs.map((job, index) => {
+          {displayedJobs.map((job, index) => {
             const isReadyView = readyJob?.id === job.id;
             const output = job.output;
             const downloading = job.download_active || activeDownloads.has(job.id);
@@ -1328,7 +1432,7 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
                   <dt>Исходная шкала</dt><dd>{readyRange}</dd>
                 </dl>}
               </> : <>
-                <h3>{jobs.length > 1 ? `Результат ${index + 1}: ${job.title}` : job.title}</h3>
+                <h3>{displayedJobs.length > 1 ? `Результат ${index + 1}: ${job.title}` : job.title}</h3>
                 <p><strong>{stageLabel(job.progress.stage)}</strong> · {job.progress.percent}%</p>
                 <progress max="100" value={job.progress.percent}>{job.progress.percent}%</progress>
                 <WorkProgressDetail value={job.progress.work} />
@@ -1431,6 +1535,52 @@ export function AudioPreparationPage({ csrf, onCsrf }: Props) {
           <button type="button" className="secondary" onClick={() => openJobView(readyJob.id, "recovery")}>Проверить исходник</button>}
       </section>}
       </div>}
+      <section className="card audio-preparation-card" hidden={selectingInput || Boolean(readyJob)}>
+        <h2>История подготовки аудио</h2>
+        <p>За 30 дней после завершения. Срок хранения файлов зависит от места сохранения.</p>
+        <button id="audio-preparation-history-toggle" className="secondary" type="button"
+          aria-expanded={historyExpanded} aria-controls="audio-preparation-history-content" onClick={toggleHistory}>
+          {historyExpanded ? "Скрыть историю" : "Показать историю"}
+        </button>
+        <div id="audio-preparation-history-content" hidden={!historyExpanded}>
+          {historyExpanded && <>
+            {!history.loaded && history.loading && <p role="status">Загружаем историю…</p>}
+            {!history.loaded && history.error && <>
+              <p role="alert" className="error">{history.error}</p>
+              <button type="button" className="secondary" onClick={() => void loadHistory(null)}>Повторить загрузку</button>
+            </>}
+            {history.loaded && history.jobs.length === 0 && <p role="status">В истории пока нет записей.</p>}
+            {history.jobs.length > 0 && <>
+              <ul className="audio-history-list" id="audio-preparation-history-list" tabIndex={-1}
+                aria-label="Завершённые задачи подготовки аудио">
+                {history.jobs.map((row) => {
+                  const job = jobs.find((current) => current.id === row.id) ?? row;
+                  const recovery = needsSourceRecovery(job);
+                  const details = recovery ? "recovery" : job.status === "completed" && job.output ? "ready" : null;
+                  const completedAt = job.finished_at ? new Date(job.finished_at) : null;
+                  return <li className="audio-job-result" key={job.id}>
+                    <strong>{job.title}</strong>
+                    <p>{stageLabel(job.progress.stage)}
+                      {completedAt && !Number.isNaN(completedAt.getTime()) && <> · <time dateTime={job.finished_at ?? undefined}>
+                        {new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" }).format(completedAt)}
+                      </time></>}
+                    </p>
+                    {job.status === "failed" && <p>{errorLabel(job.error_code)}</p>}
+                    {details && <button type="button" className="secondary"
+                      onClick={(event) => openHistoryJob(job, event.currentTarget, details)}>
+                      {details === "recovery" ? "Проверить исходник" : "Открыть результат"}
+                    </button>}
+                  </li>;
+                })}
+              </ul>
+              <CollectionPagination count={history.jobs.length} hasMore={Boolean(history.nextCursor)}
+                loading={history.loading} failure={history.error} targetId="audio-preparation-history-list"
+                label="Загрузить ещё" retryLabel={history.restart ? "Обновить историю" : undefined}
+                onLoad={() => void loadHistory(history.restart ? null : history.nextCursor)} />
+            </>}
+          </>}
+        </div>
+      </section>
       {readyJob ? (
         <footer className="workspace-action-bar audio-job-focus-actions">
           <button type="button" className="secondary" onClick={closeJobView}>К подготовке</button>

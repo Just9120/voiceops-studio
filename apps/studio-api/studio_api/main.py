@@ -3420,7 +3420,10 @@ def list_audio_preparations(
         rows = loader(db, owner_user_id=user.id, project_id=project_id)
     except AudioPreparationServiceError as exc:
         _raise_audio_preparation_error(exc)
-    return {"jobs": [audio_preparation_payload(row, now=now) for row in rows]}
+    response = {"jobs": [audio_preparation_payload(row, now=now) for row in rows]}
+    if view == "workspace":
+        response["view"] = "workspace"
+    return response
 
 
 @app.post("/api/projects/{project_id}/audio-preparations")

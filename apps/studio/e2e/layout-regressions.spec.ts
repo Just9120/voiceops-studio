@@ -413,7 +413,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
       preview:{input_duration_seconds:7200,estimated_output_duration_seconds:7200,copy_compatible:true,
         visual:{removed_seconds:0,sources:[{position:0,duration_seconds:7200,peaks:[0.1,0.8,0.5,0.2],silences:[],silence_count:0,intervals_truncated:false,
           speech_status:'available',speech_intervals:[{start:100,end:200}],speech_truncated:false}]}},output:null};
-    await page.route('**/api/projects/*/audio-preparations',route=>route.fulfill({json:{jobs:[audio]}}));
+    await page.route(/\/api\/projects\/[^/]+\/audio-preparations(?:\?view=workspace)?$/,route=>route.fulfill({json:{jobs:[audio]}}));
     const requests: unknown[] = [];
     await page.route('**/api/audio-preparations/synthetic-trim/trim',async route=>{
       const value=route.request().postDataJSON(); requests.push(value);
@@ -709,7 +709,7 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
     const missing = {...history[2], title:'Созвон без ссылки', primary_output_url:undefined, source_count:0, source_names:[]};
     await page.route('**/api/projects/*/jobs*', route => route.fulfill({json:{jobs:[task, doc, missing], next_cursor:null}}));
     await page.route('**/api/jobs/synthetic-job-0', route => route.fulfill({json:task}));
-    await page.route('**/api/projects/*/audio-preparations', route => route.fulfill({json:{jobs:[{
+    await page.route(/\/api\/projects\/[^/]+\/audio-preparations(?:\?view=workspace)?$/, route => route.fulfill({json:{jobs:[{
       id:'synthetic-overview', project_id:project.id, status:'processing', title:'Подготовка записи', source_ids:[],
       progress:{percent:60, stage:'audio_processing', work:{
         stage:'audio_processing', completed:3, total:5, unit:'parts', started_at:history[0].created_at,
