@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError } from "./apiClient";
+import { api, ApiError, rateLimitMessage } from "./apiClient";
 
 export function PasswordResetPanel({ onReset }: { onReset?: () => void } = {}) {
   const [token, setToken] = useState(() => {
@@ -32,9 +32,15 @@ export function PasswordResetPanel({ onReset }: { onReset?: () => void } = {}) {
           : "Почтовое восстановление пока не настроено оператором Studio. Обратитесь к владельцу сервиса.");
       }
     } catch (reason) {
-      setError(reason instanceof ApiError && reason.status === 422
-        ? "Ссылка недействительна или устарела. Запросите новое письмо."
-        : "Не удалось выполнить запрос. Проверьте соединение и повторите позже.");
+      if (reason instanceof ApiError && reason.status === 429) {
+        setError(rateLimitMessage(reason));
+      } else if (reason instanceof TypeError) {
+        setError("Не удалось связаться со Studio. Проверьте подключение к интернету и попробуйте ещё раз.");
+      } else if (token && reason instanceof ApiError && reason.status === 422) {
+        setError("Ссылка недействительна или устарела. Запросите новое письмо.");
+      } else {
+        setError(token ? "Не удалось изменить пароль. Попробуйте ещё раз." : "Не удалось запросить ссылку. Попробуйте ещё раз.");
+      }
     } finally { setPending(false); }
   }
   return <section className="card login">

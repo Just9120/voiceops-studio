@@ -4859,7 +4859,7 @@ describe("Studio PWA", () => {
       await screen.findByRole("button", { name: "Заменить" }),
     );
     await userEvent.type(
-      screen.getByPlaceholderText("Новый ключ для замены"),
+      screen.getByLabelText("Новый ключ для замены"),
       "raw-secret-never-render",
     );
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -5137,7 +5137,7 @@ describe("Studio PWA", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Заменить" }),
     );
-    const rawValue = screen.getByPlaceholderText("Новый ключ для замены");
+    const rawValue = screen.getByLabelText("Новый ключ для замены");
     await userEvent.type(rawValue, "raw-navigation-secret");
     const form = rawValue.closest("form");
     if (!form) throw new Error("credential-replace form is missing");
@@ -12167,7 +12167,7 @@ describe("Studio PWA", () => {
       screen.getAllByRole("button", { name: "Заменить" })[0],
     );
     const createKey = screen.getByPlaceholderText("Новый ключ");
-    const replaceKey = screen.getByPlaceholderText("Новый ключ для замены");
+    const replaceKey = screen.getByLabelText("Новый ключ для замены");
     expect(createKey.closest("form")).toHaveAttribute("autocomplete", "off");
     expect(replaceKey.closest("form")).toHaveAttribute("autocomplete", "off");
     const label = screen.getByPlaceholderText("Метка");

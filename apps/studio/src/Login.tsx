@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, api } from "./apiClient";
+import { ApiError, api, rateLimitMessage } from "./apiClient";
 import { PublicInfoLinks } from "./PublicInfoLinks";
 import { StudioLoginShell } from "./StudioLoginShell";
 import {
@@ -166,7 +166,7 @@ export function Login({
           failure instanceof ApiError && failure.status === 401
             ? "Неверная почта или пароль."
             : failure instanceof ApiError && failure.status === 429
-              ? "Слишком много попыток. Попробуйте позже."
+              ? rateLimitMessage(failure)
               : "Не удалось войти. Проверьте данные и повторите.",
         );
       },

@@ -9574,13 +9574,14 @@ function SettingsPage({
               {createCredentialProvider === "tbank" && <><p className="muted">Укажите пару API_KEY и SECRET_KEY из кабинета VoiceKit. Оба значения будут зашифрованы вместе.</p><label>API_KEY VoiceKit<input name="tbank_api_key" type="password" autoComplete="new-password" spellCheck={false} disabled={createCredentialPending} required /></label></>}
               {createCredentialProvider === "gemini" && <p className="muted">Нужен отдельный Gemini API key. Ключ Google Picker или подключение Drive не подходят. Подписка на Gemini сама по себе не подтверждает доступ к платному API.</p>}
               {createCredentialProvider === "yandex" && (
-                <input
-                  name="yandex_folder_id"
-                  autoComplete="off"
-                  placeholder="ID каталога Yandex"
-                  disabled={createCredentialPending}
-                  required
-                />
+                <label>ID каталога Yandex
+                  <input
+                    name="yandex_folder_id"
+                    autoComplete="off"
+                    disabled={createCredentialPending}
+                    required
+                  />
+                </label>
               )}
               <label>Метка ключа<input
                 name="credential_label"
@@ -9670,18 +9671,19 @@ function SettingsPage({
                       autoComplete="off"
                     >
                       {credential.provider === "tbank" && <label>Новый API_KEY VoiceKit<input name="replacement_tbank_api_key" type="password" autoComplete="new-password" spellCheck={false} disabled={mutationPending} required /></label>}
-                      <input
-                        name="replacement_credential_raw_value"
-                        type="password"
-                        autoComplete="new-password"
-                        spellCheck={false}
-                        data-1p-ignore="true"
-                        data-lpignore="true"
-                        data-bwignore="true"
-                        placeholder="Новый ключ для замены"
-                        disabled={mutationPending}
-                        required
-                      />
+                      <label>Новый ключ для замены
+                        <input
+                          name="replacement_credential_raw_value"
+                          type="password"
+                          autoComplete="new-password"
+                          spellCheck={false}
+                          data-1p-ignore="true"
+                          data-lpignore="true"
+                          data-bwignore="true"
+                          disabled={mutationPending}
+                          required
+                        />
+                      </label>
                       <button className="primary" disabled={mutationPending}>
                         {activeMutation?.kind === "replace"
                           ? "Сохраняем…"

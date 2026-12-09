@@ -2933,6 +2933,21 @@ button.studio-accent-option {
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   align-items: end;
 }
+.security-reauth-form {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.security-reauth-form > button {
+  justify-self: start;
+}
+.security-reauth-form > .security-remember-device {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.security-remember-device input {
+  flex: 0 0 auto;
+}
 .security-code-fields {
   display: grid;
   gap: 0.65rem;

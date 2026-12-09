@@ -210,7 +210,7 @@ export function AccountSecurityPanel({
       {status?.trusted_device_supported && (
         <p className="muted">Доверенный браузер позволяет выполнять операции с данными, Google Drive и ключами без повторного ввода пароля в течение 30 дней. Вход с двухфакторной защитой, изменение 2FA и управление сессиями всё равно требуют обычного подтверждения.</p>
       )}
-      <form onSubmit={reauthenticate} className="security-form">
+      <form onSubmit={reauthenticate} className="security-form security-reauth-form">
         <label>Пароль<input name="password" type="password" autoComplete="current-password" required /></label>
         {status?.totp_enabled && (
           <>
@@ -219,7 +219,7 @@ export function AccountSecurityPanel({
           </>
         )}
         {status?.trusted_device_supported && (
-          <label><input name="rememberDevice" type="checkbox" /> Запомнить этот браузер на 30 дней</label>
+          <label className="security-remember-device"><input name="rememberDevice" type="checkbox" /> Запомнить этот браузер на 30 дней</label>
         )}
         <button type="submit" disabled={pending}>Подтвердить личность</button>
       </form>
