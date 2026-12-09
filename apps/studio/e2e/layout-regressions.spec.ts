@@ -462,6 +462,30 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
   });
 }
 
+test('analytics belongs to history and legacy settings links open the history view', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 600});
+  await fixtures(page);
+  await page.route('**/api/projects/*/transcription-analytics?*', route => route.fulfill({status: 503, json:{}}));
+  await page.goto('/settings/analytics');
+  await expect(page).toHaveURL(/\/transcriptions\?mode=history$/);
+  const summary = page.getByRole('region', {name:'Аналитика расшифровок'});
+  await expect(summary.getByText('За 30 дней')).toBeVisible();
+  await expect(summary.getByText('Не удалось загрузить сводку.')).toBeVisible();
+  const search = page.getByRole('searchbox', {name:/Поиск по названию/});
+  await search.fill('Запись 3');
+  await summary.getByRole('button', {name:'Показать', exact:true}).click();
+  await expect(search).toBeHidden();
+  await expect(page.getByRole('heading', {name:'Аналитика расшифровок', exact:true})).toBeFocused();
+  await page.getByRole('button', {name:'К истории', exact:true}).click();
+  await expect(search).toHaveValue('Запись 3');
+  await expect(summary.getByRole('button', {name:'Показать', exact:true})).toBeFocused();
+  await page.getByRole('tab', {name:'Обычная транскрибация', exact:true}).click();
+  await expect(page.getByRole('heading', {name:'Аналитика расшифровок', exact:true})).toHaveCount(0);
+  await page.goto('/settings');
+  await expect(page.getByRole('button', {name:'Аналитика и расход', exact:true})).toHaveCount(0);
+  await noHorizontalOverflow(page);
+});
+
 test('Batch selection preserves disabled providers and multiple dictionaries', async ({page}) => {
   await page.setViewportSize({width:390,height:844});
   await fixtures(page);

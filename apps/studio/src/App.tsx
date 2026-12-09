@@ -3,7 +3,7 @@ import { parseProjectSourceCollection } from "./projectCollectionContracts";
 import { YandexDiskConnectionPanel } from "./YandexDiskConnectionPanel";
 import { LocalExecutionPanel } from "./LocalExecutionPanel";
 import { ObsImportDrafts } from "./ObsImportDrafts";
-import { SettingsAnalytics, SettingsLanding } from "./SettingsLanding";
+import { SettingsLanding } from "./SettingsLanding";
 import { localDeviceReady, localDeviceStatus, localExecutionFailure, localModelName, LOCAL_MODEL, PARAKEET_MODEL,
   useLocalExecutionDevices, type LocalModelSelection, type LocalTranscriptionSelection } from "./localExecutionContracts";
 import { auditLabel } from "./auditLabels";
@@ -208,7 +208,7 @@ import {
   type TranscriptionPresentation,
 } from "./multiTranscriptionModel";
 import { MultiTranscriptionCard } from "./MultiTranscriptionCard";
-import { TranscriptionAnalyticsPanel } from "./TranscriptionAnalyticsPanel";
+import { HistoryAnalytics } from "./TranscriptionAnalyticsPanel";
 import { TranscriptCatalogMigrationPanel, type MaintenanceScreenHeader } from "./TranscriptCatalogMigrationPanel";
 import { LiveTranscriptionPanel, type LiveScreenHeader } from "./LiveTranscriptionPanel";
 import { FolderImportDialog } from "./FolderImportDialog";
@@ -1846,6 +1846,10 @@ function PreparationPanel({
   const historyClearBackRef = useRef<HTMLButtonElement>(null);
   const historySummaryRef = useRef<HTMLElement>(null);
   const historyResultsHeading = useRef<HTMLHeadingElement>(null);
+  const [historyAnalyticsExpanded, setHistoryAnalyticsExpanded] = useState(false);
+  useEffect(() => {
+    if (!historyOnly) setHistoryAnalyticsExpanded(false);
+  }, [historyOnly]);
   const historyPageRequest = useRef<{ count: number; trigger: HTMLButtonElement } | null>(null);
   const [historyPageMessage, setHistoryPageMessage] = useState("");
   const [linkedJobAnchor, setLinkedJobAnchor] = useState(() => window.location.hash);
@@ -6408,12 +6412,10 @@ function PreparationPanel({
           {notice.message}
         </p>
       ))}
-      <TranscriptionAnalyticsPanel
-        key={project.id}
-        projectId={project.id}
-        csrf={csrf}
-        onCsrf={onCsrf}
-      />
+      {historyOnly && !historyClearOpen && (
+        <HistoryAnalytics projectId={project.id} csrf={csrf} onCsrf={onCsrf}
+          expanded={historyAnalyticsExpanded} onExpanded={setHistoryAnalyticsExpanded} />
+      )}
       <section
         id="current-transcriptions"
         className="sources card current-transcription-section"
@@ -6453,7 +6455,7 @@ function PreparationPanel({
           {pinnedTerminalTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
         </div>
       </section>
-      <details className="recent-jobs history-transcriptions" open={historyOnly || undefined} hidden={reviewingBatch} data-history-review={historyClearOpen || undefined}>
+      <details className="recent-jobs history-transcriptions" open={historyOnly || undefined} hidden={reviewingBatch || (historyOnly && historyAnalyticsExpanded)} data-history-review={historyClearOpen || undefined}>
         <summary id="history-results" ref={historySummaryRef}>Недавние транскрибации · {recentTranscriptions.length}</summary>
         {historyClearMessage && !historyClearOpen && (
           <p role="status" className="notice">
@@ -7641,6 +7643,9 @@ function ProjectsPage({
     if (requestedTranscriptionMode) {
       setTranscriptionMode(requestedTranscriptionMode);
       pushTranscriptionMode(requestedTranscriptionMode, true);
+    } else if (window.location.pathname === "/settings/analytics") {
+      setTranscriptionMode("history");
+      pushTranscriptionMode("history", true);
     } else if (new URLSearchParams(window.location.search).has("mode")) {
       setTranscriptionMode(parseTranscriptionMode());
     } else {
@@ -11578,19 +11583,7 @@ function PlatformShell() {
               navigate("projects");
             }} />
         )}
-        {page === "settings" && settingsSection === "analytics" && (
-          <section className="settings-landing">
-            <header className="workspace-heading">
-              <h1 className="page-title">Аналитика и расход</h1>
-              <p>Проверьте задания и данные о расходах провайдеров.</p>
-            </header>
-            <SettingsAnalytics csrf={csrf} onCsrf={refreshSettingsCsrf} requestProjects={requestProjectCollection} />
-            <footer className="workspace-action-bar">
-              <button type="button" onClick={() => navigate("settings", "overview")}>К настройкам</button>
-            </footer>
-          </section>
-        )}
-        {page === "settings" && settingsSection !== "overview" && settingsSection !== "analytics" && settingsSection !== "devices" && (
+        {page === "settings" && settingsSection !== "overview" && settingsSection !== "devices" && (
           <SettingsPage
             user={user}
             csrf={csrf}

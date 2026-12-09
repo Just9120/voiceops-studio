@@ -5010,6 +5010,32 @@ button.studio-accent-option {
   .model-profile-view .workspace-action-bar { display: grid; grid-template-columns: minmax(0, 1fr); }
 }
 
+.history-analytics-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.history-analytics-heading :is(h2, p) { margin: 0; }
+.history-analytics-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: .75rem;
+  margin-bottom: 0;
+}
+.history-analytics-metrics > div {
+  min-width: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius);
+  padding: .65rem;
+}
+.history-analytics-metrics dd {
+  margin: .25rem 0 0;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
 .current-transcription-heading {
   display: flex;
   align-items: center;

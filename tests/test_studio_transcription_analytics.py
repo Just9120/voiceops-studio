@@ -352,6 +352,19 @@ def test_database_analytics_is_exact_and_uses_constant_query_count(monkeypatch):
         )
         event.remove(engine, "before_cursor_execute", count_selects)
 
+        window = load_transcription_analytics_payload(
+            db, owner_user_id="owner-analytics", project_id="project-analytics",
+            window_start=now + timedelta(seconds=22),
+        )
+        reset_window = load_transcription_analytics_payload(
+            db, owner_user_id="owner-analytics", project_id="project-analytics",
+            window_start=now + timedelta(seconds=22), since=now + timedelta(seconds=23),
+        )
+        assert window["scope"] == reset_window["scope"] == "project_last_30_days"
+        assert window["totals"] == {"jobs": 3, "sources": 3, "outputs": 0}
+        assert window["success"]["successful_jobs"] == 2
+        assert reset_window["totals"] == {"jobs": 1, "sources": 1, "outputs": 0}
+
     engine.dispose()
     assert query_count == 8
     assert payload["totals"] == {"jobs": 25, "sources": 25, "outputs": 0}

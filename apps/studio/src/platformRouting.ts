@@ -2,7 +2,6 @@ export type Page = "dashboard" | "audio" | "projects" | "settings";
 export type SettingsSection =
   | "overview"
   | "devices"
-  | "analytics"
   | "account"
   | "connections"
   | "notifications"
@@ -12,7 +11,8 @@ export type SettingsSection =
 export type PlatformRoute = { page: Page; settingsSection: SettingsSection };
 export type TranscriptionMode = "batch" | "live" | "history" | "maintenance";
 
-export function parseTranscriptionMode(search = window.location.search): TranscriptionMode {
+export function parseTranscriptionMode(search = window.location.search, pathname = window.location.pathname): TranscriptionMode {
+  if (pathname === "/settings/analytics") return "history";
   const mode = new URLSearchParams(search).get("mode");
   return mode === "live" || mode === "history" || mode === "maintenance" ? mode : "batch";
 }
@@ -33,6 +33,7 @@ export function parsePlatformRoute(
       return { page: "audio", settingsSection: "account" };
     case "/transcriptions":
     case "/projects":
+    case "/settings/analytics":
       return { page: "projects", settingsSection: "account" };
     case "/settings":
       return { page: "settings", settingsSection: "overview" };
@@ -40,8 +41,6 @@ export function parsePlatformRoute(
       return { page: "settings", settingsSection: "account" };
     case "/settings/devices":
       return { page: "settings", settingsSection: "devices" };
-    case "/settings/analytics":
-      return { page: "settings", settingsSection: "analytics" };
     case "/settings/connections":
       return { page: "settings", settingsSection: "connections" };
     case "/settings/notifications":
