@@ -153,7 +153,9 @@ def test_companion_keeps_stop_visible_across_pairing_models_and_work(tmp_path, m
 
     folder = tmp_path / "selected-model"
     folder.mkdir()
-    monkeypatch.setattr("voiceops_companion.filedialog.askdirectory", lambda **_: str(folder))
+    unsupported = tmp_path / ("Модель" * 24)
+    selected_folder = str(folder)
+    monkeypatch.setattr("voiceops_companion.filedialog.askdirectory", lambda **_: selected_folder)
     checked = []
     finished = threading.Event()
     partially_downloaded = threading.Event()
@@ -178,6 +180,18 @@ def test_companion_keeps_stop_visible_across_pairing_models_and_work(tmp_path, m
     monkeypatch.setattr(CompanionWindow, "save_model", verify)
     monkeypatch.setattr("voiceops_companion.install_profile", install)
     sizes = ["440x375", "900x540"]
+
+    def assert_recoverable_path(label, browse, proceed):
+        assert str(unsupported.resolve()) in label.cget("text")
+        assert browse.cget("text") == "Выбрать другую папку"
+        assert proceed.instate(["disabled"])
+        for size in sizes:
+            window.geometry(size)
+            window.update()
+            assert label.winfo_ismapped()
+            assert label.winfo_reqwidth() <= label.winfo_width()
+            assert visible_inside(proceed, window)
+
     window = tk.Tk()
     window.attributes("-alpha", 0.0)
     try:
@@ -211,7 +225,16 @@ def test_companion_keeps_stop_visible_across_pairing_models_and_work(tmp_path, m
         companion.import_model.invoke()
         assert companion.view == "import"
         assert companion.validate_import_button.instate(["disabled"])
+        selected_folder = str(unsupported)
         companion.import_browse_button.invoke()
+        assert_recoverable_path(companion.import_path_error, companion.import_browse_button,
+                                companion.validate_import_button)
+        selected_folder = ""
+        companion.import_browse_button.invoke()
+        assert companion.import_path_error.winfo_ismapped()
+        selected_folder = str(folder)
+        companion.import_browse_button.invoke()
+        assert companion.import_path_error.cget("text") == ""
         assert companion.import_directory.get() == str(folder.resolve())
         assert not checked
         for size in sizes:
@@ -247,7 +270,13 @@ def test_companion_keeps_stop_visible_across_pairing_models_and_work(tmp_path, m
         companion.download_model(parakeet, repair=True)
         assert companion.view == "download"
         assert companion.begin_download_button.instate(["disabled"])
+        selected_folder = str(unsupported)
         companion.download_browse_button.invoke()
+        assert_recoverable_path(companion.download_path_error, companion.download_browse_button,
+                                companion.begin_download_button)
+        selected_folder = str(folder)
+        companion.download_browse_button.invoke()
+        assert companion.download_path_error.cget("text") == ""
         assert "доступно" in companion.download_disk.get()
         assert not downloads
         for size in sizes:

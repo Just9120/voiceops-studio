@@ -25,6 +25,7 @@ from local_worker.worker import run
 AUTOSTART_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_NAME = "VoiceOps Studio Companion"
 APP_MUTEX = r"Local\VoiceOpsStudioCompanion"
+MODEL_PATH_ERROR = "Выберите папку с латинским названием. Родительские папки тоже должны быть без кириллицы и других символов вне ASCII."
 
 
 def legacy_identity(profile):
@@ -225,8 +226,11 @@ class CompanionWindow:
 
         model_import = ttk.LabelFrame(body, text="Файлы модели", padding=12, style="CompanionCard.TLabelframe")
         ttk.Label(model_import, text="Папка", style="CompanionCard.TLabel").pack(anchor="w")
-        self.import_path_field = ttk.Entry(model_import, textvariable=self.import_directory, state="readonly")
-        self.import_path_field.pack(fill="x", pady=(6, 8), ipady=5)
+        import_path_row = ttk.Frame(model_import, style="CompanionCard.TFrame")
+        import_path_row.pack(fill="x", pady=(6, 8))
+        self.import_path_field = ttk.Entry(import_path_row, textvariable=self.import_directory, state="readonly")
+        self.import_path_field.pack(fill="x", ipady=5)
+        self.import_path_error = ttk.Label(import_path_row, style="CompanionPathError.TLabel", takefocus=True)
         self.import_browse_button = ttk.Button(model_import, text="Выбрать папку", command=self.choose_import_directory)
         self.import_browse_button.pack(anchor="w", pady=(0, 8))
         self.import_hint = ttk.Label(model_import,
@@ -242,8 +246,11 @@ class CompanionWindow:
         disk = ttk.LabelFrame(body, text="Выберите диск", padding=12, style="CompanionCard.TLabelframe")
         self.disk_label = ttk.Label(disk, textvariable=self.download_disk, style="CompanionCard.TLabel")
         self.disk_label.pack(fill="x")
-        self.download_path_field = ttk.Entry(disk, textvariable=self.download_directory, state="readonly")
-        self.download_path_field.pack(fill="x", pady=(6, 8), ipady=5)
+        download_path_row = ttk.Frame(disk, style="CompanionCard.TFrame")
+        download_path_row.pack(fill="x", pady=(6, 8))
+        self.download_path_field = ttk.Entry(download_path_row, textvariable=self.download_directory, state="readonly")
+        self.download_path_field.pack(fill="x", ipady=5)
+        self.download_path_error = ttk.Label(download_path_row, style="CompanionPathError.TLabel", takefocus=True)
         self.download_browse_button = ttk.Button(disk, text="Выбрать диск или папку", command=self.choose_download_directory)
         self.download_browse_button.pack(side="left")
         self.download_import_button = ttk.Button(disk, text="Выбрать файлы", command=self.import_models)
@@ -270,8 +277,8 @@ class CompanionWindow:
             length = max(1, event.width - 32)
             for widget in (self.step_intro, self.status_label, self.worker_model, self.connection_label):
                 widget.configure(wraplength=length)
-            self.import_hint.configure(wraplength=max(1, length - 24))
-            self.disk_label.configure(wraplength=max(1, length - 24))
+            for widget in (self.import_hint, self.disk_label, self.import_path_error, self.download_path_error):
+                widget.configure(wraplength=max(1, length - 28))
 
         self.canvas.bind("<Configure>", resize_panels)
         ttk.Separator(window).grid(row=2, column=0, sticky="ew")
@@ -297,8 +304,9 @@ class CompanionWindow:
         window.bind("<MouseWheel>", self.scroll_window, add="+")
         for control in (self.label_field, self.import_connection, self.approve_button,
                         self.model_choice, self.import_model, self.install_model, self.probe_button,
-                        self.remove_model_button, self.auto_button, self.import_path_field, self.import_browse_button,
-                        self.download_path_field, self.download_browse_button, self.download_import_button):
+                        self.remove_model_button, self.auto_button, self.import_path_field, self.import_path_error,
+                        self.import_browse_button, self.download_path_field, self.download_path_error,
+                        self.download_browse_button, self.download_import_button):
             control.bind("<FocusIn>", self.reveal_control, add="+")
         restore_active = False
         try:
@@ -344,6 +352,7 @@ class CompanionWindow:
                         foreground=colors["text"], font=("Segoe UI", 12, "bold"))
         style.configure("CompanionCard.TFrame", background=colors["surface"])
         style.configure("CompanionCard.TLabel", background=colors["surface"])
+        style.configure("CompanionPathError.TLabel", background=colors["surface"], foreground=colors["danger_text"])
         for name in ("TButton", "TMenubutton"):
             style.configure(name, padding=(10, 8), font=("Segoe UI", 10), background=colors["button"],
                             foreground=colors["text"], bordercolor=colors["border"])
@@ -483,14 +492,20 @@ class CompanionWindow:
         self.import_connection.configure(state="normal" if self.legacy and not self.identity and not busy else "disabled")
         self.approve_button.configure(state="normal" if self.approval_url else "disabled")
         self.import_model.configure(state="normal" if self.identity and not busy else "disabled")
-        self.import_browse_button.configure(state="normal" if self.identity and not busy else "disabled")
+        self.import_browse_button.configure(
+            state="normal" if self.identity and not busy else "disabled",
+            text="Выбрать другую папку" if self.import_path_error.cget("text") else "Выбрать папку",
+        )
         self.validate_import_button.configure(state="normal" if self.identity and self.import_directory.get() and not busy
                                               else "disabled")
         self.begin_download_button.configure(
             text="Загрузить заново" if self.download_repair else "Скачать",
             state="normal" if self.identity and self.download_directory.get() and not busy else "disabled",
         )
-        self.download_browse_button.configure(state="disabled" if busy else "normal")
+        self.download_browse_button.configure(
+            state="disabled" if busy else "normal",
+            text="Выбрать другую папку" if self.download_path_error.cget("text") else "Выбрать диск или папку",
+        )
         self.download_import_button.configure(state="disabled" if busy else "normal")
         self.install_model.configure(state="normal" if self.identity and not busy else "disabled")
         self.probe_button.configure(state="normal" if self.identity and not busy else "disabled")
@@ -712,6 +727,7 @@ class CompanionWindow:
         if not self.identity or not self.selected_model() or self.thread:
             return
         self.import_directory.set("")
+        self.show_model_path(self.import_path_field, self.import_path_error)
         self.status.set("")
         self.show_step("import")
 
@@ -721,14 +737,28 @@ class CompanionWindow:
         if not chosen:
             return
         directory = Path(chosen).resolve()
-        if not str(directory).isascii():
-            self.import_directory.set("")
-            self.status.set("Эта версия движка требует путь без кириллицы. Выберите папку с латинским названием.")
-            self.enable_controls()
-            return
-        self.import_directory.set(str(directory))
+        self.import_directory.set("")
         self.status.set("")
+        if str(directory).isascii():
+            self.import_directory.set(str(directory))
+            self.show_model_path(self.import_path_field, self.import_path_error)
+        else:
+            self.show_model_path(
+                self.import_path_field, self.import_path_error, directory,
+                MODEL_PATH_ERROR,
+            )
         self.enable_controls()
+
+    def show_model_path(self, field, message, directory=None, error=""):
+        if error:
+            field.pack_forget()
+            message.configure(text=f"{directory}\n{error}")
+            message.pack(fill="x")
+            message.focus_set()
+        else:
+            message.pack_forget()
+            message.configure(text="")
+            field.pack(fill="x", ipady=5)
 
     def validate_import(self):
         identity = self.identity
@@ -812,6 +842,7 @@ class CompanionWindow:
         self.model_choice.current(self.model_choices.index(choice))
         self.download_repair = repair
         self.download_directory.set("")
+        self.show_model_path(self.download_path_field, self.download_path_error)
         size = sum(item.size for item in choice[1].files)
         self.download_disk.set(f"Выберите папку для модели объёмом {size / 1_000_000:,.0f} МБ.".replace(",", " "))
         self.status.set("")
@@ -823,21 +854,29 @@ class CompanionWindow:
         if not chosen:
             return
         self.download_directory.set("")
+        self.status.set("")
         directory = Path(chosen).resolve()
+        self.download_disk.set("")
         if not str(directory).isascii():
-            self.status.set("Эта версия движка требует путь без кириллицы. Выберите корень диска или папку с латинским названием.")
+            self.show_model_path(
+                self.download_path_field, self.download_path_error, directory,
+                MODEL_PATH_ERROR,
+            )
             self.enable_controls()
             return
         try:
             free = shutil.disk_usage(directory).free
         except OSError:
-            self.status.set("Не удалось проверить доступное место. Выберите другую папку.")
+            self.show_model_path(
+                self.download_path_field, self.download_path_error, directory,
+                "Не удалось проверить доступное место.",
+            )
             self.enable_controls()
             return
         capacity = f"{free / 1_000_000_000:.1f}".replace(".", ",")
         self.download_disk.set(f"Диск {directory.drive} · доступно {capacity} ГБ")
         self.download_directory.set(str(directory))
-        self.status.set("")
+        self.show_model_path(self.download_path_field, self.download_path_error)
         self.enable_controls()
 
     def show_download_progress(self, done, total):
