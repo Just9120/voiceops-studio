@@ -1,3 +1,4 @@
+import { CollectionPagination } from "./CollectionPagination";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./apiClient";
 import { runBoundedRequest } from "./jobMutationRequest";
@@ -52,6 +53,8 @@ export function RealtimeSessionHistory({ ownerUserId, projectId, disabled, curre
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
+  const [pageFailure, setPageFailure] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
   const epoch = useRef(0);
@@ -61,6 +64,7 @@ export function RealtimeSessionHistory({ ownerUserId, projectId, disabled, curre
   useEffect(() => {
     const generation = ++epoch.current;
     setItems([]); setNextCursor(null); setNotice(""); setOpening(null); setLoading(false);
+    setLoadingMore(false); setPageFailure("");
     if (!open) return;
     setLoading(true);
     void Promise.all([
@@ -84,9 +88,10 @@ export function RealtimeSessionHistory({ ownerUserId, projectId, disabled, curre
   }, [currentDraft, ownerUserId, projectId]);
 
   async function loadMore() {
-    if (!nextCursor || loading) return;
+    if (!nextCursor || loading || loadingMore) return;
     const generation = epoch.current;
-    setLoading(true);
+    setLoadingMore(true);
+    setPageFailure("");
     try {
       const response = await runBoundedRequest(signal => api<unknown>(`/projects/${projectId}/realtime/drafts?page_size=50&cursor=${encodeURIComponent(nextCursor)}`, {signal, cache:"no-store"}), 10000);
       if (generation !== epoch.current) return;
@@ -94,8 +99,8 @@ export function RealtimeSessionHistory({ ownerUserId, projectId, disabled, curre
       if (!page || page.nextCursor === nextCursor) throw new Error("invalid_live_sessions_page");
       setItems(previous => merge(previous, page.items)); setNextCursor(page.nextCursor); setNotice("");
     } catch {
-      if (generation === epoch.current) setNotice("Не удалось загрузить следующую страницу. Уже загруженные сессии сохранены.");
-    } finally { if (generation === epoch.current) setLoading(false); }
+      if (generation === epoch.current) setPageFailure("Не удалось загрузить следующую страницу. Уже загруженные сессии сохранены.");
+    } finally { if (generation === epoch.current) setLoadingMore(false); }
   }
 
   async function openSession(id: string) {
@@ -125,11 +130,11 @@ export function RealtimeSessionHistory({ ownerUserId, projectId, disabled, curre
   }
 
   return <details className="live-session-history live-config-card" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Сохранённые Live-сессии</summary>
+    <summary id="saved-live-session-results">Сохранённые Live-сессии</summary>
     {open && <div>
       <div className="live-session-toolbar">
         <p className="muted">Каждая запись хранится отдельно до вашей очистки. Откройте сессию, чтобы скопировать, скачать или очистить её текст.</p>
-        <button type="button" className="secondary" disabled={loading || Boolean(opening)} onClick={() => setReload(value => value + 1)}>Обновить список сессий</button>
+        <button type="button" className="secondary" disabled={loading || loadingMore || Boolean(opening)} onClick={() => setReload(value => value + 1)}>Обновить список сессий</button>
       </div>
       {loading && <p role="status">Загружаем Live-сессии…</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
@@ -144,7 +149,9 @@ export function RealtimeSessionHistory({ ownerUserId, projectId, disabled, curre
           {opening === row.client_session_id ? "Открываем…" : "Открыть сессию"}
         </button>
       </li>)}</ul>
-      {nextCursor && <button type="button" className="secondary" disabled={loading || Boolean(opening)} onClick={() => void loadMore()}>Загрузить ещё сессии</button>}
+      <CollectionPagination key={`${projectId}:${reload}:${refreshKey}`} count={items.length} hasMore={Boolean(nextCursor)}
+        targetId="saved-live-session-results" loading={loadingMore} disabled={loading || Boolean(opening)}
+        failure={pageFailure} label="Загрузить ещё сессии" onLoad={() => void loadMore()} />
     </div>}
   </details>;
 }

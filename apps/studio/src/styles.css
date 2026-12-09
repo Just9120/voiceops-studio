@@ -426,8 +426,7 @@
   color: var(--studio-muted);
   font-weight: 700;
 }
-.google-drive-picker-load-more {
-  width: auto;
+.google-drive-folder-picker-content .collection-pagination {
   margin-top: 0.65rem;
 }
 .google-drive-picker-selection {
@@ -1959,9 +1958,6 @@ button.studio-accent-option {
   gap: 0.35rem;
   max-width: 32rem;
   font-weight: 700;
-}
-.maintenance-result-more {
-  width: fit-content;
 }
 .catalog-migration-summary {
   display: grid;
@@ -5057,6 +5053,13 @@ button.studio-accent-option {
 .history-tools { grid-area: tools; }
 .history-list { grid-area: results; }
 .history-workbench { grid-template-areas: "tools" "results"; }
+.collection-pagination {
+  display: grid;
+  gap: .4rem;
+  justify-items: start;
+}
+.collection-pagination > p { margin: 0; }
+
 .history-collection-actions {
   display: grid;
   justify-items: start;

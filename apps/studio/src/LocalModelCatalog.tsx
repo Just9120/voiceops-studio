@@ -1,3 +1,4 @@
+import { CollectionPagination } from "./CollectionPagination";
 import { useEffect, useRef, useState } from "react";
 import { api, mutateWithCsrfRetry } from "./apiClient";
 import { ActionMenu } from "./ActionMenu";
@@ -70,6 +71,7 @@ export function LocalModelCatalog({ devices, csrf, onCsrf, onModelScreenChange, 
   const [device, setDevice] = useState("");
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [error, setError] = useState("");
+  const [pageFailure, setPageFailure] = useState("");
   const [pending, setPending] = useState(false);
   const [installPending, setInstallPending] = useState(false);
   const [installStatus, setInstallStatus] = useState("");
@@ -147,16 +149,27 @@ export function LocalModelCatalog({ devices, csrf, onCsrf, onModelScreenChange, 
   async function load(cursor?: string) {
     const requested = cursor ? appliedQuery : draftQuery;
     if (busy.current || !requested || (cursor && queryChanged)) return;
-    busy.current = true; setPending(true); setError("");
+    busy.current = true;
+    setPending(true);
+    setError("");
+    setPageFailure("");
+    if (!cursor) {
+      setItems(null);
+      setNext(null);
+      setAppliedQuery(requested);
+    }
     const query = new URLSearchParams(requested.parameters);
     if (cursor) query.set("cursor", cursor);
     try {
-      const page = await api<CatalogPage>(`/local-execution/catalog?${query}`);
-      if (!cursor) setAppliedQuery(requested);
+      const result = await runBoundedRequest(signal => api<CatalogPage>(`/local-execution/catalog?${query}`, { signal }));
+      if (result.status !== "completed" || !Array.isArray(result.value.items) ||
+          (cursor && result.value.next_cursor === cursor)) throw new Error("invalid_model_page");
+      const page = result.value;
       setItems(previous => cursor ? [...(previous ?? []), ...page.items.filter(item => !previous?.some(row => row.id === item.id))] : page.items);
       setNext(page.next_cursor);
     } catch {
-      setError("Не удалось загрузить каталог Hugging Face. Повторите запрос позже.");
+      if (cursor) setPageFailure("Не удалось загрузить следующую страницу каталога.");
+      else setError("Не удалось загрузить каталог Hugging Face. Повторите запрос позже.");
     } finally {
       busy.current = false; setPending(false);
     }
@@ -201,11 +214,12 @@ export function LocalModelCatalog({ devices, csrf, onCsrf, onModelScreenChange, 
       </select></label>
       <button disabled={pending} type="submit">Найти модели</button>
     </form>
-    {pending && <p role="status">Загружаем каталог…</p>}
+    {pending && items === null && <p role="status">Загружаем каталог…</p>}
     {error && <p role="alert">{error}</p>}
     {installStatus && <p role="status">{installStatus}</p>}
     {queryChanged && <p>Показаны результаты предыдущего поиска. Нажмите «Найти модели», чтобы применить новые параметры.</p>}
     {!pending && visible?.length === 0 && <p>На этой странице нет моделей по заданным фильтрам.</p>}
+    {visible && <h3 id="local-model-catalog-results" tabIndex={-1}>Результаты поиска моделей</h3>}
     {visible && <ul className="local-device-list">{visible.map(item => {
       const version = installedVersion(inventory, item.studio);
       const probe = version?.verified ? version.probe : null;
@@ -247,7 +261,9 @@ export function LocalModelCatalog({ devices, csrf, onCsrf, onModelScreenChange, 
       <p>Размер загрузки {item.studio ? `${(item.studio.download_bytes / 1073741824).toFixed(2)} ГиБ` : "не указан"} · Версия {(item.studio?.revision ?? item.hub_revision)?.slice(0, 12) ?? "не указана"}</p>
     </li>;
     })}</ul>}
-    {next && <button type="button" disabled={pending || queryChanged} onClick={() => void load(next)}>Показать ещё модели</button>}
+    {visible && <CollectionPagination key={appliedQuery?.key} count={visible.length} hasMore={Boolean(next)}
+      targetId="local-model-catalog-results" loading={pending} disabled={queryChanged} failure={pageFailure}
+      label="Показать ещё модели" onLoad={() => { if (next) void load(next); }} />}
     </div>
     {profile && selectedModel && <section className="model-profile-view" aria-label={profile.name}>
       {!onModelScreenChange && <h3 tabIndex={-1} ref={detailHeading}>{profile.name}</h3>}

@@ -1,3 +1,4 @@
+import { CollectionPagination } from "./CollectionPagination";
 import { openYandexDiskPicker, diskFailureMessage, type DiskPickerMode } from "./YandexDiskPicker";
 import { parseProjectSourceCollection } from "./projectCollectionContracts";
 import { YandexDiskConnectionPanel } from "./YandexDiskConnectionPanel";
@@ -4794,7 +4795,11 @@ function PreparationPanel({
   function changeHistoryPage(page: number) {
     setHistoryPage(page);
     setHistorySelection(new Set());
-    requestAnimationFrame(() => historyResultsHeading.current?.focus());
+    requestAnimationFrame(() => {
+      const summary = historySummaryRef.current;
+      summary?.focus({ preventScroll: true });
+      summary?.scrollIntoView?.({ block: "start" });
+    });
   }
   useEffect(() => {
     for (const job of displayJobs) {
@@ -5209,7 +5214,7 @@ function PreparationPanel({
           {notice.message}
         </p>
       ))}
-      {sources.error && (
+      {sources.error && !sources.nextCursor && (
         <div className="error" role="alert">
           <p>{sources.error}</p>
           <button type="button" onClick={() => onReloadSources(project.id)}>
@@ -5252,26 +5257,17 @@ function PreparationPanel({
         </div>
         {composerRestored && <p role="status" className="notice">Черновик задач восстановлен. Перед запуском проверьте доступность файлов и папок; повторная транскрибация требует нового подтверждения.</p>}
         <fieldset className="composer-rows">
-          <legend>Задачи подготовки</legend>
+          <legend id="composer-source-results" tabIndex={-1}>Задачи подготовки</legend>
           {!sources.loaded && (
             <button type="button" onClick={() => onLoadSources(project.id)}>
               Загрузить сохранённые файлы Studio
             </button>
           )}
-          {sources.nextCursor && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={sources.loadingMore}
-              onClick={() =>
-                onLoadMoreSources(project.id, sources.nextCursor ?? "")
-              }
-            >
-              {sources.loadingMore
-                ? "Загружаем файлы…"
-                : "Показать ещё сохранённые файлы"}
-            </button>
-          )}
+          {sources.loaded && <CollectionPagination key={project.id} count={sources.items.length}
+            hasMore={Boolean(sources.nextCursor)} loading={sources.loadingMore}
+            targetId="composer-source-results" failure={sources.nextCursor ? sources.error : undefined}
+            label="Показать ещё сохранённые файлы" loadingLabel="Загружаем файлы…"
+            onLoad={() => { if (sources.nextCursor) onLoadMoreSources(project.id, sources.nextCursor); }} />}
           {sources.loaded && usableSources.length === 0 && (
             <section className="empty-state">
               <p>
@@ -7133,6 +7129,7 @@ function ProjectsPage({
     null,
   );
   const [projectsLoadingMore, setProjectsLoadingMore] = useState(false);
+  const [projectsPageFailure, setProjectsPageFailure] = useState("");
   const [sources, setSources] = useState<
     Record<string, typeof emptySourceState>
   >({});
@@ -7468,6 +7465,7 @@ function ProjectsPage({
   const loadMoreProjects = () => {
     if (!projectsNextCursor || projectsLoadingMore) return;
     const cursor = projectsNextCursor;
+    setProjectsPageFailure("");
     setProjectsLoadingMore(true);
     void settleLatestRequest(
       requestEpochsRef.current,
@@ -7479,7 +7477,7 @@ function ProjectsPage({
       },
       () => {
         setProjectsLoadingMore(false);
-        setError("Не удалось загрузить следующие рабочие области.");
+        setProjectsPageFailure("Не удалось загрузить следующие рабочие области.");
       },
       {
         controllers: requestControllersRef.current,
@@ -7718,7 +7716,7 @@ function ProjectsPage({
       )}
       {!loading && !error && projects.length > 1 && (
         <details className="card legacy-workspace-switcher">
-          <summary>Прежние рабочие области · {projects.length}</summary>
+          <summary id="legacy-workspace-results">Прежние рабочие области · {projects.length}</summary>
           <p className="muted">
             Они сохранены для доступа к ранее созданным данным. Новые
             транскрибации не требуют ручного создания или архивации проектов.
@@ -7742,18 +7740,9 @@ function ProjectsPage({
               </button>
             ))}
           </div>
-          {projectsNextCursor && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={projectsLoadingMore}
-              onClick={loadMoreProjects}
-            >
-              {projectsLoadingMore
-                ? "Загружаем рабочие области…"
-                : "Показать ещё рабочие области"}
-            </button>
-          )}
+          <CollectionPagination count={projects.length} hasMore={Boolean(projectsNextCursor)}
+            loading={projectsLoadingMore} targetId="legacy-workspace-results" failure={projectsPageFailure}
+            label="Показать ещё рабочие области" loadingLabel="Загружаем рабочие области…" onLoad={loadMoreProjects} />
         </details>
       )}
       {!loading && !error && selectedProject ? (
@@ -10071,6 +10060,15 @@ function DiagnosticsSettings({
     new Map<string, AbortController>(),
   );
   const eventsPagePendingRef = useRef(false);
+  const auditAdvanceTrigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    const trigger = auditAdvanceTrigger.current;
+    if (!trigger || auditLoadingMore) return;
+    auditAdvanceTrigger.current = null;
+    if (!auditNextCursor && !auditMessage && (document.activeElement === trigger || document.activeElement === document.body)) {
+      document.getElementById("security-audit-title")?.focus();
+    }
+  }, [auditLoadingMore, auditMessage, auditNextCursor]);
   const exportPendingRef = useRef(false);
   const exportRequestEpochsRef = useRef(new Map<string, number>());
   const exportRequestControllersRef = useRef(
@@ -10848,7 +10846,7 @@ function DiagnosticsSettings({
         {eventsState === "loading" && timeline.length === 0 && (
           <p role="status">Загружаем события…</p>
         )}
-        {eventsState === "error" && (
+        {eventsState === "error" && !failedEventsCursor && (
           <div className="error">
             <p>Не удалось загрузить события.</p>
             <button
@@ -10864,7 +10862,7 @@ function DiagnosticsSettings({
         )}
         {timeline.length > 0 && (
           <details className="diagnostics-event-log">
-            <summary>
+            <summary id="diagnostic-event-results">
               Журнал событий · требует внимания {priorityTimeline.length} · информационных {informationalTimeline.length}
             </summary>
             {priorityTimeline.length > 0 && (
@@ -10880,16 +10878,12 @@ function DiagnosticsSettings({
                 </ul>
               </details>
             )}
-            {nextCursor && eventsState !== "error" && (
-              <button
-                type="button"
-                disabled={eventsState === "loading"}
-                aria-busy={eventsState === "loading" || undefined}
-                onClick={() => loadEvents(nextCursor)}
-              >
-                Показать ещё
-              </button>
-            )}
+            <CollectionPagination count={timeline.length} hasMore={Boolean(nextCursor)}
+              loading={eventsState === "loading" && eventsPagePendingRef.current}
+              disabled={eventsState === "loading"} targetId="diagnostic-event-results"
+              failure={eventsState === "error" && failedEventsCursor ? "Не удалось загрузить события." : undefined}
+              label="Показать ещё" retryLabel="Повторить загрузку событий"
+              onLoad={() => { if (nextCursor) loadEvents(nextCursor); }} />
           </details>
         )}
       </section>
@@ -10976,7 +10970,7 @@ function DiagnosticsSettings({
         aria-labelledby="security-audit-title"
         aria-busy={auditState === "loading" || undefined}
       >
-        <details><summary><h3 id="security-audit-title">Аудит безопасности</h3></summary>
+        <details><summary><h3 id="security-audit-title" tabIndex={-1}>Аудит безопасности</h3></summary>
         <nav className="actions" aria-label="Страницы журнала безопасности">
           <button type="button" disabled={auditPageNumber === 1 || auditLoadingMore} onClick={onPreviousAudit}>Предыдущая страница аудита</button>
           <span role="status">Страница журнала {auditPageNumber}</span>
@@ -11013,8 +11007,12 @@ function DiagnosticsSettings({
           <button
             type="button"
             className="secondary"
-            disabled={auditLoadingMore}
-            onClick={onLoadMoreAudit}
+            aria-disabled={auditLoadingMore}
+            onClick={(event) => {
+              if (auditLoadingMore) return;
+              auditAdvanceTrigger.current = event.currentTarget;
+              onLoadMoreAudit();
+            }}
           >
             {auditLoadingMore
               ? "Загружаем события…"

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 
@@ -93,7 +93,9 @@ it.each(["detected", "verified", "older revision"])("labels an installation acco
 it("keeps the cursor bound to the applied search until the draft is submitted", async () => {
   const request = vi.mocked(api);
   request.mockReset();
-  request.mockResolvedValue({ items: [], next_cursor: "opaque=" });
+  request.mockResolvedValueOnce({ items: [], next_cursor: "opaque=" })
+    .mockResolvedValueOnce({ items: [], next_cursor: "opaque=" })
+    .mockResolvedValueOnce({ items: [parakeetProfile], next_cursor: null });
   render(<LocalModelCatalog devices={[]} csrf="synthetic" onCsrf={vi.fn()} />);
   fireEvent.click(screen.getByText("Каталог локальных речевых моделей"));
   const search = screen.getByLabelText("Название модели");
@@ -111,7 +113,8 @@ it("keeps the cursor bound to the applied search until the draft is submitted", 
   fireEvent.click(screen.getByRole("button", { name: "Найти модели" }));
   await screen.findByText(/На этой странице нет моделей/);
   fireEvent.click(screen.getByRole("button", { name: "Показать ещё модели" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Показать ещё модели" })).toBeEnabled());
+  expect(await screen.findByRole("button", { name: parakeetName, exact: true })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Показать ещё модели" })).not.toBeInTheDocument();
   const urls = request.mock.calls.map(([path]) => new URL(path, "https://studio.example.test").searchParams);
   expect(urls.map(query => [query.get("search"), query.get("cursor")])).toEqual([
     ["first", null], ["second", null], ["second", "opaque="],
