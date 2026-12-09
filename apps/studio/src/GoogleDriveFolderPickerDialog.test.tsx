@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -143,7 +143,7 @@ describe("app-owned Google Drive picker", () => {
     expect(requests.some((url) => url.searchParams.get("orderBy") === "name_natural desc" && url.searchParams.get("q")?.includes("'nested' in parents"))).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Сбросить" }));
     await userEvent.click(screen.getByRole("button", { name: "Выбрать эту папку" }));
-    expect(await resultPromise).toEqual({ action: "picked", docs: [{ id: "nested", name: "Новая папка", mimeType: FOLDER_MIME_TYPE }] });
+    expect(await resultPromise).toEqual({ action: "picked", docs: [{ id: "nested", name: "Новая папка", mimeType: FOLDER_MIME_TYPE, path: "Мой диск › Новая папка" }] });
   });
 
   it("ignores a late sort response after another order is chosen", async () => {
@@ -254,6 +254,7 @@ describe("app-owned Google Drive picker", () => {
           id: "empty-folder-id",
           name: "Пустая папка",
           mimeType: FOLDER_MIME_TYPE,
+          path: "Мой диск › Пустая папка",
         },
       ],
     });
@@ -458,10 +459,61 @@ describe("app-owned Google Drive picker", () => {
     );
     await expect(resultPromise).resolves.toEqual({
       action: "picked",
-      docs: [googleDoc],
+      docs: [{ ...googleDoc, path: "Путь недоступен" }],
     });
     expect(document.documentElement.style.overflow).toBe("");
     expect(document.body.style.overflow).toBe("");
+  });
+
+  it("shows distinct paths for matching names and restores the search and selection after opening the parent", async () => {
+    const matches = [
+      { id: "a", name: "Lecture.wav", mimeType: "audio/wav", parents: ["seminars"] },
+      { id: "b", name: "Lecture.wav", mimeType: "audio/wav", parents: ["lectures"] },
+      { id: "private", name: "Lecture private.wav", mimeType: "audio/wav", parents: ["unavailable"] },
+    ];
+    const parentCalls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/files/root")) return json(rootPayload());
+      if (url.pathname.endsWith("/drives")) return json({ drives: [] });
+      for (const [id, label, parent] of [
+        ["seminars", "Семинары", "root-id"],
+        ["lectures", "Лекции", "seminars"],
+      ]) {
+        if (url.pathname.endsWith(`/files/${id}`)) {
+          parentCalls.push(id);
+          expect(url.searchParams.get("supportsAllDrives")).toBe("true");
+          return json({ id, name: label, mimeType: FOLDER_MIME_TYPE, parents: [parent] });
+        }
+      }
+      if (url.pathname.endsWith("/files/unavailable")) return json({}, 403);
+      if (url.searchParams.get("q")?.includes("name contains")) return json({ files: matches });
+      return json({ files: [] });
+    }));
+    const { resultPromise } = await startPicker("sources", pickerSession());
+    const search = screen.getByRole("searchbox");
+    await waitFor(() => expect(search).toBeEnabled());
+    await userEvent.type(search, "Lecture");
+    await userEvent.click(screen.getByRole("button", { name: "Найти" }));
+    const rowInLectures = (await screen.findByText("Мой диск › Семинары › Лекции")).closest("li")!;
+    expect(screen.getByText("Мой диск › Семинары")).toBeVisible();
+    expect(screen.getByText("Путь недоступен")).toBeVisible();
+    expect(parentCalls.filter((id) => id === "seminars")).toHaveLength(1);
+
+    await userEvent.click(within(rowInLectures).getByRole("button", { name: "Выбрать файл «Lecture.wav»" }));
+    await userEvent.click(within(rowInLectures).getByRole("button", { name: "Показать в папке" }));
+    expect(screen.getByRole("navigation", { name: "Путь" })).toHaveTextContent("СеминарыЛекции");
+    await userEvent.click(screen.getByRole("button", { name: "Семинары", exact: true }));
+    expect(screen.getByRole("navigation", { name: "Путь" })).not.toHaveTextContent("Лекции");
+    await userEvent.click(screen.getByRole("button", { name: "К результатам поиска" }));
+    expect(search).toHaveValue("Lecture");
+    expect(search).toHaveFocus();
+    expect(screen.getByText("Результаты по запросу «Lecture»")).toBeVisible();
+    expect(screen.getByText("Выбрано: 1 из 50")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Добавить выбранные файлы (1)" }));
+    await expect(resultPromise).resolves.toEqual({ action: "picked", docs: [{
+      id: "b", name: "Lecture.wav", mimeType: "audio/wav", path: "Мой диск › Семинары › Лекции",
+    }] });
   });
 
   it("paginates source files explicitly and preserves deduplicated selections across search", async () => {
@@ -561,7 +613,7 @@ describe("app-owned Google Drive picker", () => {
     );
     await expect(resultPromise).resolves.toEqual({
       action: "picked",
-      docs: [fileOne, fileTwo, fileThree],
+      docs: [{ ...fileOne, path: "Мой диск" }, { ...fileTwo, path: "Мой диск" }, { ...fileThree, path: "Путь недоступен" }],
     });
     expect(
       listRequests.filter(

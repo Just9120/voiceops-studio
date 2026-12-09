@@ -1,5 +1,5 @@
 import { CollectionPagination } from "./CollectionPagination";
-import { openYandexDiskPicker, diskFailureMessage, type DiskPickerMode } from "./YandexDiskPicker";
+import { openYandexDiskPicker, diskDisplayPath, diskFailureMessage, type DiskPickerMode } from "./YandexDiskPicker";
 import { parseProjectSourceCollection } from "./projectCollectionContracts";
 import { YandexDiskConnectionPanel } from "./YandexDiskConnectionPanel";
 import { LocalExecutionPanel } from "./LocalExecutionPanel";
@@ -2912,7 +2912,7 @@ function PreparationPanel({
         if (verified.status !== "completed" || verified.value.provider !== "yandex_disk" ||
             typeof verified.value.name !== "string" || !isApprovedOutputUrl(verified.value.web_view_url)) throw new Error("unconfirmed_disk_folder");
         applyVerifiedOutputFolder(rowId, { folder_id: folder.id, name: verified.value.name,
-          web_view_url: verified.value.web_view_url, provider: "yandex_disk" }, segmentId);
+          path: diskDisplayPath(folder.path), web_view_url: verified.value.web_view_url, provider: "yandex_disk" }, segmentId);
       } else if (result.resources.length) {
         const intake = await runBoundedRequest(signal => csrfMutate<unknown>(
           `/projects/${projectId}/sources/yandex-disk`, csrf, onCsrf,
@@ -3691,6 +3691,7 @@ function PreparationPanel({
       const outputFolder = {
         folder_id: folderId,
         name: verified.name,
+        path: result.docs[0]?.path,
         web_view_url: verified.web_view_url,
       };
       applyVerifiedOutputFolder(rowId, outputFolder, segmentId);
@@ -5556,7 +5557,7 @@ function PreparationPanel({
                           : "Папка результата"}
                       </span>
                       <span>
-                        {row.output_folder?.name || "Папка не выбрана"}
+                        {row.output_folder?.path || row.output_folder?.name || "Папка не выбрана"}
                         {row.output_folder?.provider === "yandex_disk" && <small> · Яндекс Диск · DOCX</small>}
                       </span>
                       {row.segmentation_enabled && (
@@ -5782,7 +5783,7 @@ function PreparationPanel({
                             </label>
                             {segmentIssue && <p id={segmentErrorId} className="error segment-error">{segmentIssue}</p>}
                             <details className="segment-folder-control" open={(!segment.output_folder && !row.output_folder) || undefined}>
-                              <summary>{segment.output_folder || row.output_folder ? "Папка: " : ""}<span>{segment.output_folder?.name ?? row.output_folder?.name ?? "Папка не выбрана"}</span>{segment.output_folder ? " · собственная" : row.output_folder ? " · общая" : ""}</summary>
+                              <summary>{segment.output_folder || row.output_folder ? "Папка: " : ""}<span>{(segment.output_folder ?? row.output_folder)?.path || (segment.output_folder ?? row.output_folder)?.name || "Папка не выбрана"}</span>{segment.output_folder ? " · собственная" : row.output_folder ? " · общая" : ""}</summary>
                               <small className="muted">
                                 {segment.output_folder
                                   ? "Собственная папка этого фрагмента."

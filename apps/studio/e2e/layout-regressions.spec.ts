@@ -1229,7 +1229,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await page.goto('/transcriptions');
     const trigger=page.getByRole('button',{name:'Выбрать папку Яндекс Диска для задачи 1',exact:true});
     await trigger.click();
-    const dialog=page.getByRole('dialog',{name:'Выберите папку Яндекс Диска',exact:true});
+    const dialog=page.getByRole('dialog',{name:'Выберите папку результата на Яндекс Диске',exact:true});
     await expect(dialog.getByRole('button',{name:'Выбрать эту папку'})).toBeEnabled();
     await noHorizontalOverflow(page);
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth+1)).toBe(true);
@@ -1348,6 +1348,9 @@ test('Yandex selection can be reviewed across folders on mobile', async ({page})
   const selection = picker.locator('summary').filter({hasText:'Выбранные файлы'});
   await expect(selection).toHaveText('Выбранные файлы (2)');
   await selection.focus();
+  await expect(selection.locator('..')).toHaveAttribute('open', '');
+  await page.keyboard.press('Enter');
+  await expect(selection.locator('..')).not.toHaveAttribute('open', '');
   await page.keyboard.press('Enter');
   await expect(picker.getByRole('button', {name:'Выбрать файлы (2)'})).toBeInViewport({ratio:1});
   const remove = picker.getByRole('button', {name:'Убрать файл «Первая запись.wav»'});

@@ -13,6 +13,7 @@ export type SttOperatingMode = "economic" | "standard" | "premium";
 export type VerifiedOutputFolder = {
   folder_id: string;
   name: string;
+  path?: string;
   web_view_url: string | null;
   provider?: "google_drive" | "yandex_disk";
 };

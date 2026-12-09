@@ -393,6 +393,22 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.google-drive-folder-row small,
+.google-drive-picker-selection li > small {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--studio-muted);
+  overflow-wrap: anywhere;
+}
+
+.google-drive-picker-parent {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.cloud-destination-path {
+  overflow-wrap: anywhere;
+}
+
 .google-drive-folder-row:hover {
   border-color: var(--studio-primary);
   background: var(--studio-soft);
