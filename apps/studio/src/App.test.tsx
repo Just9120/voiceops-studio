@@ -846,9 +846,9 @@ async function openPlatformNavPage(
 }
 
 async function openProjectsPage() {
-  await openPlatformNavPage("Транскрибации");
+  await openPlatformNavPage("Расшифровки");
   expect(
-    await screen.findByRole("heading", { name: "Новая транскрибация" }),
+    await screen.findByRole("heading", { name: "Новая расшифровка" }),
   ).toBeInTheDocument();
 }
 
@@ -1782,11 +1782,11 @@ describe("Studio PWA", () => {
       await screen.findByRole("form", { name: "Композитор пакетных задач" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Обычная транскрибация" }),
+      screen.getByRole("tab", { name: "Из записи" }),
     ).toHaveAttribute("aria-selected", "true");
 
     const ordinaryTab = screen.getByRole("tab", {
-      name: "Обычная транскрибация",
+      name: "Из записи",
     });
     ordinaryTab.focus();
     await userEvent.keyboard("{ArrowRight}");
@@ -1805,7 +1805,7 @@ describe("Studio PWA", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Захват" })).toHaveTextContent("Звук вкладки");
     expect(screen.queryByLabelText("Устройство ввода")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Начать" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeEnabled();
     expect(
       screen.getByText(/до ручной очистки; звук не сохраняется/i),
     ).toBeInTheDocument();
@@ -1827,14 +1827,14 @@ describe("Studio PWA", () => {
     ).toBe(livePanel);
 
     await userEvent.click(
-      within(navigation).getByRole("button", { name: "Транскрибации" }),
+      within(navigation).getByRole("button", { name: "Расшифровки" }),
     );
     expect(
       await screen.findByRole("region", { name: "Расшифровка в реальном времени" }),
     ).toBe(livePanel);
 
     await userEvent.click(
-      screen.getByRole("tab", { name: "Обычная транскрибация" }),
+      screen.getByRole("tab", { name: "Из записи" }),
     );
     expect(
       await screen.findByRole("form", { name: "Композитор пакетных задач" }),
@@ -2863,7 +2863,7 @@ describe("Studio PWA", () => {
     await waitForPlatformOverview();
     expect(await screen.findByText(/Studio подготовит рабочую область автоматически/)).toBeInTheDocument();
     expect(
-      screen.getAllByRole("button", { name: "Новая транскрибация" }).length,
+      screen.getAllByRole("button", { name: "Новая расшифровка" }).length,
     ).toBeGreaterThan(0);
     expect(screen.getByLabelText("В работе")).toHaveTextContent(
       "Начните с первой записи",
@@ -3250,16 +3250,16 @@ describe("Studio PWA", () => {
 
     await userEvent.click(
       screen.getByRole("button", {
-        name: "Новая транскрибация",
+        name: "Новая расшифровка",
       }),
     );
 
     expect(
-      await screen.findByRole("heading", { name: "Новая транскрибация" }),
+      await screen.findByRole("heading", { name: "Новая расшифровка" }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe("/transcriptions");
     expect(
-      screen.getByRole("tab", { name: "Обычная транскрибация" }),
+      screen.getByRole("tab", { name: "Из записи" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("tab", { name: /В реальном времени|Вживую/ }),
@@ -3281,7 +3281,7 @@ describe("Studio PWA", () => {
     expect(screen.getByRole("heading", { name: "История расшифровок", level: 1 })).toBeVisible();
     expect(screen.getByRole("tabpanel", { name: "История" })).toBeVisible();
     expect(composer).not.toBeVisible();
-    await userEvent.click(screen.getByRole("tab", { name: "Обычная транскрибация" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Из записи" }));
     expect(window.location.search).toBe("");
     expect(composer).toBeVisible();
   });
@@ -5278,7 +5278,7 @@ describe("Studio PWA", () => {
     await openProjectsPage();
 
     expect(
-      await screen.findByRole("tab", { name: "Обычная транскрибация" }),
+      await screen.findByRole("tab", { name: "Из записи" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("tab", { name: /В реальном времени|Вживую/ }),
@@ -5308,7 +5308,7 @@ describe("Studio PWA", () => {
     });
 
     expect(
-      await screen.findByRole("heading", { name: "Новая транскрибация" }),
+      await screen.findByRole("heading", { name: "Новая расшифровка" }),
     ).toBeInTheDocument();
     await waitFor(() => expect(
       screen.getByLabelText("Существующий файл для задачи 1"),
@@ -5372,7 +5372,7 @@ describe("Studio PWA", () => {
     await openProjectsPage();
 
     expect(
-      await screen.findByRole("tab", { name: "Обычная транскрибация" }),
+      await screen.findByRole("tab", { name: "Из записи" }),
     ).toBeInTheDocument();
     expect(workspaceCalls).toBe(1);
     expect(
@@ -5485,7 +5485,7 @@ describe("Studio PWA", () => {
       renderApp();
       await openProjectsPage();
       expect(
-        await screen.findByRole("tab", { name: "Обычная транскрибация" }),
+        await screen.findByRole("tab", { name: "Из записи" }),
       ).toBeInTheDocument();
       expect(createSignals).toHaveLength(1);
       expect(createSignals[0]?.aborted).toBe(true);
@@ -7836,7 +7836,7 @@ describe("Studio PWA", () => {
     );
 
     await openPlatformNavPage("Обзор");
-    await openPlatformNavPage("Транскрибации");
+    await openPlatformNavPage("Расшифровки");
     await screen.findByRole("form", { name: "Композитор пакетных задач" });
 
     const rows = screen
@@ -9638,9 +9638,9 @@ describe("Studio PWA", () => {
     ).toBe(false);
 
     await userEvent.click(
-      screen.getByRole("button", { name: /Транскрибации/ }),
+      screen.getByRole("button", { name: /Расшифровки/ }),
     );
-    await screen.findByRole("tab", { name: "Обычная транскрибация" });
+    await screen.findByRole("tab", { name: "Из записи" });
     expect(
       (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.some(([url]) =>
         String(url).endsWith("/api/jobs/job-focused/outputs"),
@@ -12273,7 +12273,7 @@ describe("Studio PWA", () => {
   it("does not expose the internal project selector or lifecycle for one workspace", async () => {
     renderApp();
     await openProjectsPage();
-    await screen.findByRole("tab", { name: "Обычная транскрибация" });
+    await screen.findByRole("tab", { name: "Из записи" });
     expect(screen.queryByLabelText("Список проектов")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Редактировать" }),
@@ -14859,10 +14859,10 @@ describe("settings diagnostics", () => {
     await waitForPlatformOverview();
     expect(window.location.pathname).toBe("/");
     await userEvent.click(
-      screen.getByRole("button", { name: "Транскрибации" }),
+      screen.getByRole("button", { name: "Расшифровки" }),
     );
     expect(
-      await screen.findByRole("heading", { name: "Новая транскрибация" }),
+      await screen.findByRole("heading", { name: "Новая расшифровка" }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe("/transcriptions");
     await userEvent.click(screen.getByRole("button", { name: "Настройки" }));
@@ -14903,7 +14903,7 @@ describe("settings diagnostics", () => {
     window.history.replaceState({}, "", "/projects");
     renderApp();
     expect(
-      await screen.findByRole("heading", { name: "Новая транскрибация" }),
+      await screen.findByRole("heading", { name: "Новая расшифровка" }),
     ).toBeInTheDocument();
     cleanup();
 

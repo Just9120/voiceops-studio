@@ -186,7 +186,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await noHorizontalOverflow(page);
     await page.screenshot({path:testInfo.outputPath('telegram.png')});
 
-    await page.getByRole('button', {name:'Транскрибации', exact:true}).click();
+    await page.getByRole('button', {name:'Расшифровки', exact:true}).click();
     const composer = page.getByRole('form', {name:'Композитор пакетных задач', exact:true});
     const source = composer.getByRole('combobox', {name:'Существующий файл для задачи 1', exact:true});
     await expect(source).toBeVisible();
@@ -293,7 +293,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await expect(recordingMenu).toBeFocused();
     await noHorizontalOverflow(page);
 
-    await page.getByRole('tab', {name:'Обычная транскрибация',exact:true}).click();
+    await page.getByRole('tab', {name:'Из записи',exact:true}).click();
     const currentTasks = page.getByRole('region', {name:'Текущие задачи'});
     const showTasks = currentTasks.getByRole('button', {name:'Показать задачи'});
     const jobMenu = page.getByRole('button', {name:'Действия задания: Запись в очереди',exact:true});
@@ -302,7 +302,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await showTasks.click();
     await expect(jobMenu).toBeVisible();
     await page.getByRole('tab', {name:'История',exact:true}).click();
-    await page.getByRole('tab', {name:'Обычная транскрибация',exact:true}).click();
+    await page.getByRole('tab', {name:'Из записи',exact:true}).click();
     await expect(jobMenu).toBeVisible();
     if (viewport.width === 390) {
       await page.reload();
@@ -472,6 +472,7 @@ test('analytics belongs to history and legacy settings links open the history vi
   await expect(summary.getByText('За 30 дней')).toBeVisible();
   await expect(summary.getByText('Не удалось загрузить сводку.')).toBeVisible();
   const search = page.getByRole('searchbox', {name:/Поиск по названию/});
+  await expect(search).toBeInViewport({ratio: 1});
   await search.fill('Запись 3');
   await summary.getByRole('button', {name:'Показать', exact:true}).click();
   await expect(search).toBeHidden();
@@ -479,7 +480,7 @@ test('analytics belongs to history and legacy settings links open the history vi
   await page.getByRole('button', {name:'К истории', exact:true}).click();
   await expect(search).toHaveValue('Запись 3');
   await expect(summary.getByRole('button', {name:'Показать', exact:true})).toBeFocused();
-  await page.getByRole('tab', {name:'Обычная транскрибация', exact:true}).click();
+  await page.getByRole('tab', {name:'Из записи', exact:true}).click();
   await expect(page.getByRole('heading', {name:'Аналитика расшифровок', exact:true})).toHaveCount(0);
   await page.goto('/settings');
   await expect(page.getByRole('button', {name:'Аналитика и расход', exact:true})).toHaveCount(0);
@@ -761,7 +762,7 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
     await expect(navigation).toBeVisible();
     for (const [label, asset] of [
       ['Обзор', 'grid.svg'], ['Подготовка аудио', 'activity.svg'],
-      ['Транскрибации', 'file-text.svg'], ['Настройки', 'settings.svg'],
+      ['Расшифровки', 'file-text.svg'], ['Настройки', 'settings.svg'],
     ]) {
       const icon = navigation.getByRole('button', {name: label, exact:true}).locator('[aria-hidden="true"]');
       if (viewport.width <= 900) {
@@ -807,7 +808,7 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
     await expect(page.getByRole('dialog',{name:'Запись 1',exact:true})).toBeVisible();
     await page.keyboard.press('Escape');
     if(await page.locator('.recent-jobs').getAttribute('open') !== null) await page.locator('.recent-jobs > summary').click();
-    await navigation.getByRole('button', {name: 'Транскрибации', exact: true}).click();
+    await navigation.getByRole('button', {name: 'Расшифровки', exact: true}).click();
     const firstSource = page.getByRole('region', {name: 'Источник задачи 1'});
     await expect(firstSource).toBeVisible();
     const sourceBounds = await firstSource.boundingBox();
@@ -840,6 +841,7 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
     await search.clear();
     await expect(page.locator('.recent-jobs article[data-job-id]')).toHaveCount(10);
     await expect(page.getByRole('button', {name: 'Предыдущая страница истории', exact: true})).toBeDisabled();
+    await page.getByText('Фильтры', {exact:true}).click();
     await page.getByLabel('Период создания').selectOption('7');
     await expect(page.locator('.recent-jobs article[data-job-id]')).toHaveCount(0);
     await page.getByLabel('Период создания').selectOption('30');
@@ -902,9 +904,9 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
       await page.reload();
       await expect(page.getByRole('tab', {name:tabName, exact:true})).toHaveAttribute('aria-selected', 'true');
       await navigation.getByRole('button', {name:'Обзор', exact:true}).click();
-      await navigation.getByRole('button', {name:'Транскрибации', exact:true}).click();
+      await navigation.getByRole('button', {name:'Расшифровки', exact:true}).click();
       await expect(page.getByRole('tab', {name:tabName, exact:true})).toHaveAttribute('aria-selected', 'true');
-      await page.getByRole('tab', {name:'Обычная транскрибация', exact:true}).click();
+      await page.getByRole('tab', {name:'Из записи', exact:true}).click();
       await page.goBack();
       await expect(page.getByRole('tab', {name:tabName, exact:true})).toHaveAttribute('aria-selected', 'true');
       await noHorizontalOverflow(page);
@@ -1203,7 +1205,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     expect(attempts).toHaveLength(1);
     await confirm.click();
     await expect(page.getByText(/История обновлена. Удалено из журнала: 1/)).toBeVisible();
-    await expect(page.locator('#history-results')).toBeFocused();
+    await expect(page.locator('#history-results-heading')).toBeFocused();
     const expected = {confirm_clear:true,job_ids:[history[0].id]};
     expect(attempts).toEqual([expected,expected]);
     expect(projectWideClears).toBe(0);
@@ -1441,7 +1443,7 @@ test('Narrow navigation keeps Russian labels and keyboard focus within the contr
   await page.goto('/');
   const navigation = page.getByRole('navigation', {name: 'Основная навигация'});
   const audio = navigation.getByRole('button', {name: 'Подготовка аудио'});
-  const transcriptions = navigation.getByRole('button', {name: 'Транскрибации'});
+  const transcriptions = navigation.getByRole('button', {name: 'Расшифровки'});
   for (const width of [320, 390]) {
     await page.setViewportSize({width, height: 740});
     const fits = await navigation.getByRole('button').evaluateAll(nodes => nodes.every(node =>
@@ -1582,6 +1584,31 @@ test('Live caption popup displays only its own channel and project', async ({pag
   await expect(popup.locator('.realtime-overlay-caption')).toHaveText('Тестовый текст');
   await expect(popup.getByText('Другой канал')).toHaveCount(0);
   await expect(popup.getByText('Другой проект')).toHaveCount(0);
+});
+
+test('primary controls remain in the first 390×600 view', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 600});
+  await fixtures(page);
+  await page.goto('/transcriptions');
+  const nav = page.getByRole('button', {name: 'Расшифровки', exact: true});
+  await expect(nav).toHaveAttribute('aria-current', 'page');
+  expect(await nav.evaluate(node => getComputedStyle(node, '::before').content)).toBe('none');
+  const source = page.getByRole('combobox', {name: 'Существующий файл для задачи 1'});
+  await expect(source).toBeInViewport({ratio: 1});
+  const destination = page.getByRole('button', {name: 'Выбрать папку результата для задачи 1'});
+  await expect(destination).toBeInViewport({ratio: 1});
+  await expect.poll(async () => {
+    const [folderBounds, footerBounds] = await Promise.all([destination.boundingBox(), page.locator('.batch-edit-footer').boundingBox()]);
+    return folderBounds !== null && footerBounds !== null && folderBounds.y + folderBounds.height <= footerBounds.y;
+  }).toBe(true);
+  await expect(page.getByRole('button', {name: /Проверить задачи/})).toBeInViewport({ratio: 1});
+  await noHorizontalOverflow(page);
+
+  await page.goto('/transcriptions?mode=live');
+  await expect(page.getByRole('button', {name: 'Захват', exact: true})).toBeInViewport({ratio: 1});
+  await expect(page.getByRole('button', {name: 'Провайдер и язык', exact: true})).toBeInViewport({ratio: 1});
+  await expect(page.getByRole('button', {name: 'Начать расшифровку', exact: true})).toBeInViewport({ratio: 1});
+  await noHorizontalOverflow(page);
 });
 
 test('Composer actions and validation remain reachable in a short mobile viewport', async ({page}) => {
@@ -1743,7 +1770,7 @@ test('Live source without audio releases video and returns to settings without a
   });
   await page.goto('/transcriptions');
   await page.getByRole('tab', {name: /В реальном времени|Вживую/}).click();
-  const start = page.getByRole('button', {name: 'Начать', exact: true});
+  const start = page.getByRole('button', {name: 'Начать расшифровку', exact: true});
   await expect(start).toBeEnabled();
   const capture = page.getByRole('button', {name: 'Захват', exact:true});
   await capture.click();
@@ -1831,7 +1858,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 768, height: 1024}, {
     await recognitionPicker.getByRole('button', {name:'ElevenLabs · Английский'}).click();
     await recognitionPicker.getByRole('button', {name:'Готово'}).click();
     await expect(recognition).toContainText('ElevenLabs · Английский');
-    const start = page.getByRole('button', {name: 'Начать', exact: true});
+    const start = page.getByRole('button', {name: 'Начать расшифровку', exact: true});
     const stop = page.getByRole('button', {name: 'Остановить', exact: true});
     const liveText = page.getByRole('heading', {name: 'Текст в реальном времени'});
     await start.click();

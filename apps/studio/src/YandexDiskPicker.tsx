@@ -248,8 +248,8 @@ export function YandexDiskPicker({ mode, csrf, onCsrf, onFinish }: Props) {
     </nav>
     {returnQuery && <button type="button" className="secondary" onClick={returnToSearch}>К результатам поиска</button>}
     <div className="yandex-disk-picker-toolbar">
-      <label>Поиск в текущей папке<input ref={searchInput} type="search" value={search} disabled={pending} onChange={(event) => { setSearch(event.target.value); setReturnQuery(""); }} aria-describedby={`${titleId}-search-hint`} /></label>
-      <label>Сортировка<select value={sort} disabled={pending} onChange={(event) => setSort(event.target.value)}>
+      <label><span className="visually-hidden">Поиск в текущей папке</span><input ref={searchInput} type="search" placeholder="Поиск в текущей папке" value={search} disabled={pending} onChange={(event) => { setSearch(event.target.value); setReturnQuery(""); }} aria-describedby={`${titleId}-search-hint`} /></label>
+      <label className="cloud-picker-sort">Сортировка<select value={sort} disabled={pending} onChange={(event) => setSort(event.target.value)}>
         <option value="name">По имени А–Я</option><option value="-name">По имени Я–А</option>
         <option value="-modified">Сначала недавно изменённые</option><option value="modified">Сначала давно изменённые</option></select></label>
       <small id={`${titleId}-search-hint`} className="muted">Поиск среди загруженных элементов текущей папки.</small>

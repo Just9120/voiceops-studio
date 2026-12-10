@@ -1086,7 +1086,7 @@ function GoogleDrivePickerDialog({
                 Найти
               </button>
               {searchTerm && (
-                <button type="button" className="secondary" onClick={clearSearch} disabled={loading || searchLoading}>
+                <button type="button" className="secondary cloud-picker-reset" onClick={clearSearch} disabled={loading || searchLoading}>
                   Сбросить
                 </button>
               )}
@@ -1096,7 +1096,7 @@ function GoogleDrivePickerDialog({
             </small>
           </form>
 
-          <label className="google-drive-picker-sort">Сортировка папок и файлов
+          <label className="google-drive-picker-sort cloud-picker-sort">Сортировка папок и файлов
             <select value={sort} disabled={!current || !initialized} onChange={(event) => void changeSort(event.target.value as DriveSort)}>
               <option value="name_natural">По имени: А → Я</option>
               <option value="name_natural desc">По имени: Я → А</option>

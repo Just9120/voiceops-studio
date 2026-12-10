@@ -16,7 +16,7 @@ describe("PlatformSidebar", () => {
       screen.getByRole("button", { name: "Подготовка аудио" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Транскрибации" }),
+      screen.getByRole("button", { name: "Расшифровки" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Настройки" }),
@@ -26,7 +26,7 @@ describe("PlatformSidebar", () => {
   it("marks only the current page as active", () => {
     render(<PlatformSidebar page="projects" onNavigate={vi.fn()} />);
 
-    const current = screen.getByRole("button", { name: "Транскрибации" });
+    const current = screen.getByRole("button", { name: "Расшифровки" });
     expect(current).toHaveClass("active");
     expect(current).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Обзор" })).not.toHaveClass(

@@ -3,6 +3,7 @@ import { ApiError, api, mutateWithCsrfRetry } from "./apiClient";
 import { ActionMenu } from "./ActionMenu";
 import { SelectionField } from "./SelectionField";
 import { useFormDraft } from "./formDrafts";
+import { runBoundedRequest } from "./jobMutationRequest";
 import { AudioResultDownload } from "./AudioResultDownload";
 import { AudioWaveform } from "./AudioWaveform";
 import { WorkProgressDetail, type WorkProgress } from "./WorkProgress";
@@ -244,6 +245,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const [selected, setSelected] = useState<string[]>([]);
   const [sourceMode, setSourceMode] = useState<SourceMode>("drive");
   const [choosingSources, setChoosingSources] = useState(false);
+  const [sourceConnections, setSourceConnections] = useState({ google: "", yandex: "" });
   const [deviceSourcesOpen, setDeviceSourcesOpen] = useState(false);
   const [audioRetentionDays, setAudioRetentionDays] = useState(7);
   const [processingPath, setProcessingPath] = useState<ProcessingPath>("studio");
@@ -306,11 +308,12 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const minimumInput = useRef<HTMLInputElement>(null);
   const keepInput = useRef<HTMLInputElement>(null);
   const inputSection = useRef<HTMLElement>(null);
+  const savedSources = useRef<HTMLDetailsElement>(null);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const openSourcesButton = useRef<HTMLButtonElement>(null);
   const deviceSourceHeading = useRef<HTMLLegendElement>(null);
   const resultsSection = useRef<HTMLElement>(null);
-  const nextStepFocus = useRef<"heading" | "open-sources" | "results" | "job-result" | null>(null);
+  const nextStepFocus = useRef<"heading" | "open-sources" | "saved-sources" | "results" | "job-result" | null>(null);
   const errorAlert = useRef<HTMLDivElement>(null);
   const focusOperationError = useRef(false);
   const [draftRestored, setDraftRestored] = useState(false);
@@ -348,12 +351,17 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
     errorAlert.current?.focus();
     errorAlert.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
-  const selectingInput = choosingSources || sourceMode === "direct-drive";
+  const directDrive = sourceMode === "direct-drive";
+  const selectingInput = choosingSources || directDrive;
   useLayoutEffect(() => {
     const target = nextStepFocus.current;
     nextStepFocus.current = null;
     if (target === "heading") stepHeading.current?.focus();
     if (target === "open-sources") openSourcesButton.current?.focus();
+    if (target === "saved-sources" && savedSources.current) {
+      savedSources.current.open = true;
+      savedSources.current.querySelector("summary")?.focus();
+    }
     if (target === "results") resultsSection.current?.focus();
     if (target === "job-result") {
       const card = document.getElementById("audio-preparation-result-" + resultToFocus.current);
@@ -365,15 +373,43 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
       else document.getElementById("audio-preparation-history-toggle")?.focus();
       historyFocus.current = null;
     }
-  }, [selectingInput, jobView]);
+  }, [selectingInput, directDrive, jobView]);
 
   useLayoutEffect(() => {
     if (deviceSourcesOpen) deviceSourceHeading.current?.focus();
   }, [deviceSourcesOpen]);
 
+  useEffect(() => {
+    if (!active || !choosingSources) return;
+    let current = true;
+    async function readConnection(path: string) {
+      try {
+        const result = await runBoundedRequest((signal) => api<{
+          connected?: boolean;
+          configured?: boolean;
+          reconnect_required?: boolean;
+        }>(path, { signal }));
+        if (result.status !== "completed") return "Статус подключения недоступен";
+        if (result.value?.reconnect_required) return "Нужно переподключить диск";
+        if (result.value?.configured === false) return "Подключение недоступно";
+        if (result.value?.connected === true) return "Диск подключён";
+        if (result.value?.connected === false) return "Диск не подключён";
+      } catch {
+        // The picker reports connection errors independently when opened.
+      }
+      return "Статус подключения недоступен";
+    }
+    void Promise.all([readConnection("/google/connection"), readConnection("/yandex/connection")])
+      .then(([google, yandex]) => {
+        if (current) setSourceConnections({ google, yandex });
+      });
+    return () => { current = false; };
+  }, [active, choosingSources]);
+
   function openSourceStep() {
     nextStepFocus.current = "heading";
     setDeviceSourcesOpen(false);
+    setSourceConnections({ google: "", yandex: "" });
     setChoosingSources(true);
   }
 
@@ -387,6 +423,13 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
     setChoosingSources(false);
     setDeviceSourcesOpen(false);
     if (sourceMode === "direct-drive") setSourceMode("drive");
+  }
+
+  function openUnprocessedDriveUpload() {
+    nextStepFocus.current = "heading";
+    setChoosingSources(false);
+    setDeviceSourcesOpen(false);
+    selectSourceMode("direct-drive");
   }
 
   const chooseDifferentSource = () => {
@@ -1202,7 +1245,6 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const displayedJobs = readyJob ? [readyJob] : workJobs;
   const showFocusedJob = Boolean(progressJob || recoveryJob);
   const progressHasDetails = progressJob && ["completed", "failed", "preview_ready"].includes(progressJob.status);
-  const directDrive = sourceMode === "direct-drive";
   const operationError = error && <div role="alert" tabIndex={-1} ref={errorAlert}><p className="error">{error}</p>{errorState.googleRecovery && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("studio:navigate-settings", { detail: { section: "connections" } }))}>Открыть настройки Google Drive</button>}</div>;
   return (
     <>
@@ -1251,7 +1293,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
         hidden={showFocusedJob} data-audio-stage={readyJob ? "ready" : selectingInput ? "sources" : "setup"}>
       <header className="workspace-heading">
         <h1 className="page-title" ref={showFocusedJob ? null : stepHeading} tabIndex={-1}>
-          {readyJob ? "Аудио готово" : directDrive ? "В Google Drive без обработки" : choosingSources ? "Выбрать источники" : "Подготовка аудио"}
+          {readyJob ? "Аудио готово" : directDrive ? "В Google Drive без обработки" : choosingSources ? "Добавить файлы" : "Подготовка аудио"}
         </h1>
         <p>
           {readyJob ? "Сохраните файл или используйте его для транскрибации."
@@ -1267,12 +1309,24 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
         : <p className="notice">Подготавливаем рабочую область…</p>)}
       {choosingSources && !directDrive && (
         <section className="card audio-preparation-card" aria-labelledby="audio-input-methods">
-          <h2 id="audio-input-methods">Откуда добавить</h2>
-          <div className="audio-source-options" role="group" aria-label="Откуда добавить файлы">
+          <h2 id="audio-input-methods" className="visually-hidden">Откуда добавить</h2>
+          <div className="audio-source-options audio-source-methods" role="group" aria-label="Откуда добавить файлы">
             <button type="button" disabled={busy} aria-expanded={deviceSourcesOpen}
-              aria-controls="audio-device-sources" onClick={openDeviceSource}>С устройства</button>
-            <button type="button" disabled={busy || !project} onClick={() => void addFromDrive()}>Из Google Drive</button>
-            <button type="button" disabled={busy || !project} onClick={() => void addFromYandex()}>Из Яндекс Диска</button>
+              aria-controls="audio-device-sources" aria-labelledby="audio-method-device" aria-describedby="audio-method-device-caption"
+              onClick={openDeviceSource}>
+              <strong id="audio-method-device">С устройства</strong>
+              <small id="audio-method-device-caption">Выберите файлы на этом устройстве.</small>
+            </button>
+            <button type="button" disabled={busy || !project} aria-labelledby="audio-method-drive" aria-describedby="audio-method-drive-caption"
+              onClick={() => void addFromDrive()}>
+              <strong id="audio-method-drive">Из Google Drive</strong>
+              <small id="audio-method-drive-caption">{sourceConnections.google || "Проверяем подключение…"}</small>
+            </button>
+            <button type="button" disabled={busy || !project} aria-labelledby="audio-method-yandex" aria-describedby="audio-method-yandex-caption"
+              onClick={() => void addFromYandex()}>
+              <strong id="audio-method-yandex">Из Яндекс Диска</strong>
+              <small id="audio-method-yandex-caption">{sourceConnections.yandex || "Проверяем подключение…"}</small>
+            </button>
           </div>
           <div id="audio-device-sources" hidden={!deviceSourcesOpen}>
             {deviceSourcesOpen && <fieldset className="audio-source-mode-panel">
@@ -1309,11 +1363,20 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
               </>}
             </fieldset>}
           </div>
+          <div className="audio-source-alternatives">
+            <button type="button" className="secondary" disabled={busy} onClick={() => {
+              returnToPreparation();
+              nextStepFocus.current = "saved-sources";
+            }}>Выбрать из сохранённых файлов Studio</button>
+            <button type="button" className="secondary" disabled={busy} onClick={openUnprocessedDriveUpload}>
+              В Google Drive без обработки
+            </button>
+          </div>
         </section>
       )}
       <section className="card audio-preparation-card audio-input-card" hidden={selectingInput || !!readyJob} ref={inputSection} tabIndex={-1}>
         <h2>Исходники</h2>
-        <><details className="audio-saved-sources">
+        <><details className="audio-saved-sources" ref={savedSources}>
           <summary>Выбрать из сохранённых файлов Studio</summary>
           <div className="audio-source-grid">
             {usable.length === 0 && <p className="notice">Сохранённых файлов пока нет. Добавьте их с устройства или Google Drive.</p>}
@@ -1359,10 +1422,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
           <button type="button" ref={openSourcesButton} onClick={openSourceStep} disabled={busy}>
             Добавить файлы
           </button>
-          <button type="button" disabled={busy} onClick={() => {
-            nextStepFocus.current = "heading";
-            selectSourceMode("direct-drive");
-          }}>
+          <button type="button" disabled={busy} onClick={openUnprocessedDriveUpload}>
             В Google Drive без обработки
           </button>
         </div>

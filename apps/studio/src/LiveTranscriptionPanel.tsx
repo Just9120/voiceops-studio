@@ -1373,20 +1373,6 @@ export function LiveTranscriptionPanel({
       aria-label="Расшифровка в реальном времени"
     >
       <div className="live-workspace-content" hidden={focusedLiveView || running}>
-      <header className="live-intro">
-        <div>
-          <h2>Расшифровка в реальном времени</h2>
-          <p>
-            Распознаёт микрофон, звук выбранной вкладки или экрана либо оба
-            источника одновременно. Незавершённый текст можно восстановить
-            до ручной очистки; звук не сохраняется.
-          </p>
-        </div>
-        {!running && <span className={`live-status live-status-${status === "ready" && startDisabled ? "not-ready" : status}`} role="status">
-          {status === "ready" && startDisabled ? startReadinessLabel : statusText}
-        </span>}
-      </header>
-
       {recoveryState === "loading" && (
         <p className="muted" role="status">
           Проверяем незавершённые Live-черновики…
@@ -1449,7 +1435,7 @@ export function LiveTranscriptionPanel({
       <div className="live-settings-workspace">
         <div className="live-config-grid">
         <section className="live-config-card">
-          <h3>Источники звука</h3>
+          <h3>Источник и распознавание</h3>
           <SelectionField label="Захват" value={captureMode} disabled={running || preparingStart}
             options={[
               { value: "microphone", label: "Микрофон", disabled: !microphoneSupported },
@@ -1460,6 +1446,27 @@ export function LiveTranscriptionPanel({
               { value: "", label: "Без источника" },
             ]}
             onChange={setCaptureMode} />
+          <SelectionField label="Провайдер и язык" title="Распознавание" value={provider + ":" + language}
+            disabled={running || preparingStart}
+            options={([
+              ["elevenlabs", "ElevenLabs"], ["yandex", "Yandex SpeechKit"],
+            ] as const).flatMap(([kind, name]) => {
+              const disabled = providerCatalogState === "ready"
+                && providerCatalog.find((candidate) => candidate.provider === kind)?.byok_enabled !== true;
+              return [
+                { value: kind + ":ru", label: name + " · Русский", disabled },
+                { value: kind + ":en", label: name + " · Английский", disabled },
+                { value: kind + ":detect", label: name + " · Определить автоматически", disabled },
+              ];
+            })}
+            onChange={(value) => {
+              const [nextProvider, nextLanguage] = value.split(":") as [typeof provider, TranscriptionLanguageMode];
+              setProvider(nextProvider);
+              setLanguage(nextLanguage);
+            }} />
+          {!running && <span className={`live-status live-status-${status === "ready" && startDisabled ? "not-ready" : status}`} role="status">
+            {status === "ready" && startDisabled ? startReadinessLabel : statusText}
+          </span>}
           {displayAudioSupported && displayAudio && <p className="muted">В диалоге браузера выберите источник и включите передачу звука.</p>}
           {!displayAudioSupported && <p className="muted">Этот браузер не поддерживает захват звука вкладки или экрана.</p>}
           {!microphoneSupported && <p className="muted">Этот браузер не поддерживает захват микрофона.</p>}
@@ -1496,25 +1503,7 @@ export function LiveTranscriptionPanel({
             undefined
           }
         >
-          <h3>Распознавание</h3>
-          <SelectionField label="Провайдер и язык" title="Распознавание" value={provider + ":" + language}
-            disabled={running || preparingStart}
-            options={([
-              ["elevenlabs", "ElevenLabs"], ["yandex", "Yandex SpeechKit"],
-            ] as const).flatMap(([kind, name]) => {
-              const disabled = providerCatalogState === "ready"
-                && providerCatalog.find((candidate) => candidate.provider === kind)?.byok_enabled !== true;
-              return [
-                { value: kind + ":ru", label: name + " · Русский", disabled },
-                { value: kind + ":en", label: name + " · Английский", disabled },
-                { value: kind + ":detect", label: name + " · Определить автоматически", disabled },
-              ];
-            })}
-            onChange={(value) => {
-              const [nextProvider, nextLanguage] = value.split(":") as [typeof provider, TranscriptionLanguageMode];
-              setProvider(nextProvider);
-              setLanguage(nextLanguage);
-            }} />
+          <h3>Профиль распознавания</h3>
           {providerCatalogState === "error" && (
             <p className="muted" role="status">
               Не удалось обновить доступность провайдеров. Studio проверит её
@@ -1861,6 +1850,7 @@ export function LiveTranscriptionPanel({
       <div className="live-workspace-content" hidden={focusedLiveView}>
       <details className="live-boundaries technical-details">
         <summary>Технические ограничения и восстановление</summary>
+        <p>Незавершённый текст можно восстановить до ручной очистки; звук не сохраняется.</p>
         <ul>
           <li>
             При временном разрыве связи Studio автоматически пытается
@@ -1888,7 +1878,7 @@ export function LiveTranscriptionPanel({
           ? <button type="button" onClick={openCaptionWindow}>Открыть окно субтитров</button>
           : onOpenBatch && <button type="button" onClick={onOpenBatch}>К расшифровке</button>}
         <button className="primary" type="button" hidden={running} disabled={startDisabled} ref={startButtonRef} onClick={() => void start()}>
-          Начать
+          Начать расшифровку
         </button>
         <button className="danger" ref={stopButtonRef} type="button" hidden={!running} disabled={!running || clearPending} onClick={stop}>
           Остановить

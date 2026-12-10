@@ -157,7 +157,7 @@ describe("AudioPreparationPage", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Проверить исходник: Старая запись" }));
     await userEvent.click(screen.getByRole("button", { name: "Выбрать источник" }));
-    expect(screen.getByRole("heading", { name: "Выбрать источники" })).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Добавить файлы" })).toHaveFocus();
     expect(fetchMock.mock.calls.filter(([input, init]) => !String(input).endsWith("/workspace") && init?.method === "POST")).toEqual([]);
   });
 
@@ -467,7 +467,7 @@ describe("AudioPreparationPage", () => {
       await userEvent.click(choose);
       expect(await screen.findByText(/Studio не подтвердила добавление/)).toBeInTheDocument();
       expect(choose).toBeEnabled();
-      expect(screen.getByRole("heading", { name: "Выбрать источники" })).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Добавить файлы" })).toBeVisible();
       await userEvent.click(screen.getByRole("button", { name: "К подготовке" }));
       expect(screen.getByRole("button", { name: "Формат результата" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Проверить файлы и рассчитать" })).toBeDisabled();

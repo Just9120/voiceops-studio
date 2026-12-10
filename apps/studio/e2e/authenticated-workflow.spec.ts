@@ -46,7 +46,7 @@ async function openResultTranscriptions(
   navigation: ReturnType<Page['getByRole']>,
 ) {
   await navigation
-    .getByRole('button', { name: 'Транскрибации', exact: true })
+    .getByRole('button', { name: 'Расшифровки', exact: true })
     .click();
   await expect(page).toHaveURL(/\/transcriptions$/);
   await expect(
@@ -677,7 +677,7 @@ test('Live captures browser audio, exports text and restores its encrypted draft
     'Browser E2E microphone',
   );
 
-  await live.getByRole('button', { name: 'Начать' }).click();
+  await live.getByRole('button', { name: 'Начать расшифровку' }).click();
   await expect(live.getByText('Распознаём речь')).toBeVisible();
   await expect(live.getByText('Звук вкладки · 80%')).toBeVisible();
   await expect(live.getByText('Микрофон · 8%')).toBeVisible();
@@ -690,7 +690,7 @@ test('Live captures browser audio, exports text and restores its encrypted draft
   await navigation.getByRole('button', { name: 'Обзор', exact: true }).click();
   await expect(live).toBeHidden();
   await navigation
-    .getByRole('button', { name: 'Транскрибации', exact: true })
+    .getByRole('button', { name: 'Расшифровки', exact: true })
     .click();
   await expect(live).toBeVisible();
   await expect(live.getByText('Остановлено')).toBeVisible();
@@ -698,7 +698,7 @@ test('Live captures browser audio, exports text and restores its encrypted draft
     live.getByText('подтверждённый текст', { exact: true }),
   ).toBeVisible();
 
-  await page.getByRole('tab', { name: 'Обычная транскрибация' }).click();
+  await page.getByRole('tab', { name: 'Из записи' }).click();
   await expect(live).toBeHidden();
   await page.getByRole('tab', { name: /В реальном времени|Вживую/ }).click();
   await expect(
@@ -814,7 +814,7 @@ test('transcript maintenance stays fail-closed without Google authority', async 
   });
 
   await navigation
-    .getByRole('button', { name: 'Транскрибации', exact: true })
+    .getByRole('button', { name: 'Расшифровки', exact: true })
     .click();
   await expect(page).toHaveURL(/\/transcriptions$/);
   await page

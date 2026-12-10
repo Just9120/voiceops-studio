@@ -1869,10 +1869,10 @@ function PreparationPanel({
       returnHistoryFocusRef.current = false;
       const trigger = historyConfirmation ? historySelectionTriggerRef.current : historyClearTriggerRef.current;
       if (trigger && !trigger.disabled) trigger.focus();
-      else historySummaryRef.current?.focus();
+      else (historyOnly ? historyResultsHeading : historySummaryRef).current?.focus();
       setHistoryConfirmation(null);
     }
-  }, [historyClearOpen, historyConfirmation, historyNeedsReauth]);
+  }, [historyClearOpen, historyConfirmation, historyNeedsReauth, historyOnly]);
   const [historyClearPending, setHistoryClearPending] = useState(false);
   const [historyClearMessage, setHistoryClearMessage] = useState("");
   const [historyQuery, setHistoryQuery] = useState("");
@@ -4797,9 +4797,9 @@ function PreparationPanel({
     setHistoryPage(page);
     setHistorySelection(new Set());
     requestAnimationFrame(() => {
-      const summary = historySummaryRef.current;
-      summary?.focus({ preventScroll: true });
-      summary?.scrollIntoView?.({ block: "start" });
+      const resultsStart = (historyOnly ? historyResultsHeading : historySummaryRef).current;
+      resultsStart?.focus({ preventScroll: true });
+      resultsStart?.scrollIntoView?.({ block: "start" });
     });
   }
   useEffect(() => {
@@ -5223,8 +5223,6 @@ function PreparationPanel({
           </button>
         </div>
       )}
-      {!historyOnly && <ObsImportDrafts projectId={project.id} selectedIds={rows.map((row) => row.source_id)}
-        onAdd={addObsDraft} />}
       </div>
       <form
         className="job-creator composer"
@@ -5234,49 +5232,11 @@ function PreparationPanel({
       >
         <div className="batch-composer-editable" hidden={reviewingBatch}>
         <div className="composer-header">
-          <div>
-            <h2 ref={batchEditorHeading} tabIndex={-1}>Подготовка задач</h2>
-            <p className="muted">
-              Одна задача создаёт одну транскрибацию: один файл
-              или фрагмент → один документ в выбранной папке.
-            </p>
-          </div>
-          <div className="composer-add-row">
-            <button type="button" className="secondary" onClick={addRow}>
-              Добавить задачу
-            </button>
-            <span
-              className="composer-add-row-status"
-              role="status"
-              aria-live="polite"
-              aria-label="Результат добавления задачи"
-            >
-              {rowAdditionStatus}
-            </span>
-            {removedRow && <button type="button" disabled={rows.length >= 50} onClick={undoComposerRemoval}>Отменить удаление задачи</button>}
-          </div>
+          <h2 ref={batchEditorHeading} tabIndex={-1}>Подготовка задач</h2>
         </div>
         {composerRestored && <p role="status" className="notice">Черновик задач восстановлен. Перед запуском проверьте доступность файлов и папок; повторная транскрибация требует нового подтверждения.</p>}
         <fieldset className="composer-rows">
           <legend id="composer-source-results" tabIndex={-1}>Задачи подготовки</legend>
-          {!sources.loaded && (
-            <button type="button" onClick={() => onLoadSources(project.id)}>
-              Загрузить сохранённые файлы Studio
-            </button>
-          )}
-          {sources.loaded && <CollectionPagination key={project.id} count={sources.items.length}
-            hasMore={Boolean(sources.nextCursor)} loading={sources.loadingMore}
-            targetId="composer-source-results" failure={sources.nextCursor ? sources.error : undefined}
-            label="Показать ещё сохранённые файлы" loadingLabel="Загружаем файлы…"
-            onLoad={() => { if (sources.nextCursor) onLoadMoreSources(project.id, sources.nextCursor); }} />}
-          {sources.loaded && usableSources.length === 0 && (
-            <section className="empty-state">
-              <p>
-                Сначала добавьте хотя бы один готовый файл в задачу
-                подготовки.
-              </p>
-            </section>
-          )}
           <ol>
             {rows.map((row, index) => {
               const selectedSource = sourceById(row.source_id);
@@ -5333,11 +5293,8 @@ function PreparationPanel({
                       </div>
                     )}
                   </div>
-                  <div className="composer-row-grid">
-                    <section
-                      className="row-source-cell"
-                      aria-label={`Источник задачи ${index + 1}`}
-                    >
+                  <section className="composer-row-grid" aria-label={`Источник задачи ${index + 1}`}>
+                    <div className="row-source-cell">
                       <label>
                         Источник
                         <select
@@ -5367,120 +5324,6 @@ function PreparationPanel({
                           ))}
                         </select>
                       </label>
-                      <div className="row-source-actions">
-                        <button
-                          type="button"
-                          className="secondary"
-                          aria-label="Выбрать файлы Google Drive"
-                          disabled={!driveFileSourcePickerEnabled || pickerBusy}
-                          onClick={() => void chooseRowDriveSources(row.id)}
-                        >
-                          Из Google Drive
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary"
-                          aria-label={`Выбрать папку-источник Google Drive для задачи ${index + 1}`}
-                          disabled={
-                            !driveSourcePickerEnabled ||
-                            pickerBusy ||
-                            driveFolderApplyPending
-                          }
-                          onClick={() => void chooseRowDriveFolder(row.id)}
-                        >
-                          Папка Google Drive
-                        </button>
-                        <button type="button" className="secondary" disabled={pickerBusy} onClick={() => void chooseYandex(row.id, "sources")}>Из Яндекс Диска</button>
-                        <button type="button" className="secondary" disabled={pickerBusy} onClick={() => void chooseYandex(row.id, "source-folder")}>Папка Яндекс Диска</button>
-                        <span className="file-picker-control">
-                          <label
-                            className={`button-like secondary${
-                              sourceUploadPolicy?.local_upload_enabled &&
-                              !localUploadIsBusy(row.id)
-                                ? ""
-                                : " disabled"
-                            }`}
-                            htmlFor={`local-source-upload-${row.id}`}
-                            aria-disabled={
-                              !sourceUploadPolicy?.local_upload_enabled ||
-                              localUploadIsBusy(row.id)
-                            }
-                          >
-                            <span aria-hidden="true">С устройства</span>
-                            <span className="visually-hidden">
-                              Выбрать файлы с устройства для задачи {index + 1}
-                            </span>
-                          </label>
-                          <input
-                            id={`local-source-upload-${row.id}`}
-                            className="visually-hidden"
-                            aria-label={`Выбрать файлы с устройства для задачи ${index + 1}`}
-                            type="file"
-                            multiple
-                            accept={
-                              sourceUploadPolicy?.local_upload_enabled
-                                ? sourceUploadAccept(sourceUploadPolicy)
-                                : undefined
-                            }
-                            disabled={
-                              !sourceUploadPolicy?.local_upload_enabled ||
-                              localUploadIsBusy(row.id)
-                            }
-                            aria-busy={localUploadIsBusy(row.id)}
-                            onChange={(event) => {
-                              const files = Array.from(
-                                event.target.files ?? [],
-                              );
-                              event.target.value = "";
-                              void uploadRowLocalSources(row.id, files);
-                            }}
-                          />
-                        </span>
-                        <span className="file-picker-control">
-                          <label
-                            className={`button-like secondary${
-                              sourceUploadPolicy?.local_upload_enabled &&
-                              !localUploadIsBusy(row.id)
-                                ? ""
-                                : " disabled"
-                            }`}
-                            htmlFor={`local-source-folder-${row.id}`}
-                            aria-disabled={
-                              !sourceUploadPolicy?.local_upload_enabled ||
-                              localUploadIsBusy(row.id)
-                            }
-                          >
-                            <span aria-hidden="true">Папка с устройства</span>
-                            <span className="visually-hidden">
-                              Выбрать папку с устройства для задачи {index + 1}
-                            </span>
-                          </label>
-                          <input
-                            ref={(element) => {
-                              element?.setAttribute("webkitdirectory", "");
-                              element?.setAttribute("directory", "");
-                            }}
-                            id={`local-source-folder-${row.id}`}
-                            className="visually-hidden"
-                            aria-label={`Выбрать папку с устройства для задачи ${index + 1}`}
-                            type="file"
-                            multiple
-                            accept={
-                              sourceUploadPolicy?.local_upload_enabled
-                                ? sourceUploadAccept(sourceUploadPolicy)
-                                : undefined
-                            }
-                            disabled={
-                              !sourceUploadPolicy?.local_upload_enabled ||
-                              localUploadIsBusy(row.id)
-                            }
-                            aria-busy={localUploadIsBusy(row.id)}
-                            onChange={(event) =>
-                              previewRowLocalFolder(row.id, event)
-                            }
-                          />
-                        </span>
-                      </div>
                       {googlePickerGuidance && (
                         <p className="notice">{googlePickerGuidance}</p>
                       )}
@@ -5549,7 +5392,7 @@ function PreparationPanel({
                       {rowIntakeErrors[row.id] && (
                         <p className="error">{rowIntakeErrors[row.id]}</p>
                       )}
-                    </section>
+                    </div>
                     <div className="folder-cell">
                       <span className="field-label">
                         {row.segmentation_enabled
@@ -5605,7 +5448,121 @@ function PreparationPanel({
                         `Избранные папки задачи ${index + 1}`,
                       )}
                     </div>
+                  <div className="row-source-actions">
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-label="Выбрать файлы Google Drive"
+                      disabled={!driveFileSourcePickerEnabled || pickerBusy}
+                      onClick={() => void chooseRowDriveSources(row.id)}
+                    >
+                      Из Google Drive
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-label={`Выбрать папку-источник Google Drive для задачи ${index + 1}`}
+                      disabled={
+                        !driveSourcePickerEnabled ||
+                        pickerBusy ||
+                        driveFolderApplyPending
+                      }
+                      onClick={() => void chooseRowDriveFolder(row.id)}
+                    >
+                      Папка Google Drive
+                    </button>
+                    <button type="button" className="secondary" disabled={pickerBusy} onClick={() => void chooseYandex(row.id, "sources")}>Из Яндекс Диска</button>
+                    <button type="button" className="secondary" disabled={pickerBusy} onClick={() => void chooseYandex(row.id, "source-folder")}>Папка Яндекс Диска</button>
+                    <span className="file-picker-control">
+                      <label
+                        className={`button-like secondary${
+                          sourceUploadPolicy?.local_upload_enabled &&
+                          !localUploadIsBusy(row.id)
+                            ? ""
+                            : " disabled"
+                        }`}
+                        htmlFor={`local-source-upload-${row.id}`}
+                        aria-disabled={
+                          !sourceUploadPolicy?.local_upload_enabled ||
+                          localUploadIsBusy(row.id)
+                        }
+                      >
+                        <span aria-hidden="true">С устройства</span>
+                        <span className="visually-hidden">
+                          Выбрать файлы с устройства для задачи {index + 1}
+                        </span>
+                      </label>
+                      <input
+                        id={`local-source-upload-${row.id}`}
+                        className="visually-hidden"
+                        aria-label={`Выбрать файлы с устройства для задачи ${index + 1}`}
+                        type="file"
+                        multiple
+                        accept={
+                          sourceUploadPolicy?.local_upload_enabled
+                            ? sourceUploadAccept(sourceUploadPolicy)
+                            : undefined
+                        }
+                        disabled={
+                          !sourceUploadPolicy?.local_upload_enabled ||
+                          localUploadIsBusy(row.id)
+                        }
+                        aria-busy={localUploadIsBusy(row.id)}
+                        onChange={(event) => {
+                          const files = Array.from(
+                            event.target.files ?? [],
+                          );
+                          event.target.value = "";
+                          void uploadRowLocalSources(row.id, files);
+                        }}
+                      />
+                    </span>
+                    <span className="file-picker-control">
+                      <label
+                        className={`button-like secondary${
+                          sourceUploadPolicy?.local_upload_enabled &&
+                          !localUploadIsBusy(row.id)
+                            ? ""
+                            : " disabled"
+                        }`}
+                        htmlFor={`local-source-folder-${row.id}`}
+                        aria-disabled={
+                          !sourceUploadPolicy?.local_upload_enabled ||
+                          localUploadIsBusy(row.id)
+                        }
+                      >
+                        <span aria-hidden="true">Папка с устройства</span>
+                        <span className="visually-hidden">
+                          Выбрать папку с устройства для задачи {index + 1}
+                        </span>
+                      </label>
+                      <input
+                        ref={(element) => {
+                          element?.setAttribute("webkitdirectory", "");
+                          element?.setAttribute("directory", "");
+                        }}
+                        id={`local-source-folder-${row.id}`}
+                        className="visually-hidden"
+                        aria-label={`Выбрать папку с устройства для задачи ${index + 1}`}
+                        type="file"
+                        multiple
+                        accept={
+                          sourceUploadPolicy?.local_upload_enabled
+                            ? sourceUploadAccept(sourceUploadPolicy)
+                            : undefined
+                        }
+                        disabled={
+                          !sourceUploadPolicy?.local_upload_enabled ||
+                          localUploadIsBusy(row.id)
+                        }
+                        aria-busy={localUploadIsBusy(row.id)}
+                        onChange={(event) =>
+                          previewRowLocalFolder(row.id, event)
+                        }
+                      />
+                    </span>
                   </div>
+                  </section>
                   {!row.segmentation_enabled && (
                     <label className="composer-document-title">
                       Название документа
@@ -5848,6 +5805,36 @@ function PreparationPanel({
               );
             })}
           </ol>
+          {!sources.loaded && (
+            <button type="button" onClick={() => onLoadSources(project.id)}>
+              Загрузить сохранённые файлы Studio
+            </button>
+          )}
+          {sources.loaded && <CollectionPagination key={project.id} count={sources.items.length}
+            hasMore={Boolean(sources.nextCursor)} loading={sources.loadingMore}
+            targetId="composer-source-results" failure={sources.nextCursor ? sources.error : undefined}
+            label="Показать ещё сохранённые файлы" loadingLabel="Загружаем файлы…"
+            onLoad={() => { if (sources.nextCursor) onLoadMoreSources(project.id, sources.nextCursor); }} />}
+          {sources.loaded && usableSources.length === 0 && (
+            <p className="muted">Сначала добавьте хотя бы один готовый файл в задачу подготовки.</p>
+          )}
+          <div className="composer-alternatives">
+            <div className="composer-add-row">
+              <button type="button" className="secondary" onClick={addRow}>
+                Добавить задачу
+              </button>
+              <span
+                className="composer-add-row-status"
+                role="status"
+                aria-live="polite"
+                aria-label="Результат добавления задачи"
+              >
+                {rowAdditionStatus}
+              </span>
+              {removedRow && <button type="button" disabled={rows.length >= 50} onClick={undoComposerRemoval}>Отменить удаление задачи</button>}
+            </div>
+            <ObsImportDrafts projectId={project.id} selectedIds={rows.map((row) => row.source_id)} onAdd={addObsDraft} />
+          </div>
         </fieldset>
         <div className="provider-card composer-recognition" role="group" aria-labelledby="composer-recognition-title">
           <h3 id="composer-recognition-title">Распознавание</h3>
@@ -6352,15 +6339,15 @@ function PreparationPanel({
             )}
           </section>
         )}
-        <div className={reviewingBatch ? "composer-footer batch-review-footer" : "composer-footer"}>
+        <div className={reviewingBatch ? "composer-footer batch-review-footer" : "composer-footer batch-edit-footer"}>
           {reviewingBatch
             ? <button type="button" className="secondary batch-change-plan" disabled={submitting} onClick={changeBatchPlan}>Изменить план</button>
             : <a href="#current-transcriptions" className="button-like secondary" onClick={() => onCurrentTasksExpanded(true)}>Текущие задания</a>}
-          <div>
+          <div className="batch-footer-summary">
             {!reviewingBatch && <b>Задач: {rows.length}</b>}
             <span>Будет создано транскрибаций: {activePreflight?.summary.process_count ?? plannedJobCount}</span>
             {!reviewingBatch && <span>Готово: {completeRowCount} из {rows.length}</span>}
-            {submitBlocker && <span>{submitBlocker}</span>}
+            {submitBlocker && <span className="batch-submit-blocker">{submitBlocker}</span>}
           </div>
           <button className="primary" disabled={!canSubmit}>
             {submissionStage === "preflight"
@@ -6456,7 +6443,7 @@ function PreparationPanel({
           {pinnedTerminalTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
         </div>
       </section>
-      <details className="recent-jobs history-transcriptions" open={historyOnly || undefined} hidden={reviewingBatch || (historyOnly && historyAnalyticsExpanded)} data-history-review={historyClearOpen || undefined}>
+      <details className="recent-jobs history-transcriptions" data-history-only={historyOnly || undefined} open={historyOnly || undefined} hidden={reviewingBatch || (historyOnly && historyAnalyticsExpanded)} data-history-review={historyClearOpen || undefined}>
         <summary id="history-results" ref={historySummaryRef}>Недавние транскрибации · {recentTranscriptions.length}</summary>
         {historyClearMessage && !historyClearOpen && (
           <p role="status" className="notice">
@@ -6465,49 +6452,35 @@ function PreparationPanel({
         )}
         <div className="history-workbench" hidden={historyClearOpen}>
           <section className="card history-tools" aria-labelledby="history-filters-title">
-            <h3 id="history-filters-title">Фильтры</h3>
-            <div className="history-filters">
-              <label>Период создания
-                <select value={historyDays} onChange={(event) => { setHistoryDays(Number(event.target.value)); setHistoryPage(0); setHistorySelection(new Set()); }}>
-                  <option value={0}>Всё время</option>
-                  <option value={7}>Последние 7 дней</option>
-                  <option value={30}>Последние 30 дней</option>
-                  <option value={90}>Последние 90 дней</option>
-                </select>
+            <div className="history-search-tools">
+              <label className="history-search-label"><span className="visually-hidden">Поиск по названию среди загруженных задач</span>
+                <input type="search" name="transcription-history-search" placeholder="Поиск по названию" autoComplete="off" value={historyQuery} onChange={(event) => { setHistoryQuery(event.target.value); setHistoryPage(0); setHistorySelection(new Set()); }} />
               </label>
-              <label>Поиск по названию среди загруженных задач
-                <input type="search" name="transcription-history-search" autoComplete="off" value={historyQuery} onChange={(event) => { setHistoryQuery(event.target.value); setHistoryPage(0); setHistorySelection(new Set()); }} />
-              </label>
-              <label>Статус в истории
-                <select value={historyStatus} onChange={(event) => { setHistoryStatus(event.target.value); setHistoryPage(0); setHistorySelection(new Set()); }}>
-                  <option value="all">Все статусы</option><option value="completed">Готово</option>
-                  <option value="failed">Ошибка</option><option value="cancelled">Отменено</option>
-                </select>
-              </label>
+              <details className="history-filter-options">
+                <summary id="history-filters-title" className="button-like secondary">Фильтры</summary>
+                <div className="history-filters">
+                  <label>Период создания
+                    <select value={historyDays} onChange={(event) => { setHistoryDays(Number(event.target.value)); setHistoryPage(0); setHistorySelection(new Set()); }}>
+                      <option value={0}>Всё время</option>
+                      <option value={7}>Последние 7 дней</option>
+                      <option value={30}>Последние 30 дней</option>
+                      <option value={90}>Последние 90 дней</option>
+                    </select>
+                  </label>
+                  <label>Статус в истории
+                    <select value={historyStatus} onChange={(event) => { setHistoryStatus(event.target.value); setHistoryPage(0); setHistorySelection(new Set()); }}>
+                      <option value="all">Все статусы</option><option value="completed">Готово</option>
+                      <option value="failed">Ошибка</option><option value="cancelled">Отменено</option>
+                    </select>
+                  </label>
+                </div>
+              </details>
             </div>
             {(historyQuery || historyStatus !== "all" || historyDays > 0) && <div className="filter-chips" aria-label="Активные фильтры истории">
               {historyQuery && <button type="button" onClick={() => {setHistoryQuery(""); changeHistoryPage(0);}}>Поиск: {historyQuery} ×</button>}
               {historyStatus !== "all" && <button type="button" onClick={() => {setHistoryStatus("all"); changeHistoryPage(0);}}>Статус: {({completed:"Готово",failed:"Ошибка",cancelled:"Отменено"} as Record<string,string>)[historyStatus] ?? historyStatus} ×</button>}
               <button type="button" onClick={() => {setHistoryQuery("");setHistoryStatus("all");setHistoryDays(0);changeHistoryPage(0);}}>Сбросить фильтры</button>
             </div>}
-            <div className="history-clear-actions">
-              {hasClearableHistory && (
-                <button
-                  type="button"
-                  className="danger"
-                  disabled={historyClearPending}
-                  ref={historyClearTriggerRef}
-                  onClick={() => {
-                    returnHistoryFocusRef.current = true;
-                    setHistoryClearMessage("");
-                    setHistoryConfirmation(null);
-                    setHistoryClearOpen(true);
-                  }}
-                >
-                  Очистить историю
-                </button>
-              )}
-            </div>
           </section>
           <section className="card history-list" aria-labelledby="history-results-heading">
             <h3 id="history-results-heading" tabIndex={-1} ref={historyResultsHeading}>Результаты истории</h3>
@@ -6561,6 +6534,24 @@ function PreparationPanel({
                     : historyRefreshNeeded || (jobs.error && !jobs.nextCursor) ? "Обновить список"
                     : historyPageFailed ? "Повторить загрузку"
                     : "Загрузить ещё записи"}
+                </button>
+              )}
+            </div>
+            <div className="history-clear-actions">
+              {hasClearableHistory && (
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={historyClearPending}
+                  ref={historyClearTriggerRef}
+                  onClick={() => {
+                    returnHistoryFocusRef.current = true;
+                    setHistoryClearMessage("");
+                    setHistoryConfirmation(null);
+                    setHistoryClearOpen(true);
+                  }}
+                >
+                  Очистить историю
                 </button>
               )}
             </div>
@@ -7083,14 +7074,14 @@ function OverviewPage({
       </div>
       <footer className="workspace-action-bar dashboard-actions">
         <button type="button" onClick={() => onNavigate("audio")}>Подготовить аудио</button>
-        <button type="button" className="primary" onClick={onOpenTranscriptions}>Новая транскрибация</button>
+        <button type="button" className="primary" onClick={onOpenTranscriptions}>Новая расшифровка</button>
       </footer>
     </section>
   );
 }
 
 const transcriptionSections = [
-  { id: "batch", label: "Обычная", accessibleName: "Обычная транскрибация", title: "Новая транскрибация", intro: "Выберите запись или фрагмент, проверьте план и место сохранения." },
+  { id: "batch", label: "Из записи", accessibleName: "Из записи", title: "Новая расшифровка", intro: "Выберите запись или фрагмент, проверьте план и место сохранения." },
   { id: "live", label: "В реальном времени", accessibleName: "В реальном времени", title: "Расшифровка в реальном времени", intro: "Выберите источник звука и профиль распознавания." },
   { id: "history", label: "История", accessibleName: "История", title: "История расшифровок", intro: "Найдите завершённую задачу или проверьте её результат." },
   { id: "maintenance", label: "Документы", accessibleName: "Документы", title: "Обслуживание документов", intro: "Проверьте выбранный документ или папку перед применением." },
@@ -7693,7 +7684,7 @@ function ProjectsPage({
     previousLiveScreenFocus.current = active && transcriptionMode === "live" ? liveScreenFocus : "none";
   }, [active, liveScreenFocus, liveScreenTitle, transcriptionMode]);
   return (
-    <section className="page transcriptions-page" data-history-review={currentReview ? true : undefined} data-maintenance-screen={currentMaintenanceScreen ? true : undefined} data-batch-review={currentBatchReview ? true : undefined} data-live-screen={currentLiveScreen ? true : undefined}>
+    <section className="page transcriptions-page" data-transcription-mode={transcriptionMode} data-history-review={currentReview ? true : undefined} data-maintenance-screen={currentMaintenanceScreen ? true : undefined} data-batch-review={currentBatchReview ? true : undefined} data-live-screen={currentLiveScreen ? true : undefined}>
       <header className="workspace-heading">
         <h1 className="page-title" id="transcription-page-title" tabIndex={currentMaintenanceScreen || currentBatchReview || transcriptionMode === "live" ? -1 : undefined} ref={transcriptionHeading}>
           {currentReview?.title ?? currentMaintenanceScreen?.title ?? currentBatchReview?.title ?? currentLiveScreen?.title ?? section.title}
