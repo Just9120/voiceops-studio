@@ -4,7 +4,7 @@ import { PublicInfoLinks } from "./PublicInfoLinks";
 const platformNav: { id: Page; label: string; compactLabel?: string }[] = [
   { id: "dashboard", label: "Обзор" },
   { id: "audio", label: "Подготовка аудио", compactLabel: "Аудио" },
-  { id: "projects", label: "Транскрибации" },
+  { id: "projects", label: "Расшифровки" },
   { id: "settings", label: "Настройки" },
 ];
 

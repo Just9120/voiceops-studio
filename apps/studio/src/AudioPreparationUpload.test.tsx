@@ -24,6 +24,9 @@ async function setup(statuses: unknown[] = [active([1]), active([1, 2]), active(
     if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" } });
     if (url.endsWith("/sources")) return json({ sources: uploaded ? [uploadedSource] : [] });
     if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+    if (/\/api\/(google|yandex)\/connection$/.test(url) && (init?.method ?? "GET") === "GET") {
+      return json({ configured: true, connected: url.includes("/google/connection") });
+    }
     if (url.endsWith("/local-upload/initiate")) {
       expect(JSON.parse(String(init?.body))).toMatchObject({ reference_class: "audio_processing", size_bytes: fileSize, mime_type: "audio/wav" });
       return json({ source_id: "audio-source", upload: { mode: "multipart", part_size_bytes: partSize, part_count: 3, expires_in: 3600 } });
@@ -49,6 +52,8 @@ async function setup(statuses: unknown[] = [active([1]), active([1, 2]), active(
   const add = await screen.findByRole("button", { name: "Добавить файлы", exact: true });
   await waitFor(() => expect(add).toBeEnabled());
   await userEvent.click(add);
+  expect(await screen.findByText("Диск подключён")).toBeVisible();
+  expect(await screen.findByText("Диск не подключён")).toBeVisible();
   await userEvent.click(await screen.findByRole("button", { name: "С устройства", exact: true }));
   await userEvent.click(screen.getByRole("radio", { name: /^В Studio/ }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Выбрать и загрузить в Studio" })).toBeEnabled());
@@ -74,7 +79,13 @@ describe("audio-reference multipart upload", () => {
     expect(run.completeCalls()).toHaveLength(1);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Проверить файлы и рассчитать" })).toBeEnabled();
-    expect(run.fetchMock.mock.calls.some(([url, init]) => /google|provider/.test(String(url)) || (String(url).endsWith("/audio-preparations") && init?.method === "POST"))).toBe(false);
+    const nonStatusRequests = run.fetchMock.mock.calls.filter(([url, init]) =>
+      !/\/api\/(google|yandex)\/connection$/.test(String(url)) || (init?.method ?? "GET") !== "GET",
+    );
+    expect(nonStatusRequests.some(([url, init]) =>
+      /google|yandex|provider/.test(String(url)) ||
+      (String(url).endsWith("/audio-preparations") && init?.method === "POST"),
+    )).toBe(false);
   });
 
   it.each(["direct_upload_network_error", "direct_upload_timeout"])("reconciles a confirmed %s without replaying the part", async (reason) => {

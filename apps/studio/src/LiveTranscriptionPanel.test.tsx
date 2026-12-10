@@ -80,7 +80,7 @@ describe("LiveTranscriptionPanel", () => {
   it("shows connection recovery without replacing transcript controls or opening a second session", async () => {
     const onScreenChange = vi.fn();
     render(<LiveTranscriptionPanel projectId="project-safe" csrf="csrf" onCsrf={vi.fn()} onScreenChange={onScreenChange} active />);
-    const start = screen.getByRole("button", { name: "Начать", exact: true });
+    const start = screen.getByRole("button", { name: "Начать расшифровку", exact: true });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     const controller = controllerState.instances[0];
@@ -108,7 +108,7 @@ describe("LiveTranscriptionPanel", () => {
     const confirm = vi.spyOn(window,"confirm").mockReturnValue(true);
     confirm.mockClear();
     render(<LiveTranscriptionPanel projectId="project-safe" csrf="csrf" onCsrf={vi.fn()} active />);
-    const start = await screen.findByRole("button",{name:"Начать"});
+    const start = await screen.findByRole("button",{name:"Начать расшифровку"});
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     const controller = controllerState.instances[0];
@@ -154,11 +154,11 @@ describe("LiveTranscriptionPanel", () => {
   });
   it("does not announce readiness when no audio source is selected", async () => {
     render(<LiveTranscriptionPanel projectId="project" csrf="csrf" onCsrf={vi.fn()} active />);
-    await waitFor(() => expect(screen.getByRole("button",{name:"Начать",exact:true})).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button",{name:"Начать расшифровку",exact:true})).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Захват" }));
     await userEvent.click(screen.getByRole("button", { name: "Без источника" }));
     await userEvent.click(screen.getByRole("button", { name: "Готово", exact: true }));
-    expect(screen.getByRole("button",{name:"Начать",exact:true})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Начать расшифровку",exact:true})).toBeDisabled();
     expect(screen.getByText("Выберите источник звука")).toBeInTheDocument();
     expect(screen.queryByText("Готово к запуску")).not.toBeInTheDocument();
   });
@@ -310,7 +310,7 @@ describe("LiveTranscriptionPanel", () => {
     expect(await screen.findByText("Realtime · v4")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Захват" })).toHaveTextContent("ЗахватЗвук вкладки");
     expect(screen.queryByLabelText("Устройство ввода")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Начать" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeEnabled();
   });
 
   it("keeps external secrets out of inactive panels and preserves deliberate endpoint input", async () => {
@@ -344,7 +344,7 @@ describe("LiveTranscriptionPanel", () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Начать", exact: true })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Начать расшифровку", exact: true })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Провайдер и язык" }));
     expect(screen.getByRole("button", { name: "Yandex SpeechKit · Русский" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "ElevenLabs · Русский" })).toBeEnabled();
@@ -401,7 +401,7 @@ describe("LiveTranscriptionPanel", () => {
         "ElevenLabs временно недоступен в Live-режиме",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Начать" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeDisabled();
   });
 
   it("shows isolated source levels and explains automatic ducking", async () => {
@@ -425,7 +425,7 @@ describe("LiveTranscriptionPanel", () => {
       screen.getByLabelText("Уровни источников смешанного аудио"),
     ).toBeInTheDocument();
 
-    const start = screen.getByRole("button", { name: "Начать" });
+    const start = screen.getByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     act(() => {
@@ -454,7 +454,7 @@ describe("LiveTranscriptionPanel", () => {
         active
       />,
     );
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Провайдер и язык" }));
     await userEvent.click(screen.getByRole("button", { name: "ElevenLabs · Английский", exact: true }));
@@ -503,7 +503,7 @@ describe("LiveTranscriptionPanel", () => {
         active
       />,
     );
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
 
@@ -544,7 +544,7 @@ describe("LiveTranscriptionPanel", () => {
         active
       />,
     );
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     act(() => {
@@ -596,7 +596,7 @@ describe("LiveTranscriptionPanel", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     click.mockClear();
     render(<LiveTranscriptionPanel projectId="project-safe" csrf="csrf-safe" onCsrf={vi.fn()} active />);
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     act(() => controllerState.instances[0].callbacks.onCommitted("первая сессия", {
@@ -634,7 +634,7 @@ describe("LiveTranscriptionPanel", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     click.mockClear();
     render(<LiveTranscriptionPanel projectId="project-safe" csrf="csrf-safe" onCsrf={vi.fn()} active />);
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     const callbacks = controllerState.instances[0].callbacks;
@@ -666,7 +666,7 @@ describe("LiveTranscriptionPanel", () => {
     const { rerender } = render(
       <LiveTranscriptionPanel {...props} active />,
     );
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     act(() => {
@@ -698,7 +698,7 @@ describe("LiveTranscriptionPanel", () => {
     window.dispatchEvent(untouched);
     expect(untouched.defaultPrevented).toBe(false);
 
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     const runningNavigation = new Event("beforeunload", {
@@ -745,10 +745,10 @@ describe("LiveTranscriptionPanel", () => {
     });
     render(<LiveTranscriptionPanel projectId="project-safe" csrf="csrf" onCsrf={vi.fn()} active />);
     await waitFor(() => expect(resolveRead).toBeDefined());
-    expect(screen.getByRole("button",{name:"Начать"})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Начать расшифровку"})).toBeDisabled();
     expect(screen.queryByRole("button",{name:"Восстановить"})).not.toBeInTheDocument();
     await act(async () => { resolveRead?.(await response({draft:null,cleared:true})); });
-    await waitFor(() => expect(screen.getByRole("button",{name:"Начать"})).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button",{name:"Начать расшифровку"})).toBeEnabled());
     expect(remove).toHaveBeenCalledWith("owner-safe","project-safe",local.client_session_id);
     expect(screen.queryByText("retired local text")).not.toBeInTheDocument();
     load.mockRestore(); remove.mockRestore();
@@ -788,14 +788,14 @@ describe("LiveTranscriptionPanel", () => {
     expect(
       await screen.findByRole("region", { name: "Восстановление Live-черновика" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Начать" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Восстановить" }));
     expect(screen.getByText("Восстановленный фрагмент")).toBeInTheDocument();
     expect(screen.getByText("неподтверждённое продолжение")).toBeInTheDocument();
     expect(onSegmentsChange).toHaveBeenCalledWith(["Восстановленный фрагмент"]);
-    expect(screen.queryByRole("button", { name: "Начать" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Начать расшифровку" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "К настройкам расшифровки" }));
-    expect(screen.getByRole("button", { name: "Начать" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeEnabled();
     await waitFor(() =>
       expect(
         vi.mocked(fetch).mock.calls.some(
@@ -986,7 +986,7 @@ describe("LiveTranscriptionPanel", () => {
         await screen.findByText(/Восстановление из Studio сейчас недоступно/),
       ).toBeInTheDocument();
       expect(recoverySignal?.aborted).toBe(true);
-      expect(screen.getByRole("button", { name: "Начать" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeEnabled();
       expect(document.body.textContent).not.toContain("raw-stalled-recovery");
     } finally {
       timeoutSpy.mockRestore();
@@ -1131,7 +1131,7 @@ describe("LiveTranscriptionPanel", () => {
         active
       />,
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Начать" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Начать расшифровку" }));
     act(() => {
       controllerState.instances[0].callbacks.onCommitted("Первый checkpoint");
       controllerState.instances[0].callbacks.onCommitted("Второй checkpoint");
@@ -1183,7 +1183,7 @@ describe("LiveTranscriptionPanel", () => {
         active
       />,
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Начать" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Начать расшифровку" }));
     act(() => {
       controllerState.instances[0].callbacks.onCommitted("Local checkpoint");
     });
@@ -1222,7 +1222,7 @@ describe("LiveTranscriptionPanel", () => {
     const { rerender } = render(
       <LiveTranscriptionPanel {...props} projectId="project-safe" />,
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Начать" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Начать расшифровку" }));
     act(() => {
       controllerState.instances[0].callbacks.onPartial("Последний partial");
     });
@@ -1273,7 +1273,7 @@ describe("LiveTranscriptionPanel", () => {
         />,
       );
       await userEvent.click(
-        await screen.findByRole("button", { name: "Начать" }),
+        await screen.findByRole("button", { name: "Начать расшифровку" }),
       );
       act(() => {
         controllerState.instances[0].callbacks.onCommitted("Timeout checkpoint");
@@ -1299,7 +1299,7 @@ describe("LiveTranscriptionPanel", () => {
         active
       />,
     );
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
 
@@ -1336,7 +1336,7 @@ describe("LiveTranscriptionPanel", () => {
         active
       />,
     );
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     act(() => {
@@ -1385,7 +1385,7 @@ describe("LiveTranscriptionPanel", () => {
       />,
     );
     expect(await screen.findByText("Активный профиль не найден")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Начать" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeDisabled();
   });
 
   it("bounds a stalled profile read and exposes a safe explicit retry", async () => {
@@ -1446,7 +1446,7 @@ describe("LiveTranscriptionPanel", () => {
       expect(document.body.textContent).not.toContain(
         "raw-live-credential-timeout",
       );
-      expect(screen.getByRole("button", { name: "Начать" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeDisabled();
 
       await userEvent.click(
         screen.getByRole("button", {
@@ -1455,7 +1455,7 @@ describe("LiveTranscriptionPanel", () => {
       );
       expect(await screen.findByText("Realtime · v4")).toBeInTheDocument();
       expect(credentialGets).toBe(2);
-      expect(screen.getByRole("button", { name: "Начать" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeEnabled();
     } finally {
       timeoutSpy.mockRestore();
     }
@@ -1495,7 +1495,7 @@ describe("LiveTranscriptionPanel", () => {
       ),
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("raw-live");
-    expect(screen.getByRole("button", { name: "Начать" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeDisabled();
   });
 
   it("keeps project-switch profile ownership latest-wins and teardown-safe", async () => {
@@ -1584,7 +1584,7 @@ describe("LiveTranscriptionPanel", () => {
         "Этот браузер не поддерживает захват звука вкладки или экрана.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Начать" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Начать расшифровку" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Захват" }));
     expect(screen.getByRole("button", { name: "Микрофон", exact: true })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Звук вкладки", exact: true })).toBeDisabled();
@@ -1600,7 +1600,7 @@ describe("LiveTranscriptionPanel", () => {
         active
       />,
     );
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     await screen.findByText("Соединение установлено");
@@ -1619,7 +1619,7 @@ describe("LiveTranscriptionPanel", () => {
         active
       />,
     );
-    const start = await screen.findByRole("button", { name: "Начать" });
+    const start = await screen.findByRole("button", { name: "Начать расшифровку" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
     await screen.findByText("Соединение установлено");
