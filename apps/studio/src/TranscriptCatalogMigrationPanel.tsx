@@ -1872,6 +1872,10 @@ export function TranscriptCatalogMigrationPanel({
       <details className="technical-details" hidden={focusedScreen !== null}>
         <summary>Чем отличаются операции</summary>
         <p>
+          Выберите один документ или папку с подпапками. Сначала Studio покажет,
+          что изменится, и только затем предложит отдельное подтверждение.
+        </p>
+        <p>
           Обновление формата изменяет только подходящие Google Docs. Учёт
           готовых документов сохраняет только служебные metadata Studio и не
           изменяет содержимое Google Docs. Проверка и подтверждение у операций

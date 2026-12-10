@@ -1100,6 +1100,10 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
           summary:{standardized_count:1,already_current_count:0,blocked_count:1}}}});
     });
     await page.goto('/transcriptions?mode=maintenance');
+    const explanation = page.getByText('Чем отличаются операции', {exact: true});
+    await explanation.click();
+    await expect(page.getByText(/^Выберите один документ или папку с подпапками\./)).toBeVisible();
+    await explanation.click();
     const operation = page.getByRole('region',{name:'Единое оформление'});
     await operation.getByRole('button',{name:'Выбрать папку',exact:true}).click();
     await page.getByRole('dialog').getByRole('button',{name:'Выбрать эту папку',exact:true}).click();

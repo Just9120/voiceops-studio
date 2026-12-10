@@ -825,9 +825,10 @@ test('transcript maintenance stays fail-closed without Google authority', async 
     name: 'Проверка и обновление Google Docs',
   });
   await expect(maintenance).toBeVisible();
-  await expect(maintenance).toContainText(
-    'Выберите один документ или папку с подпапками.',
-  );
+  const explanation = maintenance.getByText('Чем отличаются операции', {exact: true});
+  await explanation.click();
+  await expect(maintenance.getByText(/^Выберите один документ или папку с подпапками\./)).toBeVisible();
+  await explanation.click();
   await expect(
     maintenance.getByText(
       'Сначала подключите Google Drive.',
