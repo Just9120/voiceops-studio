@@ -7084,7 +7084,7 @@ const transcriptionSections = [
   { id: "batch", label: "Из записи", accessibleName: "Из записи", title: "Новая расшифровка", intro: "Выберите запись или фрагмент, проверьте план и место сохранения." },
   { id: "live", label: "В реальном времени", accessibleName: "В реальном времени", title: "Расшифровка в реальном времени", intro: "Выберите источник звука и профиль распознавания." },
   { id: "history", label: "История", accessibleName: "История", title: "История расшифровок", intro: "Найдите завершённую задачу или проверьте её результат." },
-  { id: "maintenance", label: "Документы", accessibleName: "Документы", title: "Обслуживание документов", intro: "Проверьте выбранный документ или папку перед применением." },
+  { id: "maintenance", label: "Документы", accessibleName: "Документы", title: "Оформление и список документов", intro: "Выберите документы, чтобы проверить их оформление или сохранить список." },
 ] as const;
 const transcriptionSectionIds = transcriptionSections.map(({ id }) => id);
 
@@ -8391,8 +8391,9 @@ function focusSettingsAnchor(section: SettingsSection) {
         (section === "connections" && (anchor === "stt-dictionaries-title" || anchor === "connection-google-drive")))) return false;
   const target = document.getElementById(anchor);
   if (!target) return false;
-  const disclosure = target.closest("details");
-  if (disclosure) disclosure.open = true;
+  for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
   target.tabIndex = -1;
   target.scrollIntoView?.({ block: "start" });
   target.focus();
@@ -9332,6 +9333,8 @@ function SettingsPage({
       (operation) => operation.credentialId === credentialId,
     ) ?? null;
   const credentialsUnavailable = credentialsLoading || Boolean(credentialsMessage);
+  const [providerDetailsOpen, setProviderDetailsOpen] = useState(false);
+  const focusedSettingsLayout = section === "connections" || section === "appearance";
   const credentialScreenOpen = section === "connections" && (credentialProviderPickerOpen || credentialConfirmation !== null);
   useLayoutEffect(() => {
     if (credentialScreenOpen || returnCredentialFocus.current === null) return;
@@ -9400,11 +9403,12 @@ function SettingsPage({
         onCancel={closeCredentialConfirmation}
       />}
     </section>}
-    <section className="card wide settings-detail" hidden={credentialScreenOpen}>
+    <section className="card wide settings-detail" data-focused-layout={focusedSettingsLayout || undefined} hidden={credentialScreenOpen}>
       <header className="workspace-heading">
-        <h1 className="page-title">Настройки</h1>
+        <h1 className="page-title">{section === "connections" ? "Подключения" : section === "appearance" ? "Оформление" : "Настройки"}</h1>
+        {section === "connections" && <p>Доступ к облаку и распознаванию управляется отдельно.</p>}
       </header>
-      <button type="button" className="settings-back" onClick={() => onSectionChange("overview")}>К настройкам</button>
+      {!focusedSettingsLayout && <button type="button" className="settings-back" onClick={() => onSectionChange("overview")}>К настройкам</button>}
       <div
         className="tabs settings-section-tabs"
         role="tablist"
@@ -9592,8 +9596,7 @@ function SettingsPage({
               </div>
           </div>
           {section === "connections" && (
-            <section aria-labelledby="connections-settings-title">
-          <h2 id="connections-settings-title">Подключения</h2>
+            <section className="connection-workspace" aria-label="Подключения">
           <nav className="connection-group-nav" aria-label="На этой странице">
             <p className="connection-group-nav-title" aria-hidden="true">На этой странице</p>
             <div className="connection-group-links">
@@ -9607,7 +9610,15 @@ function SettingsPage({
               {oauthMessage}
             </p>
           )}
-          <h3 id="connection-providers" tabIndex={-1}>Провайдеры</h3>
+          <section className="card connection-group" aria-labelledby="connection-providers">
+          <h2 id="connection-providers" tabIndex={-1}>Провайдеры</h2>
+          <details className="connection-provider-details" open={providerDetailsOpen || undefined}
+            onToggle={(event) => setProviderDetailsOpen(event.currentTarget.open)}>
+          <summary className="connection-entry"><strong>Сервисы распознавания и ключи</strong>
+            <small>ElevenLabs, Яндекс SpeechKit и доступные режимы</small>
+            <span className="settings-entry-arrow" aria-hidden="true" />
+          </summary>
+          <div className="connection-provider-content">
           <ElevenLabsAccountPanel csrf={csrf} onCsrf={onCsrf} />
           <h3>Ключи провайдеров</h3>
           <p className="notice">
@@ -9804,8 +9815,11 @@ function SettingsPage({
             })}
           </div>
           <SttDictionariesPanel csrf={csrf} onCsrf={onCsrf} />
-          <h3 id="connection-storage" tabIndex={-1}>Облачные диски</h3>
-          <YandexDiskConnectionPanel csrf={csrf} onCsrf={onCsrf} />
+          </div>
+          </details>
+          </section>
+          <section className="card connection-group" aria-labelledby="connection-storage">
+          <h2 id="connection-storage" tabIndex={-1}>Облачные диски</h2>
           <h3 id="connection-google-drive">Google Drive</h3>
           <p
             className={
@@ -9929,6 +9943,7 @@ function SettingsPage({
               <button type="button" onClick={() => onSectionChange("account")}>Подтвердить личность для Google Drive</button>
             )}
           </article>
+          <YandexDiskConnectionPanel csrf={csrf} onCsrf={onCsrf} />
           <details id="google-maintenance-access" className="card technical-details" onToggle={(event) => { if (event.currentTarget.open && window.location.hash === "#google-maintenance-access") { event.currentTarget.scrollIntoView?.({block:"start"}); event.currentTarget.querySelector<HTMLElement>("summary")?.focus(); } }}>
             <summary className="summary-row">
               Расширенный доступ к готовым Google Docs
@@ -9944,8 +9959,18 @@ function SettingsPage({
               onOpenWorkspace={onOpenMaintenance}
             />
           </details>
-          <h3 id="connection-computer" tabIndex={-1}>Компьютер</h3>
-          <LocalExecutionPanel key={user.email} csrf={csrf} onCsrf={onCsrf} />
+          </section>
+          <section className="card connection-group" aria-labelledby="connection-computer">
+            <h2 id="connection-computer" tabIndex={-1}>Компьютер</h2>
+            <LocalExecutionPanel key={user.email} csrf={csrf} onCsrf={onCsrf} />
+          </section>
+          <section className="card connection-group" aria-labelledby="connection-notifications">
+            <h2 id="connection-notifications">Уведомления</h2>
+            <button type="button" className="settings-landing-entry" onClick={() => onSectionChange("notifications")}>
+              <strong>Уведомления</strong><small>Доставка в Telegram</small>
+              <span className="settings-entry-arrow" aria-hidden="true" />
+            </button>
+          </section>
             </section>
           )}
           {section === "account" && (
@@ -9982,6 +10007,9 @@ function SettingsPage({
           )}
         </div>
       )}
+      {focusedSettingsLayout && <footer className="workspace-action-bar">
+        <button type="button" className="secondary" onClick={() => onSectionChange("overview")}>К настройкам</button>
+      </footer>}
     </section>
   </>;
 }
@@ -11387,6 +11415,14 @@ function PlatformShell() {
         </section>
       </StudioLoginShell>
     );
+  if (resetLinkOpen) {
+    const returnToSession = () => setResetLinkOpen(false);
+    return <PasswordResetPanel
+      onReset={() => { returnToSession(); checkSession(); }}
+      onBack={returnToSession}
+      backLabel={session.user ? "Вернуться в Studio" : "Вернуться ко входу"}
+    />;
+  }
   if (session.status === "anonymous" || !session.user)
     return (
       <Login
@@ -11403,9 +11439,6 @@ function PlatformShell() {
         }}
       />
     );
-  // A reset link can be opened by a browser with an existing session, too.
-  if (resetLinkOpen)
-    return <main className="auth"><PasswordResetPanel onReset={() => { setResetLinkOpen(false); checkSession(); }} /></main>;
   const user = session.user;
   const csrf = session.csrf;
   const finishAnonymousLogout = () => {

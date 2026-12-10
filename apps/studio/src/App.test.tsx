@@ -1028,6 +1028,10 @@ async function openSettingsSection(
   expect(
     await screen.findByRole("heading", { name }),
   ).toBeInTheDocument();
+  if (name === "Подключения") {
+    const providers = screen.getByText("Сервисы распознавания и ключи", { exact: true }).closest("details");
+    if (providers && !providers.open) await userEvent.click(providers.querySelector("summary")!);
+  }
 }
 
 async function openFocusedJobsList() {
@@ -1853,7 +1857,7 @@ describe("Studio PWA", () => {
     await openSettingsSection("Подключения");
 
     expect(
-      screen.getByRole("heading", { name: "Настройки", level: 1 }),
+      screen.getByRole("heading", { name: "Подключения", level: 1 }),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("tab")).toHaveLength(6);
     await userEvent.click(screen.getByRole("tab", { name: "Подключения" }));
@@ -3847,10 +3851,10 @@ describe("Studio PWA", () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("heading", {
-        name: "Привести документы к текущему формату",
+        name: "Единое оформление",
       }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText(/Транскрибации → Документы/)).toBeInTheDocument();
+    expect(screen.getByText(/Расшифровки → Документы/)).toBeInTheDocument();
     expect(screen.getByText(/••••1234/)).toBeInTheDocument();
     expect(window.localStorage.length).toBe(0);
     expectOnlySafeFormDrafts();
@@ -3878,7 +3882,7 @@ describe("Studio PWA", () => {
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "Привести документы к текущему формату" }),
+      screen.getByRole("heading", { name: "Единое оформление" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "Учесть готовые документы в Studio" }),

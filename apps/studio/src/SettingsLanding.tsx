@@ -1,16 +1,17 @@
 import type { SettingsSection } from "./platformRouting";
-import { readStudioThemePreference } from "./theme";
+import { isStudioAccentColor, readStudioThemePreference } from "./theme";
 
 const themeNames = { system: "Системная", light: "Светлая", dark: "Тёмная", oled: "OLED" } as const;
+
+const accentNames = { blue: "Синий", teal: "Бирюзовый", violet: "Фиолетовый", rose: "Розовый" } as const;
 
 const settingsGroups = [
   {
     title: "Основное",
     items: [
       { section: "appearance", name: "Оформление", detail: "" },
-      { section: "account", name: "Аккаунт и безопасность", detail: "Пароль, 2FA и сессии" },
-      { section: "connections", name: "Подключения", detail: "Облачные диски и провайдеры распознавания" },
-      { section: "notifications", name: "Уведомления", detail: "Доставка в Telegram" },
+      { section: "account", name: "Аккаунт и безопасность", detail: "Пароль, двухфакторная защита и входы" },
+      { section: "connections", name: "Подключения", detail: "Хранилища, распознавание, уведомления" },
     ],
   },
   {
@@ -31,11 +32,12 @@ export function SettingsLanding({
   onBack: () => void;
 }) {
   const theme = readStudioThemePreference();
+  const accent = document.documentElement.dataset.accent;
+  const accentLabel = theme === "oled" && isStudioAccentColor(accent) ? accentNames[accent] : accentNames.blue;
   return (
     <section className="settings-landing">
       <header className="workspace-heading">
         <h1 className="page-title">Настройки</h1>
-        <p>Управляйте подключениями, внешним видом и данными.</p>
       </header>
       <div className="settings-landing-grid">
         {settingsGroups.map(({ title, items }) => (
@@ -45,7 +47,8 @@ export function SettingsLanding({
               <button className="settings-landing-entry" type="button" key={section}
                 aria-label={name} onClick={() => onSelect(section)}>
                 <strong>{name}</strong>
-                <small>{detail || themeNames[theme]}</small>
+                <small>{detail || themeNames[theme] + " · " + accentLabel}</small>
+                <span className="settings-entry-arrow" aria-hidden="true" />
               </button>
             ))}
           </section>

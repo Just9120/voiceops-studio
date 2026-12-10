@@ -383,7 +383,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       screen.getByRole("heading", { name: "Проверка и обновление Google Docs" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("region", { name: "Привести документы к текущему формату" }),
+      screen.getByRole("region", { name: "Единое оформление" }),
     ).toHaveTextContent("Сначала выполните проверку — она ничего не изменит");
     expect(
       screen.getByRole("region", { name: "Учесть готовые документы в Studio" }),
@@ -557,7 +557,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       await screen.findByText(/Расширенный доступ подключён/),
     ).toBeInTheDocument();
     const standardization = screen.getByRole("region", {
-      name: "Привести документы к текущему формату",
+      name: "Единое оформление",
     });
     const catalog = screen.getByRole("region", {
       name: "Учесть готовые документы в Studio",
@@ -584,7 +584,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       }),
     );
     const standardPreview = await within(standardization).findByLabelText(
-      "Результат проверки: Привести документы к текущему формату",
+      "Результат проверки: Единое оформление",
     );
     expect(standardPreview).toHaveTextContent("Лекция для обновления");
     expect(standardPreview).toHaveTextContent("Google Docs найдено");
@@ -603,7 +603,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
     );
     expect(
       await within(standardization).findByLabelText(
-        "Результат применения: Привести документы к текущему формату",
+        "Результат применения: Единое оформление",
       ),
     ).toHaveTextContent("Документы обновлены");
     await userEvent.click(
@@ -611,7 +611,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
     );
     expect(
       within(standardization).queryByLabelText(
-        "Результат применения: Привести документы к текущему формату",
+        "Результат применения: Единое оформление",
       ),
     ).not.toBeInTheDocument();
 
@@ -756,7 +756,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
     renderPanel();
     await screen.findByText(/Расширенный доступ подключён/);
     const operation = screen.getByRole("region", {
-      name: "Привести документы к текущему формату",
+      name: "Единое оформление",
     });
     await userEvent.click(
       within(operation).getByRole("button", { name: "Выбрать папку" }),
@@ -765,7 +765,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       within(operation).getByRole("button", { name: "Проверить документы" }),
     );
     const result = await within(operation).findByLabelText(
-      "Результат проверки: Привести документы к текущему формату",
+      "Результат проверки: Единое оформление",
     );
 
     expect(within(result).getByText("Показано 25 из 30")).toBeInTheDocument();
@@ -869,7 +869,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       await screen.findByText(/Расширенный доступ подключён/),
     ).toBeInTheDocument();
     const standardization = screen.getByRole("region", {
-      name: "Привести документы к текущему формату",
+      name: "Единое оформление",
     });
     const catalog = screen.getByRole("region", {
       name: "Учесть готовые документы в Studio",
@@ -901,7 +901,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       }),
     );
     const standardPreview = await within(standardization).findByLabelText(
-      "Результат проверки: Привести документы к текущему формату",
+      "Результат проверки: Единое оформление",
     );
     expect(standardPreview).toHaveTextContent(
       "Проверен один выбранный Google Doc",
@@ -985,7 +985,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
     await userEvent.selectOptions(standardMode, "folder_tree");
     expect(
       within(standardization).queryByLabelText(
-        "Результат проверки: Привести документы к текущему формату",
+        "Результат проверки: Единое оформление",
       ),
     ).not.toBeInTheDocument();
     expect(
@@ -1043,7 +1043,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       await screen.findByText(/Расширенный доступ подключён/),
     ).toBeInTheDocument();
     const region = screen.getByRole("region", {
-      name: "Привести документы к текущему формату",
+      name: "Единое оформление",
     });
 
     await userEvent.click(
@@ -1053,7 +1053,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       within(region).getByRole("button", { name: "Проверить документы" }),
     );
     await within(region).findByLabelText(
-      "Результат проверки: Привести документы к текущему формату",
+      "Результат проверки: Единое оформление",
     );
 
     await userEvent.click(
@@ -1062,7 +1062,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
 
     expect(
       within(region).queryByLabelText(
-        "Результат проверки: Привести документы к текущему формату",
+        "Результат проверки: Единое оформление",
       ),
     ).not.toBeInTheDocument();
     expect(
@@ -1091,7 +1091,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       docs: [{ id: "selected-folder-2026", name: "Ноябрь" }],
     });
     const first = renderPanel(true, "workspace", "owner-a", onOpenConnections);
-    const operation = () => screen.getByRole("region", { name: "Привести документы к текущему формату" });
+    const operation = () => screen.getByRole("region", { name: "Единое оформление" });
     await screen.findByText(/Расширенный доступ подключён/);
     await userEvent.click(within(operation()).getByRole("button", { name: "Выбрать папку" }));
     await userEvent.click(within(operation()).getByRole("button", { name: "Проверить документы" }));
@@ -1132,7 +1132,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
     });
     renderPanel();
     await screen.findByText(/Расширенный доступ подключён/);
-    const operation = screen.getByRole("region", { name: "Привести документы к текущему формату" });
+    const operation = screen.getByRole("region", { name: "Единое оформление" });
     await userEvent.click(within(operation).getByRole("button", { name: "Выбрать папку" }));
     expect(operation).toHaveTextContent("Корневая папка: Архив");
     releaseLatest(await json({ run: completedRun(runIds.standardizationDryRun, standardizationDryRun, "folder_tree", "Архив") }));
@@ -1183,14 +1183,14 @@ describe("TranscriptCatalogMigrationPanel", () => {
     try {
       renderPanel();
       const region = await screen.findByRole("region", {
-        name: "Привести документы к текущему формату",
+        name: "Единое оформление",
       });
       expect(
         await within(region).findByText("Ждёт начала обработки"),
       ).toBeInTheDocument();
       expect(
         await within(region).findByLabelText(
-          "Результат проверки: Привести документы к текущему формату",
+          "Результат проверки: Единое оформление",
         ),
       ).toHaveTextContent("Лекция для обновления");
       expect(region).toHaveTextContent("Архив после перезагрузки");
@@ -1272,7 +1272,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
     try {
       renderPanel();
       const region = await screen.findByRole("region", {
-        name: "Привести документы к текущему формату",
+        name: "Единое оформление",
       });
       expect(await within(region).findByText("117 из 142")).toBeInTheDocument();
       await vi.waitFor(() => expect(statusRequestCount).toBe(3));
@@ -1288,7 +1288,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       resolveFourthStatus?.(await json(completed));
       expect(
         await within(region).findByLabelText(
-          "Результат проверки: Привести документы к текущему формату",
+          "Результат проверки: Единое оформление",
         ),
       ).toHaveTextContent("Лекция для обновления");
     } finally {
@@ -1341,7 +1341,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       await screen.findByText(/Расширенный доступ подключён/),
     ).toBeInTheDocument();
     const region = screen.getByRole("region", {
-      name: "Привести документы к текущему формату",
+      name: "Единое оформление",
     });
 
     await userEvent.click(
@@ -1351,7 +1351,7 @@ describe("TranscriptCatalogMigrationPanel", () => {
       within(region).getByRole("button", { name: "Проверить документы" }),
     );
     await within(region).findByLabelText(
-      "Результат проверки: Привести документы к текущему формату",
+      "Результат проверки: Единое оформление",
     );
     await userEvent.click(
       within(region).getByRole("button", {

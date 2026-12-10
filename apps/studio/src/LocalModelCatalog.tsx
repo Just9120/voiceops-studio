@@ -54,10 +54,11 @@ function installedVersion(inventory: Inventory | null, studio: CatalogItem["stud
   return { model, revision, verified, probe: verified ? inventory.probes.find(item => item.model === model) ?? null : null };
 }
 
-export function LocalModelCatalog({ devices, csrf, onCsrf, onModelScreenChange, onUseModel }: {
+export function LocalModelCatalog({ devices, csrf, onCsrf, onModelScreenChange, onUseModel, standalone = false }: {
   devices: LocalExecutionDevice[]; csrf: string; onCsrf: (value: string) => void;
   onModelScreenChange?: (title: string | null) => void;
   onUseModel?: (selection: LocalTranscriptionSelection) => void;
+  standalone?: boolean;
 }) {
   const [items, setItems] = useState<CatalogItem[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -184,35 +185,42 @@ export function LocalModelCatalog({ devices, csrf, onCsrf, onModelScreenChange, 
   const readyVersion = profile && selectedDevice && selectedVersion?.verified &&
     localDeviceReady(selectedDevice) && selectedDevice.model === profile.model &&
     selectedDevice.model_revision === profile.revision;
-  return <details className="local-model-catalog" data-model-focused={Boolean(profile) || undefined}>
-    <summary hidden={Boolean(profile)}>Каталог локальных речевых моделей</summary>
-    <div hidden={Boolean(profile)}>
-    <p>Поиск по всем моделям распознавания речи Hugging Face. Запуск в Studio доступен для поддерживаемых профилей.</p>
-    <label>Компьютер для подбора<select value={device} disabled={installPending} onChange={event => {
-      setDevice(event.target.value); setInventory(null); setInstallStatus("");
-    }}>
-      <option value="">Без подбора под ПК</option>
-      {devices.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
-    </select></label>
-    {device && (inventory ? <p>CPU {inventory.cpu} · RAM {gib(inventory.ram_bytes)} · На выбранном диске {gib(inventory.disk_free_bytes)}.
-      GPU {inventory.gpus.map(gpu => `${gpu.name} (${gib(gpu.vram_bytes)})`).join(", ") || "нет данных"}. Пакет Studio использует CPU.</p>
-      : <p>Недостаточно данных о ПК. Откройте локальный обработчик и дождитесь обновления.</p>)}
+  const CatalogContainer = standalone ? "section" : "details";
+  return <CatalogContainer className="local-model-catalog" data-model-focused={Boolean(profile) || undefined} data-catalog-page={standalone || undefined}>
+    {!standalone && <summary hidden={Boolean(profile)}>Каталог локальных речевых моделей</summary>}
+    <div className={standalone ? "card model-catalog-workspace" : undefined} hidden={Boolean(profile)}>
+    {standalone && <h2>Поиск</h2>}
+    {!standalone && <p>Поиск по всем моделям распознавания речи Hugging Face. Запуск в Studio доступен для поддерживаемых профилей.</p>}
     <form className="model-catalog-filters" onSubmit={event => { event.preventDefault(); void load(); }}>
       <label>Название модели<input type="search" maxLength={120} value={search} onChange={event => setSearch(event.target.value)} /></label>
-      <label>Язык<select value={language} onChange={event => setLanguage(event.target.value)}>
-        <option value="">Любой</option><option value="ru">Русский</option><option value="en">Английский</option>
-      </select></label>
-      <fieldset className="model-catalog-options">
-        <legend>Возможности и совместимость</legend>
-        <label><input type="checkbox" checked={supported} onChange={event => setSupported(event.target.checked)} /> Профили Studio</label>
-        <label><input type="checkbox" checked={speakers} onChange={event => setSpeakers(event.target.checked)} /> Разделение спикеров</label>
-        <label><input type="checkbox" checked={timestamps} onChange={event => setTimestamps(event.target.checked)} /> Таймкоды слов</label>
-        <label><input type="checkbox" checked={compatible} onChange={event => setCompatible(event.target.checked)} /> Подтверждены пробой на этом ПК</label>
-      </fieldset>
       <label>Сортировка<select value={sort} onChange={event => setSort(event.target.value)}>
         <option value="downloads">По загрузкам</option><option value="likes">По отметкам «Нравится»</option>
       </select></label>
-      <button disabled={pending} type="submit">Найти модели</button>
+      <label className="model-compatibility-filter"><input type="checkbox" checked={compatible} onChange={event => setCompatible(event.target.checked)} /> Проверены на этом ПК</label>
+      <button className="primary" disabled={pending} type="submit">Найти модели</button>
+      <details className="technical-details model-catalog-advanced" open={!standalone || undefined}>
+        <summary>Дополнительные параметры</summary>
+        <div className="model-catalog-advanced-controls">
+          <label>Компьютер для подбора<select value={device} disabled={installPending} onChange={event => {
+            setDevice(event.target.value); setInventory(null); setInstallStatus("");
+          }}>
+            <option value="">Без подбора под ПК</option>
+            {devices.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
+          </select></label>
+          {device && (inventory ? <p>CPU {inventory.cpu} · RAM {gib(inventory.ram_bytes)} · На выбранном диске {gib(inventory.disk_free_bytes)}.
+            GPU {inventory.gpus.map(gpu => `${gpu.name} (${gib(gpu.vram_bytes)})`).join(", ") || "нет данных"}. Пакет Studio использует CPU.</p>
+            : <p>Недостаточно данных о ПК. Откройте локальный обработчик и дождитесь обновления.</p>)}
+          <label>Язык<select value={language} onChange={event => setLanguage(event.target.value)}>
+            <option value="">Любой</option><option value="ru">Русский</option><option value="en">Английский</option>
+          </select></label>
+          <fieldset className="model-catalog-options">
+            <legend>Возможности</legend>
+            <label><input type="checkbox" checked={supported} onChange={event => setSupported(event.target.checked)} /> Профили Studio</label>
+            <label><input type="checkbox" checked={speakers} onChange={event => setSpeakers(event.target.checked)} /> Разделение спикеров</label>
+            <label><input type="checkbox" checked={timestamps} onChange={event => setTimestamps(event.target.checked)} /> Таймкоды слов</label>
+          </fieldset>
+        </div>
+      </details>
     </form>
     {pending && items === null && <p role="status">Загружаем каталог…</p>}
     {error && <p role="alert">{error}</p>}
@@ -303,5 +311,5 @@ export function LocalModelCatalog({ devices, csrf, onCsrf, onModelScreenChange, 
           }}>Использовать в транскрипции</button>}
       </footer>
     </section>}
-  </details>;
+  </CatalogContainer>;
 }

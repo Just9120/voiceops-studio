@@ -1,17 +1,23 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, rateLimitMessage } from "./apiClient";
+import { StudioLoginShell } from "./StudioLoginShell";
 
-export function PasswordResetPanel({ onReset }: { onReset?: () => void } = {}) {
+export function PasswordResetPanel({ onReset, onBack, backLabel = "Вернуться ко входу" }: {
+  onReset?: () => void;
+  onBack?: () => void;
+  backLabel?: string;
+} = {}) {
   const [token, setToken] = useState(() => {
     const match = /^#password-reset=([A-Za-z0-9_-]{32,128})$/.exec(window.location.hash);
     return match?.[1] ?? "";
   });
-  const [open, setOpen] = useState(Boolean(token));
+  const heading = useRef<HTMLHeadingElement>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
-    if (token) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    if (token) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    heading.current?.focus();
   }, [token]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -43,15 +49,27 @@ export function PasswordResetPanel({ onReset }: { onReset?: () => void } = {}) {
       }
     } finally { setPending(false); }
   }
-  return <section className="card login">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Забыли пароль?</button>
-    {open && <form onSubmit={submit} aria-label="Восстановление доступа">
-      <h2>{token ? "Новый пароль" : "Восстановление доступа"}</h2>
-      {token ? <label>Новый пароль<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required /></label>
-        : <label>Email аккаунта<input name="email" type="email" autoComplete="username" required /></label>}
-      <button type="submit" className="primary" disabled={pending}>{pending ? "Отправляем…" : token ? "Изменить пароль" : "Получить письмо"}</button>
-      {token && <button type="button" disabled={pending} onClick={() => { setToken(""); setError(""); }}>Запросить новую ссылку</button>}
-    </form>}
-    {message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}
-  </section>;
+  return <StudioLoginShell showAccountBadge={false}>
+    <header className="workspace-heading">
+      <h1 className="page-title" ref={heading} tabIndex={-1}>{token ? "Новый пароль" : "Сброс пароля"}</h1>
+      <p id="password-reset-hint">{token ? "Не меньше 12 символов." : "Введите почту, с которой вы входите в Studio."}</p>
+    </header>
+    <form className="card login studio-login-card password-reset-card" onSubmit={submit} aria-label="Восстановление доступа">
+      {token ? <label key="new-password">Новый пароль<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024}
+        required aria-describedby="password-reset-hint" /></label>
+        : <label key="email">Почта<input name="email" type="email" autoComplete="username" required aria-describedby="password-reset-hint" /></label>}
+      <button type="submit" className="primary" disabled={pending}>
+        {pending ? "Отправляем…" : token ? "Сохранить новый пароль" : "Отправить письмо"}
+      </button>
+      {token ? <button type="button" className="secondary" disabled={pending} onClick={() => {
+        setToken("");
+        setError("");
+        setMessage("");
+      }}>Запросить новую ссылку</button>
+        : onBack ? <button type="button" className="secondary" disabled={pending} onClick={onBack}>{backLabel}</button>
+          : <a className="button-like secondary" href="/">{backLabel}</a>}
+      {message && <p role="status">{message}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
+    </form>
+  </StudioLoginShell>;
 }

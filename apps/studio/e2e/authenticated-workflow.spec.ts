@@ -834,7 +834,7 @@ test('transcript maintenance stays fail-closed without Google authority', async 
     ),
   ).toBeVisible();
   for (const operationName of [
-    'Привести документы к текущему формату',
+    'Единое оформление',
     'Учесть готовые документы в Studio',
   ]) {
     const operation = page.getByRole('region', { name: operationName });

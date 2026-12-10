@@ -431,7 +431,7 @@ const ACCESS_RECONNECT_REASONS = new Set([
 
 const OPERATION_COPY = {
   standardization: {
-    title: "Привести документы к текущему формату",
+    title: "Единое оформление",
     description:
       "Проверяет выбранный Google Doc или папку с подпапками и обновляет только документы со старым оформлением. " +
       "Уже актуальные документы пропускаются, а существующая корректная дата создания сохраняется.",
@@ -1252,7 +1252,10 @@ function MaintenanceOperationCard({
       data-focused={focused || undefined}
     >
       <h3 className={focused ? "visually-hidden" : undefined} id={`transcript-maintenance-${workflow}-title`}>{copy.title}</h3>
-      {!focused && <p>{copy.description}</p>}
+      {!focused && <details className="technical-details maintenance-operation-details">
+        <summary>Что проверяет Studio</summary>
+        <p>{copy.description}</p>
+      </details>}
       <div className="maintenance-target" hidden={focused}>
         <p className="muted">
           Сначала выполните проверку — она ничего не изменит. Содержимое
@@ -1685,7 +1688,7 @@ export function TranscriptCatalogMigrationPanel({
         <p>
           Подключите отдельный доступ, чтобы проверять и приводить готовые
           документы к текущему формату. Сами действия находятся в разделе
-          «Транскрибации → Документы».
+          «Расшифровки → Документы».
         </p>
         <details className="technical-details">
           <summary>Почему нужен отдельный доступ</summary>
@@ -1772,23 +1775,10 @@ export function TranscriptCatalogMigrationPanel({
       aria-labelledby="transcript-maintenance-title"
       data-focused={focusedScreen || undefined}
     >
-      <h2 id="transcript-maintenance-title" className={focusedScreen ? "visually-hidden" : undefined}>
+      <h2 id="transcript-maintenance-title" className="visually-hidden">
         Проверка и обновление Google Docs
       </h2>
-      <p hidden={focusedScreen !== null}>
-        Выберите один документ или папку с подпапками. Сначала Studio покажет,
-        что изменится, и только затем предложит отдельное подтверждение.
-      </p>
-      <details className="technical-details" hidden={focusedScreen !== null}>
-        <summary>Чем отличаются операции</summary>
-        <p>
-          Обновление формата изменяет только подходящие Google Docs. Учёт
-          готовых документов сохраняет только служебные metadata Studio и не
-          изменяет содержимое Google Docs. Проверка и подтверждение у операций
-          независимы.
-        </p>
-      </details>
-      <div className={`maintenance-workspace-access ${accessStatus.tone}`} role={accessStatus.tone === "error" ? "alert" : "status"} hidden={focusedScreen !== null}>
+      <div className={`maintenance-workspace-access ${accessStatus.tone}`} role={accessStatus.tone === "error" ? "alert" : "status"} hidden={focusedScreen !== null || operationReady}>
         {accessStatus.tone === "error" && <h3>Нужен доступ к Google Drive</h3>}
         <p>{accessStatus.message}</p>
         {!operationReady && onOpenConnections && (
@@ -1812,11 +1802,15 @@ export function TranscriptCatalogMigrationPanel({
         />
         <div className="transcript-maintenance-secondary" hidden={focusedScreen === "standardization"}>
           <section className="card transcript-maintenance-operation" aria-labelledby="transcript-manifest-title" hidden={focusedScreen !== null}>
-            <h3 id="transcript-manifest-title">Манифест</h3>
-            <p>Сохраните JSON со связями исходников, настройками и готовыми документами в выбранную папку Google Drive. Текст транскрипций и ключи в файл не входят.</p>
+            <h3 id="transcript-manifest-title">Список документов</h3>
+            <p className="maintenance-task-description"><strong>Каталог документов</strong><span>Список готовых расшифровок</span></p>
             <button ref={manifestTrigger} type="button" className="secondary" disabled={!pickerReady || exportPending || clearPending} onClick={() => void chooseManifestFolder()}>
               {exportPending ? "Открываем Google Drive…" : "Сохранить список в Google Drive"}
             </button>
+            <details className="technical-details">
+              <summary>Что входит в список</summary>
+              <p>Сохраните JSON со связями исходников, настройками и готовыми документами в выбранную папку Google Drive. Текст транскрипций и ключи в файл не входят.</p>
+            </details>
             {!focusedScreen && exportMessage && <p role="status">{exportMessage}</p>}
             {!focusedScreen && exportUrl && <a href={exportUrl} target="_blank" rel="noopener noreferrer">Открыть сохранённый список</a>}
           </section>
@@ -1875,6 +1869,15 @@ export function TranscriptCatalogMigrationPanel({
           </footer>
         </div>
       )}
+      <details className="technical-details" hidden={focusedScreen !== null}>
+        <summary>Чем отличаются операции</summary>
+        <p>
+          Обновление формата изменяет только подходящие Google Docs. Учёт
+          готовых документов сохраняет только служебные metadata Studio и не
+          изменяет содержимое Google Docs. Проверка и подтверждение у операций
+          независимы.
+        </p>
+      </details>
       {onOpenHistory && !focusedScreen && <footer className="actions maintenance-workspace-footer">
         <button type="button" className="secondary" onClick={onOpenHistory}>К истории</button>
       </footer>}
