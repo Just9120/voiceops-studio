@@ -22,7 +22,10 @@ export function CompanionDownloadLink({ release, onRequest }: { release: Compani
     }}>Скачать установщик Windows</a>;
 }
 
-export function CompanionRelease({ onRequestDownload }: { onRequestDownload?: (release: CompanionInstaller) => void }) {
+export function CompanionRelease({ onShowDetails, onReleaseChange }: {
+  onReleaseChange?: (release: CompanionInstaller | null) => void;
+  onShowDetails?: (release: CompanionInstaller) => void;
+}) {
   const [state, setState] = useState<ReleaseState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [copyMessage, setCopyMessage] = useState("");
@@ -52,8 +55,10 @@ export function CompanionRelease({ onRequestDownload }: { onRequestDownload?: (r
     timeout: "Studio не дождалась ответа об установщике. Попробуйте ещё раз.",
   };
   const release = state.status === "ready" ? state.release : null;
-  return <section className="notice" aria-labelledby="companion-release-title">
-    <h4 id="companion-release-title">Подключить компьютер</h4>
+  useEffect(() => { onReleaseChange?.(release); }, [onReleaseChange, release]);
+  return <section className={onShowDetails ? "card companion-installer-card" : "notice"} aria-labelledby="companion-release-title">
+    {onShowDetails ? <h2 id="companion-release-title">Установщик</h2>
+      : <h4 id="companion-release-title">Подключить компьютер</h4>}
     {state.status !== "ready" && <>
       <p role="status">{messages[state.status]}</p>
       {state.status !== "loading" && <button type="button" onClick={() => {
@@ -61,11 +66,20 @@ export function CompanionRelease({ onRequestDownload }: { onRequestDownload?: (r
         setAttempt(value => value + 1);
       }}>Проверить установщик снова</button>}
     </>}
-    {release && <div className="companion-release-panels">
+    {release && onShowDetails && <>
+      <dl className="companion-file-details">
+        <div><dt>Платформа</dt><dd>Windows x64</dd></div>
+        <div><dt>Версия</dt><dd>{release.version}</dd></div>
+        <div><dt>Размер</dt><dd>{Math.ceil(release.bytes / 1048576)} МиБ</dd></div>
+      </dl>
+      <p className="muted">Закрытая тестовая сборка без цифровой подписи. Проверьте SHA‑256 перед запуском.</p>
+      <button type="button" className="secondary" onClick={() => onShowDetails(release)}>Сведения о файле</button>
+    </>}
+    {release && !onShowDetails && <div className="companion-release-panels">
       <div>
         <p>Закрытая тестовая сборка для Windows x64, версия {release.version}, {Math.ceil(release.bytes / 1048576)} МиБ.
           Установщик без цифровой подписи. Сравните SHA‑256 скачанного файла со значением на этом экране. Запускайте файл только при совпадении.</p>
-        <CompanionDownloadLink release={release} onRequest={() => onRequestDownload?.(release)} />
+        <CompanionDownloadLink release={release} />
         <p>После запуска подтвердите подключение в браузере. Модели устанавливаются отдельно.</p>
       </div>
       <div className="companion-checksum">

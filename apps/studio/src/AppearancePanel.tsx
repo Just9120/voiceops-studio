@@ -55,8 +55,7 @@ export function AppearancePanel({
   }, []);
 
   return (
-    <section className="studio-appearance" aria-labelledby="appearance-settings-title">
-      <h2 id="appearance-settings-title">Оформление</h2>
+    <section className="studio-appearance" aria-label="Оформление">
       <p className="muted">{descriptions[theme]}</p>
       <div className="card studio-appearance-card">
         <h3>Тема</h3>
@@ -70,8 +69,8 @@ export function AppearancePanel({
               aria-pressed={theme === value}
               onClick={() => onThemeChange(value)}
             >
-              <span>{label}</span>
-              {theme === value && <span className="studio-appearance-selected" aria-hidden="true">✓</span>}
+              <span className="studio-appearance-label">{label}<small>{theme === value ? "Выбрана" : "Применить тему"}</small></span>
+              <span className="studio-appearance-selected" aria-hidden="true" />
             </button>
           ))}
         </div>
@@ -90,12 +89,12 @@ export function AppearancePanel({
                   disabled={accentDisabled}
                   onClick={() => onAccentChange(value)}
                 >
-                  <span className="studio-accent-swatch" aria-hidden="true" />
-                  <span>{label}</span>
-                  {accent === value && <span className="studio-appearance-selected" aria-hidden="true">✓</span>}
+                  <span className="studio-appearance-label">{label}<small>{accent === value ? "Выбран" : "Применить цвет"}</small></span>
+                  <span className="studio-appearance-selected studio-accent-swatch" aria-hidden="true" />
                 </button>
               ))}
             </div>
+            <p className="studio-appearance-hint"><strong>Акцент OLED</strong><span>Цвет основных кнопок, выбранных элементов и клавиатурного фокуса.</span></p>
           </div>
         ) : (
           <>

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1280,height:720}]) {
+for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:1440,height:900}]) {
   test(`public information works without login or API at ${viewport.width}px`, async ({page}) => {
     await page.setViewportSize(viewport);
     const apiRequests: string[] = [];
@@ -12,9 +12,9 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
       return route.abort();
     });
     for (const [path, heading] of [
-      ['/about.html', 'Из записи — в удобный текст'],
+      ['/about.html', 'О VoiceOps Studio'],
       ['/privacy.html', 'Обработка данных'],
-      ['/terms.html', 'Правила личного использования'],
+      ['/terms.html', 'Правила использования'],
     ]) {
       const response = await page.goto(path);
       expect(response?.status()).toBe(200);
@@ -146,6 +146,18 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
       },
       recent_deliveries: [],
     }}));
+    await page.goto('/settings');
+    const sections = page.getByRole('region',{name:'Основное'});
+    await expect(sections.getByRole('button')).toHaveCount(3);
+    await expect(page.getByRole('region',{name:'Управление'}).getByRole('button')).toHaveCount(3);
+    await sections.getByRole('button',{name:'Подключения',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Подключения',level:1})).toBeVisible();
+    const jump = page.getByRole('navigation',{name:'На этой странице'});
+    await expect(jump.getByRole('link')).toHaveCount(3);
+    await jump.getByRole('link',{name:'Компьютер',exact:true}).press('Enter');
+    await expect(page.getByRole('heading',{name:'Компьютер',level:2})).toBeFocused();
+    await page.getByRole('button',{name:/Уведомления.*Доставка в Telegram/}).click();
+    await expect(page.getByRole('tab',{name:'Уведомления',exact:true})).toHaveAttribute('aria-selected','true');
     await page.goto('/settings/appearance');
     const themes = page.getByRole('group', {name:'Тема интерфейса', exact:true});
     const light = themes.getByRole('button', {name:'Светлая', exact:true});
@@ -153,15 +165,9 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await expect(themes.getByRole('button')).toHaveCount(4);
     const lightBox = (await light.boundingBox())!;
     const darkBox = (await dark.boundingBox())!;
-    const settingsBox = (await page.locator('.settings-detail').boundingBox())!;
-    if (viewport.width === 390) {
-      expect(lightBox.x).toBeCloseTo(darkBox.x);
-      expect(darkBox.y).toBeGreaterThan(lightBox.y);
-    } else {
-      expect(lightBox.y).toBeCloseTo(darkBox.y);
-      expect(darkBox.x).toBeGreaterThan(lightBox.x);
-      expect(lightBox.width + darkBox.width).toBeLessThan(settingsBox.width - 40);
-    }
+    expect(lightBox.x).toBeCloseTo(darkBox.x);
+    expect(darkBox.y).toBeGreaterThan(lightBox.y);
+    expect(lightBox.width).toBeCloseTo(darkBox.width);
     const oled = themes.getByRole('button', {name:'OLED', exact:true});
     await oled.click();
     await expect(oled).toHaveAttribute('aria-pressed','true');
@@ -212,6 +218,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
       return route.fulfill({json:{ok:true}});
     });
     await page.goto('/settings/connections');
+    await page.getByText('Сервисы распознавания и ключи',{exact:true}).click();
     const anchors = page.getByRole('navigation', {name:'На этой странице'});
     const computer = page.getByRole('heading', {name:'Компьютер', exact:true});
     await anchors.getByRole('link', {name:'Компьютер', exact:true}).press('Enter');
@@ -915,6 +922,40 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
   });
 }
 
+for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
+  test(`anonymous password recovery shows both screens at ${viewport.width}px`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await fixtures(page);
+    await page.route('**/api/auth/session', route => route.fulfill({status:401, json:{detail:'synthetic-no-session'}}));
+    const requests: unknown[] = [];
+    await page.route('**/api/auth/password-reset/request', route => {
+      requests.push(route.request().postDataJSON());
+      return requests.length === 1
+        ? route.fulfill({status:429, headers:{'Retry-After':'75'}, json:{}})
+        : route.fulfill({json:{accepted:true, delivery:'configured'}});
+    });
+    await page.goto('/#password-reset=' + 'r'.repeat(43));
+    await expect(page.getByRole('heading',{name:'Новый пароль',level:1})).toBeFocused();
+    await expect(page.getByText('Не меньше 12 символов.')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Сохранить новый пароль'})).toBeInViewport({ratio:1});
+    await page.getByLabel('Новый пароль').fill('synthetic password fixture');
+    await page.getByRole('button',{name:'Запросить новую ссылку'}).click();
+    await expect(page.getByRole('heading',{name:'Сброс пароля',level:1})).toBeFocused();
+    const email=page.getByRole('textbox',{name:'Почта',exact:true});
+    await expect(email).toHaveValue('');
+    await email.fill('synthetic@example.test');
+    const send=page.getByRole('button',{name:'Отправить письмо',exact:true});
+    await send.click();
+    await expect(page.getByRole('alert')).toContainText('Попробуйте снова через 2 минуты');
+    await send.click();
+    await expect(page.getByRole('status')).toContainText('Если аккаунт существует');
+    expect(requests).toEqual([{email:'synthetic@example.test'},{email:'synthetic@example.test'}]);
+    await noHorizontalOverflow(page);
+    await page.getByRole('button',{name:'Вернуться ко входу',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Вход в VoiceOps Studio',level:1})).toBeVisible();
+  });
+}
+
 test('a reset link is usable in an already authenticated browser without retaining the token in URL', async ({page}) => {
   await fixtures(page);
   const token = 'x'.repeat(43);
@@ -927,7 +968,7 @@ test('a reset link is usable in an already authenticated browser without retaini
     await route.fulfill({json: {ok: true}});
   });
   await page.route('**/api/auth/session', route => route.fulfill({status: 401, json: {detail: 'Synthetic revoked session'}}));
-  await page.getByRole('button', {name: 'Изменить пароль', exact: true}).click();
+  await page.getByRole('button', {name: 'Сохранить новый пароль', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Войти', exact: true})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Забыли пароль?', exact: true})).toHaveCount(0);
   expect(await page.evaluate(() => window.location.hash)).toBe('');
@@ -1059,7 +1100,11 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
           summary:{standardized_count:1,already_current_count:0,blocked_count:1}}}});
     });
     await page.goto('/transcriptions?mode=maintenance');
-    const operation = page.getByRole('region',{name:'Привести документы к текущему формату'});
+    const explanation = page.getByText('Чем отличаются операции', {exact: true});
+    await explanation.click();
+    await expect(page.getByText(/^Выберите один документ или папку с подпапками\./)).toBeVisible();
+    await explanation.click();
+    const operation = page.getByRole('region',{name:'Единое оформление'});
     await operation.getByRole('button',{name:'Выбрать папку',exact:true}).click();
     await page.getByRole('dialog').getByRole('button',{name:'Выбрать эту папку',exact:true}).click();
     const check = operation.getByRole('button',{name:'Проверить документы'});
@@ -1101,7 +1146,7 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     })).toBe(true);
     await back.click();
     await expect(operation.getByRole('button',{name:'Сменить папку',exact:true})).toBeFocused();
-    await expect(page.getByRole('heading',{level:1,name:'Обслуживание документов'})).toBeVisible();
+    await expect(page.getByRole('heading',{level:1,name:'Оформление и список документов'})).toBeVisible();
     await page.getByRole('button',{name:'К истории',exact:true}).click();
     await expect(page).toHaveURL(/mode=history$/);
   });
@@ -1533,7 +1578,13 @@ for (const viewport of [{width:390,height:844},{width:768,height:1024},{width:12
     await page.route('**/api/projects/*/jobs/batch*', route => { sideEffects.push(route.request().url()); return route.abort(); });
     await page.route('**/api/local-execution/devices/*/model-install', route => { sideEffects.push(route.request().url()); return route.abort(); });
     await page.goto('/settings/devices');
-    await page.getByText('Каталог локальных речевых моделей',{exact:true}).click();
+    await page.getByRole('button',{name:'Каталог моделей',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Каталог моделей',level:1})).toBeFocused();
+    await expect(page.getByRole('searchbox',{name:'Название модели'})).toBeInViewport({ratio:1});
+    await expect(page.getByRole('combobox',{name:'Сортировка'})).toBeInViewport({ratio:1});
+    await expect(page.getByRole('checkbox',{name:'Проверены на этом ПК'})).toBeInViewport({ratio:1});
+    await expect(page.getByRole('button',{name:'Найти модели'})).toBeInViewport({ratio:1});
+    await page.getByText('Дополнительные параметры',{exact:true}).click();
     await page.getByRole('combobox',{name:'Компьютер для подбора'}).selectOption(device);
     await page.getByRole('button',{name:'Найти модели'}).click();
     const item = page.getByRole('button',{name:title,exact:true});

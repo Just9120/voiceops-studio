@@ -9,9 +9,8 @@ it("requests access email without revealing whether the account exists", async (
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({accepted: true, delivery: "configured"})));
   vi.stubGlobal("fetch", fetcher);
   render(<PasswordResetPanel />);
-  await userEvent.click(screen.getByRole("button", { name: "Забыли пароль?" }));
-  await userEvent.type(screen.getByLabelText("Email аккаунта"), "synthetic@example.test");
-  await userEvent.click(screen.getByRole("button", { name: "Получить письмо" }));
+  await userEvent.type(screen.getByLabelText("Почта"), "synthetic@example.test");
+  await userEvent.click(screen.getByRole("button", { name: "Отправить письмо" }));
   expect(await screen.findByText(/Если аккаунт существует/)).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith("/api/auth/password-reset/request", expect.objectContaining({ method: "POST" }));
 });
@@ -23,9 +22,11 @@ it("removes the single-use token from the URL and confirms the new password", as
   vi.stubGlobal("fetch", fetcher);
   render(<PasswordResetPanel />);
   expect(window.location.hash).toBe("");
+  expect(screen.getByRole("heading", { level: 1, name: "Новый пароль" })).toHaveFocus();
+  expect(screen.getByLabelText("Новый пароль")).toHaveAccessibleDescription("Не меньше 12 символов.");
   expect(screen.queryByText(token)).not.toBeInTheDocument();
   await userEvent.type(screen.getByLabelText("Новый пароль"), "synthetic-new-password");
-  await userEvent.click(screen.getByRole("button", { name: "Изменить пароль" }));
+  await userEvent.click(screen.getByRole("button", { name: "Сохранить новый пароль" }));
   expect(await screen.findByText(/Пароль изменён/)).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith("/api/auth/password-reset/confirm", expect.objectContaining({
     body: JSON.stringify({token, new_password: "synthetic-new-password"})
@@ -46,8 +47,7 @@ it.each([
   else fetcher.mockResolvedValue(failure);
   vi.stubGlobal("fetch", fetcher);
   render(<PasswordResetPanel />);
-  await userEvent.click(screen.getByRole("button", { name: "Забыли пароль?" }));
-  await userEvent.type(screen.getByLabelText("Email аккаунта"), "synthetic@example.test");
-  await userEvent.click(screen.getByRole("button", { name: "Получить письмо" }));
+  await userEvent.type(screen.getByLabelText("Почта"), "synthetic@example.test");
+  await userEvent.click(screen.getByRole("button", { name: "Отправить письмо" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
 });
