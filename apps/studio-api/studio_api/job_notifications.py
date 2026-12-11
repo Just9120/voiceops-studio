@@ -557,14 +557,16 @@ def _dispatch_claim(
     # order and hold both rows through the bounded send and acknowledgement.
     job = db.get(TranscriptionJob, claim.job_id, with_for_update=True)
     row = db.get(JobNotificationDelivery, claim.delivery_id, with_for_update=True)
-    current = _utc_naive(now)
     if (
         row is None
         or row.state != "claimed"
         or row.claim_token != claim.claim_token
         or row.claim_expires_at is None
-        or row.claim_expires_at <= current
     ):
+        return False
+    current = _utc_naive(now)
+    claim_expires_at = _utc_naive(row.claim_expires_at)
+    if claim_expires_at <= current:
         return False
     lock_owner_notification_preferences(db, row.owner_user_id)
     user = db.get(User, row.owner_user_id)
@@ -572,7 +574,7 @@ def _dispatch_claim(
     if not _delivery_is_current(row, job, preference, user, settings):
         _suppress_delivery(row, current)
         return True
-    if row.claim_expires_at <= _utc_naive(now):
+    if claim_expires_at <= _utc_naive(now):
         return False
     success, error_code = transport(_notification_payload(claim), settings=settings)
     return complete_job_notification(

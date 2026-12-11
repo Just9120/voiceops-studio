@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import sys
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "apps/studio-api"))
 os.environ.setdefault("STUDIO_DATABASE_URL", "sqlite+pysqlite:///:memory:")
 
-from studio_api.db import Base  # noqa: E402
+from studio_api.db import Base, engine  # noqa: E402
 from studio_api import job_notifications, models as m  # noqa: E402
 from studio_api.job_notifications import (  # noqa: E402
     JobNotificationClaim,
@@ -86,6 +87,29 @@ def db():
         engine.dispose()
 
 
+@pytest.fixture(params=["sqlite", "postgresql"])
+def dispatch_db(request):
+    if request.param == "sqlite":
+        yield request.getfixturevalue("db")
+        return
+    if engine.dialect.name != "postgresql":
+        if os.environ.get("CI") == "true":
+            pytest.fail("PostgreSQL job notification dispatch is required in CI")
+        pytest.skip("PostgreSQL job notification dispatch requires the isolated studio_test database")
+    assert engine.url.host in {"127.0.0.1", "localhost"} and engine.url.database == "studio_test"
+    schema = "job_notification_" + uuid.uuid4().hex
+    isolated = engine.execution_options(schema_translate_map={None: schema})
+    with engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    try:
+        Base.metadata.create_all(isolated)
+        with sessionmaker(bind=isolated, expire_on_commit=False)() as session:
+            yield session
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+
+
 def job_fixture(db, *, status=m.JobStatus.failed, attempt_count=1):
     owner = m.User(email="owner@example.com", status=m.UserStatus.active)
     db.add(owner)
@@ -98,7 +122,6 @@ def job_fixture(db, *, status=m.JobStatus.failed, attempt_count=1):
         owner_user_id=owner.id,
         status=status,
         provider="elevenlabs",
-        provider_credential_id="credential",
         output_drive_folder_id="folder",
         attempt_count=attempt_count,
         finished_at=NOW if status in {m.JobStatus.failed, m.JobStatus.completed} else None,
@@ -506,7 +529,8 @@ def test_automatic_retry_only_accepts_allowlisted_durable_transient_failure(db):
 
 
 @pytest.mark.parametrize("change", ["retried", "reclaimed", "opted_out", "expired"])
-def test_dispatch_rejects_stale_claim_before_calling_transport(db, monkeypatch, change):
+def test_dispatch_rejects_stale_claim_before_calling_transport(dispatch_db, monkeypatch, change):
+    db = dispatch_db
     owner, job, _relation = job_fixture(db)
     config = settings(telegram=True, owner=owner.id)
     db.add(m.UserNotificationPreference(user_id=owner.id, telegram_enabled=True))
@@ -547,7 +571,8 @@ def test_dispatch_rejects_stale_claim_before_calling_transport(db, monkeypatch, 
     }[change]
 
 
-def test_dispatch_retries_with_injected_transport(db):
+def test_dispatch_retries_with_injected_transport(dispatch_db):
+    db = dispatch_db
     owner, job, _relation = job_fixture(db, status=m.JobStatus.completed)
     config = settings(telegram=True, owner=owner.id)
     db.add(m.UserNotificationPreference(user_id=owner.id, telegram_enabled=True))
@@ -566,6 +591,11 @@ def test_dispatch_retries_with_injected_transport(db):
     assert process_one_job_notification(
         session_factory=factory, settings=config, now=NOW + timedelta(seconds=30), transport=transport,
     )
+    assert len(sent) == 2
     assert sent[0] == sent[1]
     assert set(sent[0]) == {"title", "body", "url", "kind"}
-    assert db.query(m.JobNotificationDelivery).one().state == "delivered"
+    row = db.query(m.JobNotificationDelivery).one()
+    assert row.state == "delivered"
+    assert row.delivered_at is not None
+    assert row.attempt_count == 2
+    assert row.error_code is None
