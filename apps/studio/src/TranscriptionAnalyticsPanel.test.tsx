@@ -73,21 +73,28 @@ it("opens detailed analytics from the actual 30-day summary and returns to the s
   function HistoryFixture() {
     const [expanded, setExpanded] = useState(false);
     return <HistoryAnalytics projectId="fixture-project" csrf="synthetic"
-      onCsrf={vi.fn()} expanded={expanded} onExpanded={setExpanded} />;
+      onCsrf={vi.fn()} detailOpen={expanded} onDetailOpen={setExpanded} />;
   }
   try {
     const view = render(<HistoryFixture />);
+    const toggle = screen.getByRole("button", { name: "Показать" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(requests).toHaveLength(0);
+    await userEvent.click(toggle);
     expect(await screen.findByText("Не удалось загрузить сводку.")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
     expect(await screen.findByText("Среднее время распознавания")).toBeVisible();
     expect(requests).toHaveLength(2);
-    await userEvent.click(screen.getByRole("button", { name: "Показать" }));
+    await userEvent.click(screen.getByRole("button", { name: "Открыть подробную аналитику" }));
     expect(await screen.findByText("Агрегаты за всё время проекта без текстов транскриптов и приватных идентификаторов.")).toBeVisible();
     expect(screen.getByRole("heading", { name: "Аналитика расшифровок" })).toHaveFocus();
     expect(requests[2]).not.toContain("window_days");
     await userEvent.click(screen.getByRole("button", { name: "К истории" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Показать" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Открыть подробную аналитику" })).toHaveFocus());
     expect(screen.getByText("За 30 дней")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Свернуть" }));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("За 30 дней")).not.toBeVisible();
     view.unmount();
   } finally {
     vi.unstubAllGlobals();

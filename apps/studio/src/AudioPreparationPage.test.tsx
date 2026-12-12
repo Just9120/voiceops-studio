@@ -157,7 +157,7 @@ describe("AudioPreparationPage", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Проверить исходник: Старая запись" }));
     await userEvent.click(screen.getByRole("button", { name: "Выбрать источник" }));
-    expect(screen.getByRole("heading", { name: "Добавить файлы" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "С устройства" })).toHaveFocus();
     expect(fetchMock.mock.calls.filter(([input, init]) => !String(input).endsWith("/workspace") && init?.method === "POST")).toEqual([]);
   });
 
@@ -460,15 +460,12 @@ describe("AudioPreparationPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     try {
       render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
-      const add = screen.getByRole("button", { name: "Добавить файлы", exact: true });
-      await waitFor(() => expect(add).toBeEnabled());
-      await userEvent.click(add);
-      const choose = await screen.findByRole("button", { name: "Из Google Drive" });
+      const choose = screen.getByRole("button", { name: "Google Drive", exact: true });
+      await waitFor(() => expect(choose).toBeEnabled());
       await userEvent.click(choose);
       expect(await screen.findByText(/Studio не подтвердила добавление/)).toBeInTheDocument();
       expect(choose).toBeEnabled();
-      expect(screen.getByRole("heading", { name: "Добавить файлы" })).toBeVisible();
-      await userEvent.click(screen.getByRole("button", { name: "К подготовке" }));
+      expect(screen.getByRole("heading", { name: "Подготовка аудио" })).toBeVisible();
       expect(screen.getByRole("button", { name: "Формат результата" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Проверить файлы и рассчитать" })).toBeDisabled();
     } finally {
@@ -491,8 +488,7 @@ describe("AudioPreparationPage", () => {
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await screen.findByRole("heading", { name: "Готовое аудио" });
     if (flow === "folder") await userEvent.click(screen.getByRole("checkbox", { name: "Автоматически сохранить копию в Google Drive" }));
-    if (flow === "source") await userEvent.click(screen.getByRole("button", { name: "Добавить файлы", exact: true }));
-    const label = flow === "source" ? "Из Google Drive" : flow === "folder" ? "Выбрать папку" : "Сохранить в Google Drive";
+    const label = flow === "source" ? "Google Drive" : flow === "folder" ? "Выбрать папку" : "Сохранить в Google Drive";
     await userEvent.click(screen.getByRole("button", { name: label, exact: true }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Переподключите Google Drive в настройках и повторите выбор.");
     expect(screen.queryByText("google_reauthorization_required")).not.toBeInTheDocument();
@@ -504,7 +500,6 @@ describe("AudioPreparationPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Открыть настройки Google Drive" }));
     expect(navigate.mock.calls[0][0].detail).toEqual({ section: "connections" });
     window.removeEventListener("studio:navigate-settings", navigate);
-    if (flow === "source") await userEvent.click(screen.getByRole("button", { name: "К подготовке" }));
     expect(screen.getByRole("link", { name: "Скачать файл" })).toBeVisible();
     await userEvent.click(screen.getByRole("checkbox", { name: "Автоматически сохранить копию в Google Drive" }));
     if (flow !== "folder") await userEvent.click(screen.getByRole("checkbox", { name: "Автоматически сохранить копию в Google Drive" }));
@@ -573,13 +568,10 @@ describe("AudioPreparationPage", () => {
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
 
     expect(screen.getByRole("heading", { name: "Подготовка аудио" })).toBeInTheDocument();
-    const savedSources = screen
-      .getByText("Выбрать из сохранённых файлов Studio")
-      .closest("details");
-    expect(savedSources).not.toHaveAttribute("open");
-    await userEvent.click(
-      screen.getByText("Выбрать из сохранённых файлов Studio"),
-    );
+    const savedTrigger = screen.getByRole("button", { name: "Из файлов Studio" });
+    await waitFor(() => expect(savedTrigger).toBeEnabled());
+    expect(screen.queryByRole("dialog", { name: "Файлы в Studio" })).not.toBeInTheDocument();
+    await userEvent.click(savedTrigger);
     const source = await screen.findByRole("checkbox", { name: /meeting\.wav/i });
     expect(screen.getByText(/хранится до.*2027/i)).toBeInTheDocument();
     expect(screen.queryByText(/максимум через 24 часа/i)).not.toBeInTheDocument();
@@ -589,6 +581,13 @@ describe("AudioPreparationPage", () => {
     expect(screen.getByText(/если оставить поле пустым, используется имя исходного файла/i)).toBeInTheDocument();
     expect(preview).toBeDisabled();
     await userEvent.click(source);
+    await userEvent.keyboard("{Escape}");
+    expect(savedTrigger).toHaveFocus();
+    expect(preview).toBeDisabled();
+    await userEvent.click(savedTrigger);
+    expect(screen.getByRole("checkbox", { name: /meeting\.wav/i })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: /meeting\.wav/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Добавить файл", exact: true }));
     await waitFor(() => expect(preview).toBeEnabled());
   });
 
@@ -641,8 +640,7 @@ describe("AudioPreparationPage", () => {
       throw new Error(url);
     }));
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
-    await userEvent.click(screen.getByText("Выбрать из сохранённых файлов Studio"));
-    await userEvent.click(await screen.findByRole("checkbox", { name: /Лекция 1\. Предмет/ }));
+    await pickSavedFiles([/Лекция 1\. Предмет/]);
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Как назвать файл" }), "dateTime");
     expect(screen.getByText(/Пример имени: 2026-10-06_12-34-56Z_Лекция 1\. Предмет/)).toBeVisible();
     expect(screen.queryByText("{date}_{time}_{title}")).not.toBeInTheDocument();
@@ -708,8 +706,7 @@ describe("AudioPreparationPage", () => {
       throw new Error(`unexpected request: ${url}`);
     }));
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
-    await userEvent.click(await screen.findByText("Выбрать из сохранённых файлов Studio"));
-    for (const row of rows) await userEvent.click(screen.getByRole("checkbox", { name: new RegExp(row.original_filename, "i") }));
+    await pickSavedFiles(rows.map((row) => new RegExp(row.original_filename, "i")));
 
     expect(screen.getByRole("button", { name: "Режим", exact: true })).toHaveTextContent("Обработать каждый отдельно");
     expect(screen.getByText("Будет создано результатов: 3.")).toBeInTheDocument();
@@ -739,8 +736,7 @@ describe("AudioPreparationPage", () => {
       throw new Error(`unexpected request: ${url}`);
     }));
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
-    await userEvent.click(await screen.findByText("Выбрать из сохранённых файлов Studio"));
-    for (const row of rows) await userEvent.click(screen.getByRole("checkbox", { name: new RegExp(row.original_filename, "i") }));
+    await pickSavedFiles(rows.map((row) => new RegExp(row.original_filename, "i")));
     await userEvent.click(screen.getByRole("button", { name: "Режим", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "Склеить в указанном порядке" }));
     await userEvent.click(screen.getByRole("button", { name: "Готово" }));
@@ -769,8 +765,7 @@ describe("AudioPreparationPage", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
-    await userEvent.click(await screen.findByText("Выбрать из сохранённых файлов Studio"));
-    await userEvent.click(screen.getByRole("checkbox", { name: /large.wav/i }));
+    await pickSavedFiles([/large.wav/i]);
     await userEvent.click(screen.getByRole("button", { name: "Проверить файлы и рассчитать" }));
     expect(await screen.findByText("Суммарный размер файлов превышает доступное место для обработки. Выберите меньше файлов.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Запустить обработку" })).not.toBeInTheDocument();
@@ -788,9 +783,8 @@ describe("AudioPreparationPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await screen.findByRole("heading", { name: "Подготовка аудио" });
-    await userEvent.click(screen.getByRole("button", { name: "Добавить файлы", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "С устройства", exact: true }));
-    expect(screen.getByRole("radio", { name: /^В браузере/ })).toBeChecked();
+    expect(screen.getByRole("button", { name: /^Обработать на устройстве/ })).toBeEnabled();
 
     await userEvent.upload(
       screen.getByLabelText("Выбрать файлы для обработки на устройстве"),
@@ -839,9 +833,8 @@ describe("AudioPreparationPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await screen.findByRole("heading", { name: "Подготовка аудио" });
-    await userEvent.click(screen.getByRole("button", { name: "Добавить файлы", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "С устройства", exact: true }));
-    await userEvent.click(screen.getByRole("radio", { name: /^В Studio/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Обработать в Studio/ }));
     const retention = screen.getByRole("combobox", { name: "Хранить исходники аудио" });
     expect(retention).toHaveValue("7");
     expect(within(retention).getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["3", "7", "30"]);
@@ -853,7 +846,7 @@ describe("AudioPreparationPage", () => {
     expect(retention).toHaveValue("30");
   });
 
-  it("exposes three keyboard-accessible source entries and isolates direct Drive upload from processing controls", async () => {
+  it("exposes four keyboard-accessible inline source entries and isolates direct Drive upload from processing controls", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
@@ -864,25 +857,26 @@ describe("AudioPreparationPage", () => {
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await screen.findByRole("heading", { name: "Подготовка аудио" });
 
-    const add = screen.getByRole("button", { name: "Добавить файлы", exact: true });
-    await waitFor(() => expect(add).toBeEnabled());
-    await userEvent.click(add);
-    const entries = screen.getByRole("group", { name: "Откуда добавить файлы" });
-    expect(within(entries).getAllByRole("button")).toHaveLength(3);
+    const entries = screen.getByRole("group", { name: "Добавить файлы" });
+    await waitFor(() => expect(within(entries).getByRole("button", { name: "Google Drive" })).toBeEnabled());
+    expect(within(entries).getAllByRole("button")).toHaveLength(4);
     const device = within(entries).getByRole("button", { name: "С устройства" });
     device.focus();
     await userEvent.tab();
-    expect(within(entries).getByRole("button", { name: "Из Google Drive" })).toHaveFocus();
+    expect(within(entries).getByRole("button", { name: "Google Drive" })).toHaveFocus();
     await userEvent.tab();
-    expect(within(entries).getByRole("button", { name: "Из Яндекс Диска" })).toHaveFocus();
+    expect(within(entries).getByRole("button", { name: "Яндекс Диск" })).toHaveFocus();
+    await userEvent.tab();
+    expect(within(entries).getByRole("button", { name: "Из файлов Studio" })).toHaveFocus();
     device.focus();
     await userEvent.keyboard("{Enter}");
     expect(device).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Где обработать файлы с устройства")).toHaveFocus();
-    expect(screen.getByRole("radio", { name: /^В браузере/ })).toBeChecked();
-    await userEvent.click(screen.getByRole("button", { name: "К подготовке" }));
-    await waitFor(() => expect(add).toHaveFocus());
-    await userEvent.click(screen.getByRole("button", { name: "В Google Drive без обработки", exact: true }));
+    expect(screen.getByText("Где обработать файлы?")).toHaveFocus();
+    expect(screen.getByRole("button", { name: /^Обработать на устройстве/ })).toBeEnabled();
+    await userEvent.keyboard("{Escape}");
+    expect(device).toHaveFocus();
+    expect(device).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(screen.getByRole("button", { name: "Копировать файлы в Google Drive", exact: true }));
     expect(screen.getByRole("heading", { name: "Загрузить исходные файлы без обработки" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Подготовка", exact: true })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "К подготовке" }));
@@ -890,6 +884,15 @@ describe("AudioPreparationPage", () => {
   });
 });
 
+
+async function pickSavedFiles(names: RegExp[]) {
+  const trigger = screen.getByRole("button", { name: "Из файлов Studio" });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  await userEvent.click(trigger);
+  const picker = screen.getByRole("dialog", { name: "Файлы в Studio" });
+  for (const name of names) await userEvent.click(await within(picker).findByRole("checkbox", { name }));
+  await userEvent.click(within(picker).getByRole("button", { name: names.length === 1 ? "Добавить файл" : "Добавить файлы", exact: true }));
+}
 
 describe("audio UX regression", () => {
   it("recovers persisted legacy audio without creating another processing job", async () => {
@@ -928,8 +931,7 @@ describe("audio UX regression", () => {
     }));
     const user = userEvent.setup();
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
-    await user.click(screen.getByText("Выбрать из сохранённых файлов Studio"));
-    await user.click(await screen.findByRole("checkbox", { name: /Лекция.wav/ }));
+    await pickSavedFiles([/Лекция.wav/]);
     await user.click(screen.getByRole("checkbox", { name: "Уменьшить длинные паузы в аудио или видео" }));
     await user.click(screen.getByText("Дополнительные настройки пауз"));
     const threshold = screen.getByLabelText(/Что считать тишиной/);

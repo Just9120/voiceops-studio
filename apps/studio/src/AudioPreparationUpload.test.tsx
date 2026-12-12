@@ -49,13 +49,12 @@ async function setup(statuses: unknown[] = [active([1]), active([1, 2]), active(
   vi.stubGlobal("fetch", fetchMock);
   const put = vi.spyOn(transport, "uploadFileWithProgress").mockResolvedValue({ ok: true, status: 200 });
   render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
-  const add = await screen.findByRole("button", { name: "Добавить файлы", exact: true });
+  const add = await screen.findByRole("button", { name: "С устройства", exact: true });
   await waitFor(() => expect(add).toBeEnabled());
-  await userEvent.click(add);
   expect(await screen.findByText("Диск подключён")).toBeVisible();
   expect(await screen.findByText("Диск не подключён")).toBeVisible();
   await userEvent.click(await screen.findByRole("button", { name: "С устройства", exact: true }));
-  await userEvent.click(screen.getByRole("radio", { name: /^В Studio/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^Обработать в Studio/ }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Выбрать и загрузить в Studio" })).toBeEnabled());
   const upload = async () => {
     await userEvent.upload(screen.getByLabelText("Выбрать файлы для загрузки в Studio"), new File([new Uint8Array(fileSize)], "reference.wav", { type: "audio/wav" }));

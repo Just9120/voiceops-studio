@@ -1847,9 +1847,9 @@ function PreparationPanel({
   const historyClearBackRef = useRef<HTMLButtonElement>(null);
   const historySummaryRef = useRef<HTMLElement>(null);
   const historyResultsHeading = useRef<HTMLHeadingElement>(null);
-  const [historyAnalyticsExpanded, setHistoryAnalyticsExpanded] = useState(false);
+  const [historyAnalyticsDetailOpen, setHistoryAnalyticsDetailOpen] = useState(false);
   useEffect(() => {
-    if (!historyOnly) setHistoryAnalyticsExpanded(false);
+    if (!historyOnly) setHistoryAnalyticsDetailOpen(false);
   }, [historyOnly]);
   const historyPageRequest = useRef<{ count: number; trigger: HTMLButtonElement } | null>(null);
   const [historyPageMessage, setHistoryPageMessage] = useState("");
@@ -6402,7 +6402,7 @@ function PreparationPanel({
       ))}
       {historyOnly && !historyClearOpen && (
         <HistoryAnalytics projectId={project.id} csrf={csrf} onCsrf={onCsrf}
-          expanded={historyAnalyticsExpanded} onExpanded={setHistoryAnalyticsExpanded} />
+          detailOpen={historyAnalyticsDetailOpen} onDetailOpen={setHistoryAnalyticsDetailOpen} />
       )}
       <section
         id="current-transcriptions"
@@ -6443,7 +6443,7 @@ function PreparationPanel({
           {pinnedTerminalTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
         </div>
       </section>
-      <details className="recent-jobs history-transcriptions" data-history-only={historyOnly || undefined} open={historyOnly || undefined} hidden={reviewingBatch || (historyOnly && historyAnalyticsExpanded)} data-history-review={historyClearOpen || undefined}>
+      <details className="recent-jobs history-transcriptions" data-history-only={historyOnly || undefined} open={historyOnly || undefined} hidden={reviewingBatch || (historyOnly && historyAnalyticsDetailOpen)} data-history-review={historyClearOpen || undefined}>
         <summary id="history-results" ref={historySummaryRef}>Недавние транскрибации · {recentTranscriptions.length}</summary>
         {historyClearMessage && !historyClearOpen && (
           <p role="status" className="notice">
