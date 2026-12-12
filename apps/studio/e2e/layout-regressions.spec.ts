@@ -476,17 +476,20 @@ test('analytics belongs to history and legacy settings links open the history vi
   await page.goto('/settings/analytics');
   await expect(page).toHaveURL(/\/transcriptions\?mode=history$/);
   const summary = page.getByRole('region', {name:'Аналитика расшифровок'});
-  await expect(summary.getByText('За 30 дней')).toBeVisible();
-  await expect(summary.getByText('Не удалось загрузить сводку.')).toBeVisible();
+  await expect(summary.getByText('За 30 дней')).toBeHidden();
   const search = page.getByRole('searchbox', {name:/Поиск по названию/});
   await expect(search).toBeInViewport({ratio: 1});
   await search.fill('Запись 3');
   await summary.getByRole('button', {name:'Показать', exact:true}).click();
+  await expect(summary.getByText('За 30 дней')).toBeVisible();
+  await expect(summary.getByText('Не удалось загрузить сводку.')).toBeVisible();
+  await expect(search).toBeVisible();
+  await summary.getByRole('button', {name:'Открыть подробную аналитику', exact:true}).click();
   await expect(search).toBeHidden();
   await expect(page.getByRole('heading', {name:'Аналитика расшифровок', exact:true})).toBeFocused();
   await page.getByRole('button', {name:'К истории', exact:true}).click();
   await expect(search).toHaveValue('Запись 3');
-  await expect(summary.getByRole('button', {name:'Показать', exact:true})).toBeFocused();
+  await expect(summary.getByRole('button', {name:'Открыть подробную аналитику', exact:true})).toBeFocused();
   await page.getByRole('tab', {name:'Из записи', exact:true}).click();
   await expect(page.getByRole('heading', {name:'Аналитика расшифровок', exact:true})).toHaveCount(0);
   await page.goto('/settings');
@@ -524,10 +527,79 @@ test('Batch selection preserves disabled providers and multiple dictionaries', a
   await noHorizontalOverflow(page);
 });
 
+for (const viewport of [
+  {width:1280,height:720}, {width:768,height:1024}, {width:390,height:844}, {width:390,height:600},
+]) {
+  test(`inline audio sources stay usable at ${viewport.width}×${viewport.height}`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await fixtures(page);
+    await page.goto('/audio');
+    const group = page.getByRole('group', {name:'Добавить файлы', exact:true});
+    const sourceButtons = group.getByRole('button');
+    await expect(sourceButtons).toHaveText(['С устройства','Google Drive','Яндекс Диск','Из файлов Studio']);
+    const device = group.getByRole('button', {name:'С устройства', exact:true});
+    const saved = group.getByRole('button', {name:'Из файлов Studio', exact:true});
+    const settings = page.getByRole('heading', {name:'Подготовка', exact:true});
+    await expect(device).toBeInViewport();
+    await expect(saved).toBeInViewport();
+    await expect(settings).toBeVisible();
+    await device.click();
+    await expect(page.getByText('Где обработать файлы?', {exact:true})).toBeFocused();
+    await page.getByRole('button', {name:/Обработать в Studio/}).click();
+    const retention = page.getByRole('combobox', {name:'Хранить исходники аудио'});
+    await expect(retention).toBeFocused();
+    await expect(retention.locator('option')).toHaveText(['3 дня','7 дней','30 дней']);
+    await page.keyboard.press('Escape');
+    await expect(page.getByText('Где обработать файлы?', {exact:true})).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(device).toBeFocused();
+    await expect(device).toHaveAttribute('aria-expanded','false');
+    await saved.click();
+    const picker = page.getByRole('dialog', {name:'Файлы в Studio'});
+    await expect(picker.getByRole('heading', {name:'Файлы в Studio'})).toBeFocused();
+    await expect(picker.getByText('Сохранённых файлов пока нет.')).toBeVisible();
+    await expect(picker.getByRole('button', {name:'Применить выбор'})).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+    await expect(saved).toBeFocused();
+    await noHorizontalOverflow(page);
+  });
+}
+
+test('inline audio cloud choices open their pickers and cancel without adding files', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await fixtures(page);
+  const root = {path:'disk:/', name:'Мой диск', is_folder:true, fingerprint:'f'.repeat(64),
+    mime_type:null, size_bytes:null, modified:null};
+  await page.route('**/api/yandex/resources/list', route =>
+    route.fulfill({json:{folder:root, items:[], next_offset:null}}));
+  const mutations: string[] = [];
+  await page.route('**/api/projects/*/sources/*', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    mutations.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('/audio');
+  const sources = page.getByRole('group', {name:'Добавить файлы', exact:true});
+  for (const [name, title] of [
+    ['Google Drive', 'Выберите аудио или видео'],
+    ['Яндекс Диск', 'Выберите записи на Яндекс Диске'],
+  ]) {
+    const trigger = sources.getByRole('button', {name, exact:true});
+    await trigger.click();
+    const dialog = page.getByRole('dialog', {name:title, exact:true});
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+  }
+  expect(mutations).toEqual([]);
+  await expect(page.getByRole('heading', {name:'Подготовка', exact:true})).toBeVisible();
+});
+
 test('local WAV result survives route navigation and a truncated WAV requests a healthy copy', async ({page}) => {
   await fixtures(page);
   await page.goto('/audio');
-  await page.getByRole('button', {name: 'Добавить файлы', exact: true}).click();
   await page.getByRole('button', { name: 'С устройства', exact: true }).click();
   const input = page.getByLabel('Выбрать файлы для обработки на устройстве');
   const process = page.getByRole('button', {name: 'Обработать на устройстве', exact: true});
@@ -548,7 +620,6 @@ test('local WAV result survives route navigation and a truncated WAV requests a 
   await input.setInputFiles({name: 'truncated.wav', mimeType: 'audio/wav', buffer: wav.subarray(0, 50)});
   await process.click();
   await expect(page.getByText(/Структура WAV повреждена/)).toBeVisible();
-  await page.getByRole('button', {name: 'Добавить файлы', exact: true}).click();
   await page.getByRole('button', { name: 'С устройства', exact: true }).click();
   await input.setInputFiles({name: 'recording.wav', mimeType: 'audio/wav', buffer: wav});
   await process.click();

@@ -3255,37 +3255,33 @@ button.studio-appearance-option[aria-pressed="true"] {
   gap: 4px;
   text-align: start;
 }
-.audio-source-methods button {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  padding: .65rem .8rem;
+.audio-source-intake {
+  display: grid;
+  gap: 8px;
 }
-.audio-source-methods button strong,
-.audio-source-methods button small {
-  grid-column: 1;
+.audio-source-intake > p {
+  margin: 0;
+  color: var(--studio-muted);
+  font-size: .8125rem;
 }
-.audio-source-methods button::after {
-  content: "";
-  grid-column: 2;
-  grid-row: 1 / 3;
-  width: .42rem;
-  height: .42rem;
-  border: solid currentColor;
-  border-width: 1px 1px 0 0;
-  transform: rotate(45deg);
-}
-.audio-source-alternatives {
+.audio-source-methods {
   display: flex;
   flex-wrap: wrap;
-  gap: .5rem;
-  margin-top: .75rem;
+  gap: 8px;
+}
+.audio-source-intake :is(.audio-source-methods, .audio-input-actions) button {
+  min-height: 44px;
+  max-width: 100%;
+  border-radius: 10px;
+  font-size: .8125rem;
+  font-weight: 500;
+}
+.audio-source-methods button[aria-expanded="true"] {
+  background: var(--studio-active-bg);
+  border-color: var(--studio-primary);
 }
 .audio-source-options small {
   color: var(--studio-muted);
-}
-.audio-source-options button[aria-expanded="true"] {
-  background: var(--studio-active-bg);
-  border-color: var(--studio-primary);
 }
 @media (max-width: 480px) {
   .audio-input-actions button {
@@ -3303,17 +3299,23 @@ button.studio-appearance-option[aria-pressed="true"] {
   background: var(--studio-soft);
 }
 
-fieldset.audio-source-mode-panel {
-  min-inline-size: 0;
-  border: 1px solid var(--studio-border);
+.audio-source-mode-panel {
+  gap: 8px;
+  padding: 12px;
+  border: 0;
   border-radius: 12px;
+  background: var(--studio-bg);
 }
-
-fieldset.audio-source-mode-panel legend {
-  font-weight: 700;
-  padding-inline: 0.25rem;
+.audio-source-mode-panel > p:first-child {
+  color: var(--studio-muted);
+  font-size: .8125rem;
 }
-
+.audio-source-mode-panel .audio-source-options button {
+  padding: 8px 12px;
+  border: 1px solid var(--studio-border);
+  border-radius: 7px;
+  background: var(--studio-soft);
+}
 .audio-source-mode-panel > p,
 .direct-drive-upload-panel h3,
 .direct-drive-upload-panel p {
@@ -3648,18 +3650,33 @@ fieldset.audio-source-mode-panel legend {
   gap: 0.75rem;
   align-items: end;
 }
-.audio-saved-sources {
-  padding: 0.65rem 0.8rem;
-  border: 1px solid var(--studio-border);
-  border-radius: 14px;
-  background: var(--studio-soft);
+.audio-studio-files-dialog.selection-dialog {
+  width: min(620px, calc(100vw - 32px));
+  padding: 16px;
+  border-radius: 22px;
+
 }
-.audio-saved-sources summary {
-  cursor: pointer;
-  font-weight: 800;
+.audio-studio-files-dialog h2 {
+  margin-bottom: .75rem;
+  font-size: 1.25rem;
+
 }
-.audio-saved-sources[open] summary {
-  margin-bottom: 0.75rem;
+.audio-studio-files-list {
+  display: grid;
+  gap: 8px;
+  margin-block: 12px;
+}
+.audio-studio-files-list .audio-source-choice {
+  min-height: 44px;
+}
+.audio-studio-files-list .audio-source-choice:has(input:checked) {
+  background: var(--studio-active-bg);
+}
+.audio-studio-files-dialog > .actions {
+  justify-content: space-between;
+}
+.audio-studio-files-dialog > .actions button.secondary {
+  width: auto;
 }
 .diagnostics-export,
 .diagnostics-bundle-fields,
@@ -5205,28 +5222,69 @@ button.companion-device-entry[data-ready] {
 
 .history-analytics-heading {
   display: flex;
-  align-items: start;
+  align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: .75rem;
+  gap: 8px;
 }
-.history-analytics-heading :is(h2, p) { margin: 0; }
+.history-analytics-heading h2 {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.history-analytics > .history-analytics-card {
+  box-sizing: border-box;
+  padding: 16px;
+  border-radius: 22px;
+}
+.history-analytics-card .history-analytics-heading h2 {
+  font-size: 1.25rem;
+}
+.history-analytics-heading button {
+  flex: 0 0 auto;
+}
+.history-analytics-card button.secondary {
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: .8125rem;
+  font-weight: 500;
+}
+.history-analytics-summary:not([hidden]) {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.history-analytics-summary > :is(button, .notice) {
+  justify-self: start;
+}
+.history-analytics-summary > p {
+  margin: 0;
+  font-size: .8125rem;
+}
 .history-analytics-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-  gap: .75rem;
-  margin-bottom: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
 }
 .history-analytics-metrics > div {
   min-width: 0;
-  border: 1px solid var(--studio-border);
-  border-radius: var(--studio-radius);
-  padding: .65rem;
+  background: var(--studio-bg);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.history-analytics-metrics dt {
+  color: var(--studio-muted);
+  font-size: .8125rem;
 }
 .history-analytics-metrics dd {
-  margin: .25rem 0 0;
-  font-size: 1.2rem;
-  font-weight: 600;
+  margin: 8px 0 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+@media (max-width: 560px) {
+  .history-analytics-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .current-transcription-heading {
@@ -5342,7 +5400,7 @@ button.companion-device-entry[data-ready] {
   min-height: 0;
 }
 @media (max-width: 900px) {
-  .history-analytics > .card {
+  .history-analytics > .card:not(.history-analytics-card) {
     padding: .65rem;
   }
   .history-analytics-heading {
@@ -5351,9 +5409,6 @@ button.companion-device-entry[data-ready] {
   }
   .history-analytics-heading h2 {
     font-size: 1rem;
-  }
-  .history-analytics-metrics {
-    display: none;
   }
   .transcriptions-page[data-transcription-mode="history"]:not([data-history-review]) .workspace-heading p {
     display: none;

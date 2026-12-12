@@ -120,20 +120,22 @@ export function HistoryAnalytics({
   projectId,
   csrf,
   onCsrf,
-  expanded,
-  onExpanded,
+  detailOpen,
+  onDetailOpen,
 }: {
   projectId: string;
   csrf: string;
   onCsrf: (csrf: string) => void;
-  expanded: boolean;
-  onExpanded: (expanded: boolean) => void;
+  detailOpen: boolean;
+  onDetailOpen: (detailOpen: boolean) => void;
 }) {
   const [state, setState] = useState<AnalyticsState>(EMPTY_STATE);
   const [attempt, setAttempt] = useState(0);
-  const openButton = useRef<HTMLButtonElement>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const detailsButton = useRef<HTMLButtonElement>(null);
   const detailTitle = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
+    if (!summaryOpen) return;
     const request = new AbortController();
     const timeout = window.setTimeout(() => request.abort(), ANALYTICS_REQUEST_TIMEOUT_MS);
     let cancelled = false;
@@ -153,45 +155,49 @@ export function HistoryAnalytics({
       window.clearTimeout(timeout);
       request.abort(LATEST_REQUEST_CANCEL_REASON);
     };
-  }, [projectId, attempt]);
+  }, [projectId, attempt, summaryOpen]);
 
   useEffect(() => {
-    if (expanded) detailTitle.current?.focus();
-  }, [expanded]);
+    if (detailOpen) detailTitle.current?.focus();
+  }, [detailOpen]);
 
   const stats = state.data;
   return (
     <div className="transcription-analytics history-analytics">
-      <section className="card" aria-labelledby="history-analytics-title" hidden={expanded}>
+      <section className="card history-analytics-card" aria-labelledby="history-analytics-title" hidden={detailOpen}>
         <div className="history-analytics-heading">
-          <div>
-            <h2 id="history-analytics-title">Аналитика расшифровок</h2>
-            <p className="muted">За 30 дней</p>
-          </div>
-          <button type="button" className="secondary" ref={openButton} onClick={() => onExpanded(true)}>Показать</button>
+          <h2 id="history-analytics-title">Аналитика расшифровок</h2>
+          <button type="button" className="secondary" aria-expanded={summaryOpen} aria-controls="history-analytics-summary"
+            onClick={() => setSummaryOpen((open) => !open)}>{summaryOpen ? "Свернуть" : "Показать"}</button>
         </div>
-        {state.status === "loading" && !stats && <p role="status">Загружаем сводку…</p>}
-        {state.status === "error" && (
-          <div className="notice" role="status">
-            <p>{stats ? "Не удалось обновить сводку. Показаны последние данные." : "Не удалось загрузить сводку."}</p>
-            <button type="button" className="secondary" onClick={() => setAttempt((value) => value + 1)}>Повторить</button>
-          </div>
-        )}
-        {stats && (stats.totals.jobs === 0
-          ? <p role="status">За последние 30 дней расшифровок нет.</p>
-          : <dl className="history-analytics-metrics">
-              <div><dt>Расшифровки</dt><dd>{stats.totals.jobs}</dd></div>
-              <div><dt>Завершены успешно</dt><dd>{stats.success.successful_jobs} · {formatSuccessPercentage(stats.success.percentage)}</dd></div>
-              <div><dt>Среднее время распознавания</dt><dd>{formatDuration(stats.durations.provider_processing.average_seconds)}</dd></div>
-            </dl>)}
+        <div id="history-analytics-summary" className="history-analytics-summary" hidden={!summaryOpen}>
+          <p className="muted">За 30 дней</p>
+          {state.status === "loading" && !stats && <p role="status">Загружаем сводку…</p>}
+          {state.status === "error" && (
+            <div className="notice" role="status">
+              <p>{stats ? "Не удалось обновить сводку. Показаны последние данные." : "Не удалось загрузить сводку."}</p>
+              <button type="button" className="secondary" onClick={() => setAttempt((value) => value + 1)}>Повторить</button>
+            </div>
+          )}
+          {stats && (stats.totals.jobs === 0
+            ? <p role="status">За последние 30 дней расшифровок нет.</p>
+            : <dl className="history-analytics-metrics">
+                <div><dt>Расшифровки</dt><dd>{stats.totals.jobs}</dd></div>
+                <div><dt>Завершены успешно</dt><dd>{stats.success.successful_jobs} · {formatSuccessPercentage(stats.success.percentage)}</dd></div>
+                <div><dt>Среднее время распознавания</dt><dd>{formatDuration(stats.durations.provider_processing.average_seconds)}</dd></div>
+              </dl>)}
+          <button type="button" className="secondary" ref={detailsButton} onClick={() => onDetailOpen(true)}>
+            Открыть подробную аналитику
+          </button>
+        </div>
       </section>
-      {expanded && (
+      {detailOpen && (
         <section className="card" aria-labelledby="history-analytics-detail-title">
           <div className="history-analytics-heading">
             <h2 id="history-analytics-detail-title" tabIndex={-1} ref={detailTitle}>Аналитика расшифровок</h2>
             <button type="button" className="secondary" onClick={() => {
-              onExpanded(false);
-              window.requestAnimationFrame(() => openButton.current?.focus());
+              onDetailOpen(false);
+              window.requestAnimationFrame(() => detailsButton.current?.focus());
             }}>К истории</button>
           </div>
           <TranscriptionAnalyticsPanel projectId={projectId} csrf={csrf} onCsrf={onCsrf}

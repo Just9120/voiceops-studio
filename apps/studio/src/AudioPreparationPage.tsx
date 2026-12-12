@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { lockDocumentScroll } from "./documentScrollLock";
 import { ApiError, api, mutateWithCsrfRetry } from "./apiClient";
 import { ActionMenu } from "./ActionMenu";
 import { SelectionField } from "./SelectionField";
@@ -244,9 +246,9 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const [sources, setSources] = useState<Source[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [sourceMode, setSourceMode] = useState<SourceMode>("drive");
-  const [choosingSources, setChoosingSources] = useState(false);
   const [sourceConnections, setSourceConnections] = useState({ google: "", yandex: "" });
-  const [deviceSourcesOpen, setDeviceSourcesOpen] = useState(false);
+  const [deviceSourceStep, setDeviceSourceStep] = useState<"choose" | "studio" | null>(null);
+  const [savedSourceDraft, setSavedSourceDraft] = useState<string[] | null>(null);
   const [audioRetentionDays, setAudioRetentionDays] = useState(7);
   const [processingPath, setProcessingPath] = useState<ProcessingPath>("studio");
   const [localFiles, setLocalFiles] = useState<File[]>([]);
@@ -308,12 +310,13 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const minimumInput = useRef<HTMLInputElement>(null);
   const keepInput = useRef<HTMLInputElement>(null);
   const inputSection = useRef<HTMLElement>(null);
-  const savedSources = useRef<HTMLDetailsElement>(null);
+  const savedSources = useRef<HTMLDialogElement>(null);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const openSourcesButton = useRef<HTMLButtonElement>(null);
-  const deviceSourceHeading = useRef<HTMLLegendElement>(null);
+  const deviceSourceHeading = useRef<HTMLParagraphElement>(null);
+  const audioRetentionSelect = useRef<HTMLSelectElement>(null);
   const resultsSection = useRef<HTMLElement>(null);
-  const nextStepFocus = useRef<"heading" | "open-sources" | "saved-sources" | "results" | "job-result" | null>(null);
+  const nextStepFocus = useRef<"heading" | "open-sources" | "results" | "job-result" | null>(null);
   const errorAlert = useRef<HTMLDivElement>(null);
   const focusOperationError = useRef(false);
   const [draftRestored, setDraftRestored] = useState(false);
@@ -352,16 +355,12 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
     errorAlert.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
   const directDrive = sourceMode === "direct-drive";
-  const selectingInput = choosingSources || directDrive;
+  const selectingInput = directDrive;
   useLayoutEffect(() => {
     const target = nextStepFocus.current;
     nextStepFocus.current = null;
     if (target === "heading") stepHeading.current?.focus();
     if (target === "open-sources") openSourcesButton.current?.focus();
-    if (target === "saved-sources" && savedSources.current) {
-      savedSources.current.open = true;
-      savedSources.current.querySelector("summary")?.focus();
-    }
     if (target === "results") resultsSection.current?.focus();
     if (target === "job-result") {
       const card = document.getElementById("audio-preparation-result-" + resultToFocus.current);
@@ -373,14 +372,35 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
       else document.getElementById("audio-preparation-history-toggle")?.focus();
       historyFocus.current = null;
     }
-  }, [selectingInput, directDrive, jobView]);
+  }, [selectingInput, jobView, deviceSourceStep, busy]);
 
   useLayoutEffect(() => {
-    if (deviceSourcesOpen) deviceSourceHeading.current?.focus();
-  }, [deviceSourcesOpen]);
+    if (deviceSourceStep === "choose") deviceSourceHeading.current?.focus();
+    if (deviceSourceStep === "studio") audioRetentionSelect.current?.focus();
+  }, [deviceSourceStep]);
+
+  const savedPickerOpen = active && savedSourceDraft !== null;
+  useEffect(() => {
+    if (!active) setSavedSourceDraft(null);
+  }, [active]);
+  useEffect(() => {
+    const dialog = savedSources.current;
+    if (!savedPickerOpen || !dialog) return;
+    const trigger = document.activeElement;
+    const unlock = lockDocumentScroll();
+    if (dialog.showModal) dialog.showModal();
+    else dialog.setAttribute("open", "");
+    dialog.querySelector<HTMLElement>("h2")?.focus();
+    return () => {
+      if (dialog.open && dialog.close) dialog.close();
+      else dialog.removeAttribute("open");
+      unlock();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [savedPickerOpen]);
 
   useEffect(() => {
-    if (!active || !choosingSources) return;
+    if (!active) return;
     let current = true;
     async function readConnection(path: string) {
       try {
@@ -404,32 +424,31 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
         if (current) setSourceConnections({ google, yandex });
       });
     return () => { current = false; };
-  }, [active, choosingSources]);
+  }, [active]);
 
   function openSourceStep() {
-    nextStepFocus.current = "heading";
-    setDeviceSourcesOpen(false);
-    setSourceConnections({ google: "", yandex: "" });
-    setChoosingSources(true);
+    historyFocus.current = null;
+    if (jobView || directDrive) nextStepFocus.current = "open-sources";
+    else openSourcesButton.current?.focus();
+    setDeviceSourceStep(null);
   }
 
-  function openDeviceSource() {
-    if (sourceMode !== "local" && sourceMode !== "studio") selectSourceMode("local");
-    setDeviceSourcesOpen(true);
+  function closeDeviceSources() {
+    setDeviceSourceStep(null);
+    openSourcesButton.current?.focus();
   }
 
   function returnToPreparation() {
-    nextStepFocus.current = "open-sources";
-    setChoosingSources(false);
-    setDeviceSourcesOpen(false);
-    if (sourceMode === "direct-drive") setSourceMode("drive");
+    if (directDrive || deviceSourceStep) nextStepFocus.current = "open-sources";
+    setDeviceSourceStep(null);
+    if (directDrive) setSourceMode("drive");
   }
 
   function openUnprocessedDriveUpload() {
     nextStepFocus.current = "heading";
-    setChoosingSources(false);
-    setDeviceSourcesOpen(false);
-    selectSourceMode("direct-drive");
+    setDeviceSourceStep(null);
+    setError("");
+    setSourceMode("direct-drive");
   }
 
   const chooseDifferentSource = () => {
@@ -587,17 +606,17 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [hasPollingJobs]);
 
-  function toggleSource(id: string) {
+  function applySavedSources() {
+    if (!savedSourceDraft) return;
+    const usableIds = new Set(usable.map((source) => source.id));
+    const next = savedSourceDraft.filter((id) => usableIds.has(id) || selected.includes(id));
+    setSavedSourceDraft(null);
+    if (next.length === selected.length && next.every((id, index) => id === selected[index])) return;
     if (processingPath === "local") setFormat("copy");
     setProcessingPath("studio");
     setLocalFiles([]);
-    setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+    setSelected(next);
     setManualOrder(false);
-  }
-
-  function selectSourceMode(mode: SourceMode) {
-    setSourceMode(mode);
-    setError("");
   }
 
   function move(index: number, offset: number) {
@@ -1293,13 +1312,12 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
         hidden={showFocusedJob} data-audio-stage={readyJob ? "ready" : selectingInput ? "sources" : "setup"}>
       <header className="workspace-heading">
         <h1 className="page-title" ref={showFocusedJob ? null : stepHeading} tabIndex={-1}>
-          {readyJob ? "Аудио готово" : directDrive ? "В Google Drive без обработки" : choosingSources ? "Добавить файлы" : "Подготовка аудио"}
+          {readyJob ? "Аудио готово" : directDrive ? "В Google Drive без обработки" : "Подготовка аудио"}
         </h1>
         <p>
           {readyJob ? "Сохраните файл или используйте его для транскрибации."
             : directDrive ? "Сохраните исходные файлы без преобразования."
-            : choosingSources ? "Выберите, откуда добавить записи."
-              : "Соберите исходник перед распознаванием или сохраните отдельный файл."}
+            : "Соедините или обрежьте записи перед расшифровкой. Готовое аудио можно сохранить отдельно."}
         </p>
       </header>
       {draftRestored && !selectingInput && !readyJob && <p role="status" className="notice">Параметры черновика восстановлены. Файлы с устройства при необходимости выберите заново.</p>}
@@ -1307,83 +1325,9 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
       {directDrive && (project
         ? <DirectDriveUploadPanel projectId={project.id} csrf={csrf} onCsrf={onCsrf} />
         : <p className="notice">Подготавливаем рабочую область…</p>)}
-      {choosingSources && !directDrive && (
-        <section className="card audio-preparation-card" aria-labelledby="audio-input-methods">
-          <h2 id="audio-input-methods" className="visually-hidden">Откуда добавить</h2>
-          <div className="audio-source-options audio-source-methods" role="group" aria-label="Откуда добавить файлы">
-            <button type="button" disabled={busy} aria-expanded={deviceSourcesOpen}
-              aria-controls="audio-device-sources" aria-labelledby="audio-method-device" aria-describedby="audio-method-device-caption"
-              onClick={openDeviceSource}>
-              <strong id="audio-method-device">С устройства</strong>
-              <small id="audio-method-device-caption">Выберите файлы на этом устройстве.</small>
-            </button>
-            <button type="button" disabled={busy || !project} aria-labelledby="audio-method-drive" aria-describedby="audio-method-drive-caption"
-              onClick={() => void addFromDrive()}>
-              <strong id="audio-method-drive">Из Google Drive</strong>
-              <small id="audio-method-drive-caption">{sourceConnections.google || "Проверяем подключение…"}</small>
-            </button>
-            <button type="button" disabled={busy || !project} aria-labelledby="audio-method-yandex" aria-describedby="audio-method-yandex-caption"
-              onClick={() => void addFromYandex()}>
-              <strong id="audio-method-yandex">Из Яндекс Диска</strong>
-              <small id="audio-method-yandex-caption">{sourceConnections.yandex || "Проверяем подключение…"}</small>
-            </button>
-          </div>
-          <div id="audio-device-sources" hidden={!deviceSourcesOpen}>
-            {deviceSourcesOpen && <fieldset className="audio-source-mode-panel">
-              <legend tabIndex={-1} ref={deviceSourceHeading}>Где обработать файлы с устройства</legend>
-              <div className="audio-source-options">
-                <label className="audio-source-choice"><input type="radio" name="audio-device-processing"
-                  checked={sourceMode === "local"} disabled={busy} onChange={() => selectSourceMode("local")} />
-                  <span>В браузере<small>Файлы остаются на устройстве</small></span></label>
-                <label className="audio-source-choice"><input type="radio" name="audio-device-processing"
-                  checked={sourceMode === "studio"} disabled={busy} onChange={() => selectSourceMode("studio")} />
-                  <span>В Studio<small>Файлы временно хранятся в Studio</small></span></label>
-              </div>
-              {sourceMode === "local" && <>
-                <button type="button" onClick={() => localFileInput.current?.click()} disabled={busy}>Выбрать файлы</button>
-                <input aria-label="Выбрать файлы для обработки на устройстве" ref={localFileInput}
-                  hidden type="file" multiple accept="audio/*,video/*,.ogg"
-                  onChange={(event) => chooseLocalFiles(Array.from(event.target.files || []))} />
-              </>}
-              {sourceMode === "studio" && <>
-                <label>Хранить исходники аудио<select value={audioRetentionDays} disabled={busy}
-                  onChange={(event) => setAudioRetentionDays(Number(event.target.value))}>
-                  <option value="3">3 дня</option><option value="7">7 дней</option><option value="30">30 дней</option>
-                </select></label>
-                <p className="muted">Срок начинается после завершения загрузки. Исходник на устройстве сохранится.</p>
-                <button type="button" onClick={() => fileInput.current?.click()} disabled={busy || !project}>Выбрать и загрузить в Studio</button>
-                <input aria-label="Выбрать файлы для загрузки в Studio" ref={fileInput}
-                  hidden type="file" multiple accept="audio/*,video/*,.ogg"
-                  onChange={(event) => void addLocalFiles(Array.from(event.target.files || []))} />
-                {uploadProgress && <div className="upload-progress" aria-live="polite">
-                  <p><strong>Файл {uploadProgress.fileIndex} из {uploadProgress.fileCount}:</strong> {uploadProgress.filename}</p>
-                  <progress aria-label="Общий прогресс загрузки в Studio" max="100" value={uploadProgress.aggregatePercent}>{uploadProgress.aggregatePercent}%</progress>
-                  <small>{uploadProgress.percent}% текущего файла · {formatBytes(uploadProgress.loadedBytes)} из {formatBytes(uploadProgress.totalBytes)} · всего {uploadProgress.aggregatePercent}%</small>
-                </div>}
-              </>}
-            </fieldset>}
-          </div>
-          <div className="audio-source-alternatives">
-            <button type="button" className="secondary" disabled={busy} onClick={() => {
-              returnToPreparation();
-              nextStepFocus.current = "saved-sources";
-            }}>Выбрать из сохранённых файлов Studio</button>
-            <button type="button" className="secondary" disabled={busy} onClick={openUnprocessedDriveUpload}>
-              В Google Drive без обработки
-            </button>
-          </div>
-        </section>
-      )}
       <section className="card audio-preparation-card audio-input-card" hidden={selectingInput || !!readyJob} ref={inputSection} tabIndex={-1}>
-        <h2>Исходники</h2>
-        <><details className="audio-saved-sources" ref={savedSources}>
-          <summary>Выбрать из сохранённых файлов Studio</summary>
-          <div className="audio-source-grid">
-            {usable.length === 0 && <p className="notice">Сохранённых файлов пока нет. Добавьте их с устройства или Google Drive.</p>}
-            {usable.map((source) => <label key={source.id} className="audio-source-choice"><input type="checkbox" checked={selected.includes(source.id)} onChange={() => toggleSource(source.id)} /><span>{source.original_filename}<small>{source.source_type === "google_drive" ? "Google Drive" : source.source_type === "yandex_disk" ? "Яндекс Диск" : source.expires_at ? `Временная копия · хранится до ${new Date(source.expires_at).toLocaleString("ru-RU")}` : "Временная копия · срок хранения не определён"}</small></span></label>)}
-          </div>
-        </details>
-        {processingPath === "studio" && !busy && unavailableSelected.length > 0 && <div className="notice" role="status"><p>Недоступных файлов в восстановленном плане: {unavailableSelected.length}. Они удалены, просрочены или ещё не готовы. Выберите замену или уберите их из плана.</p><button type="button" className="secondary" onClick={() => {setSelected(current => current.filter(id => usable.some(source => source.id === id)));inputSection.current?.focus();}}>Убрать недоступные файлы из плана</button></div>}
+        <h2>Исходные файлы</h2>
+        <>        {processingPath === "studio" && !busy && unavailableSelected.length > 0 && <div className="notice" role="status"><p>Недоступных файлов в восстановленном плане: {unavailableSelected.length}. Они удалены, просрочены или ещё не готовы. Выберите замену или уберите их из плана.</p><button type="button" className="secondary" onClick={() => {setSelected(current => current.filter(id => usable.some(source => source.id === id)));inputSection.current?.focus();}}>Убрать недоступные файлы из плана</button></div>}
         {planCount > 0 && <p className="notice">Выбрано файлов: {planCount} · {processingPath === "local" ? "обработка на устройстве" : "обработка через Studio"}</p>}
         {planCount > 1 && <SelectionField label="Режим" value={operationMode} disabled={busy}
           options={[
@@ -1418,15 +1362,105 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
           <p className="notice">{operationMode === "concat" && localFiles.length > 1 ? `Будут локально склеены ${localFiles.length} файла в порядке 1 → ${localFiles.length}.` : `Будет создано локальных WAV-файлов: ${localFiles.length}.`}</p>
           <p className="warning">Браузер не предоставляет надёжную дату создания локального файла. Порядок сохраняется ровно как выбран и может быть изменён вручную.</p>
         </div>}</>
-        <div className="audio-input-actions">
-          <button type="button" ref={openSourcesButton} onClick={openSourceStep} disabled={busy}>
-            Добавить файлы
-          </button>
-          <button type="button" disabled={busy} onClick={openUnprocessedDriveUpload}>
-            В Google Drive без обработки
-          </button>
+        <div className="audio-source-intake">
+          <p id="audio-input-methods">Добавить файлы</p>
+          <div className="audio-source-methods" role="group" aria-labelledby="audio-input-methods">
+            <button type="button" className="secondary" ref={openSourcesButton} disabled={busy}
+              aria-expanded={deviceSourceStep !== null} aria-controls="audio-device-sources"
+              onClick={() => deviceSourceStep ? closeDeviceSources() : setDeviceSourceStep("choose")}>
+              С устройства
+            </button>
+            <button type="button" className="secondary" disabled={busy || !project}
+              aria-describedby="audio-method-drive-caption" onClick={() => void addFromDrive()}>Google Drive</button>
+            <button type="button" className="secondary" disabled={busy || !project}
+              aria-describedby="audio-method-yandex-caption" onClick={() => void addFromYandex()}>Яндекс Диск</button>
+            <button type="button" className="secondary" disabled={busy || !project} aria-haspopup="dialog"
+              onClick={() => setSavedSourceDraft(selected)}>Из файлов Studio</button>
+          </div>
+          <span id="audio-method-drive-caption" className="visually-hidden">{sourceConnections.google}</span>
+          <span id="audio-method-yandex-caption" className="visually-hidden">{sourceConnections.yandex}</span>
+          <div id="audio-device-sources" hidden={deviceSourceStep === null}>
+            {deviceSourceStep && <div className="audio-source-mode-panel"
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || busy) return;
+                event.preventDefault();
+                if (deviceSourceStep === "studio") setDeviceSourceStep("choose");
+                else closeDeviceSources();
+              }}>
+              <p tabIndex={-1} ref={deviceSourceHeading}>Где обработать файлы?</p>
+              {deviceSourceStep === "choose" ? <div className="audio-source-options">
+                <button type="button" disabled={busy} onClick={() => localFileInput.current?.click()}>
+                  Обработать на устройстве<small>Файлы остаются в браузере</small>
+                </button>
+                <button type="button" disabled={busy || !project} onClick={() => { setError(""); setDeviceSourceStep("studio"); }}>
+                  Обработать в Studio<small>Вы выберете срок хранения перед загрузкой</small>
+                </button>
+              </div> : <>
+                <label>Хранить исходники аудио<select ref={audioRetentionSelect} value={audioRetentionDays} disabled={busy}
+                  onChange={(event) => setAudioRetentionDays(Number(event.target.value))}>
+                  <option value="3">3 дня</option><option value="7">7 дней</option><option value="30">30 дней</option>
+                </select></label>
+                <p className="muted">Срок начинается после завершения загрузки. Исходник на устройстве сохранится.</p>
+                <div className="actions">
+                  <button type="button" className="secondary" disabled={busy} onClick={() => setDeviceSourceStep("choose")}>Назад</button>
+                  <button type="button" className="primary" disabled={busy || !project}
+                    onClick={() => fileInput.current?.click()}>Выбрать и загрузить в Studio</button>
+                </div>
+                {uploadProgress && <div className="upload-progress" aria-live="polite">
+                  <p><strong>Файл {uploadProgress.fileIndex} из {uploadProgress.fileCount}:</strong> {uploadProgress.filename}</p>
+                  <progress aria-label="Общий прогресс загрузки в Studio" max="100" value={uploadProgress.aggregatePercent}>{uploadProgress.aggregatePercent}%</progress>
+                  <small>{uploadProgress.percent}% текущего файла · {formatBytes(uploadProgress.loadedBytes)} из {formatBytes(uploadProgress.totalBytes)} · всего {uploadProgress.aggregatePercent}%</small>
+                </div>}
+              </>}
+              <input aria-label="Выбрать файлы для обработки на устройстве" ref={localFileInput}
+                hidden type="file" multiple accept="audio/*,video/*,.ogg"
+                onChange={(event) => chooseLocalFiles(Array.from(event.target.files || []))} />
+              <input aria-label="Выбрать файлы для загрузки в Studio" ref={fileInput}
+                hidden type="file" multiple accept="audio/*,video/*,.ogg"
+                onChange={(event) => void addLocalFiles(Array.from(event.target.files || []))} />
+            </div>}
+          </div>
+          <div className="audio-input-actions">
+            <button type="button" className="secondary" disabled={busy} onClick={openUnprocessedDriveUpload}>
+              Копировать файлы в Google Drive
+            </button>
+          </div>
         </div>
       </section>
+      {active && !selectingInput && !readyJob && savedSourceDraft && createPortal(
+        <dialog ref={savedSources} className="selection-dialog audio-studio-files-dialog" aria-labelledby="audio-studio-files-title"
+          aria-describedby="audio-studio-files-description" data-studio-scroll-lock-allow
+          onCancel={(event) => { event.preventDefault(); setSavedSourceDraft(null); }}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            setSavedSourceDraft(null);
+          }}>
+          <h2 id="audio-studio-files-title" tabIndex={-1}>Файлы в Studio</h2>
+          <p id="audio-studio-files-description">Здесь файлы, которые уже есть в проекте.</p>
+          <div className="audio-studio-files-list">
+            {usable.length === 0 && <p className="notice">Сохранённых файлов пока нет.</p>}
+            {usable.map((source) => <label key={source.id} className="audio-source-choice">
+              <input type="checkbox" checked={savedSourceDraft.includes(source.id)} onChange={() =>
+                setSavedSourceDraft((current) => current?.includes(source.id)
+                  ? current.filter((id) => id !== source.id)
+                  : [...(current ?? []), source.id])} />
+              <span>{source.original_filename}<small>{source.source_type === "google_drive" ? "Google Drive"
+                : source.source_type === "yandex_disk" ? "Яндекс Диск"
+                  : source.expires_at ? `Временная копия · хранится до ${new Date(source.expires_at).toLocaleString("ru-RU")}`
+                    : "Временная копия · срок хранения не определён"}</small></span>
+            </label>)}
+          </div>
+          <div className="actions">
+            <button type="button" className="secondary" onClick={() => setSavedSourceDraft(null)}>Отмена</button>
+            <button type="button" className="primary" disabled={savedSourceDraft.length === 0 && selected.length === 0}
+              onClick={applySavedSources}>{savedSourceDraft.length > 1 ? "Добавить файлы"
+                : savedSourceDraft.length === 1 ? "Добавить файл" : "Применить выбор"}</button>
+          </div>
+        </dialog>,
+        document.body,
+      )}
       <section className="card audio-preparation-card audio-parameters-card" hidden={selectingInput || !!readyJob}>
         <h2>Подготовка</h2>
         <div className="audio-settings-grid">
