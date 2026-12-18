@@ -21,6 +21,7 @@ def test_security_policy_covers_both_product_contours_and_current_status() -> No
 def test_security_policy_routes_private_reports_and_authoritative_details() -> None:
     assert "private vulnerability reporting" in POLICY
     assert "Do not publish vulnerability details" in POLICY
+    assert "local backlog" in POLICY
     for path in (
         "docs/project-spec.md",
         "docs/architecture.md",
@@ -28,7 +29,7 @@ def test_security_policy_routes_private_reports_and_authoritative_details() -> N
         "docs/ci-cd-rules.md",
         "docs/runbooks/studio-platform-ops.md",
         "docs/runbooks/validation.md",
-        "docs/delivery-plan.md",
+        "README.md",
     ):
         assert path in POLICY
         assert (ROOT / path).is_file()

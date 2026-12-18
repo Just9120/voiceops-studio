@@ -701,7 +701,7 @@ below4h. The selected retained copy was42020.742s old at the simulated incident,
 below4days; it was not claimed to be the newest copy. All owned containers,
 network, remote staging and local dump/transfer archives were removed, with
 unchanged healthy production confirmed. Primary qualification run identity is
-recorded in the [delivery plan](../delivery-plan.md).
+recorded in primary deployment records and the local checkpoint when applicable.
 
 This proves that isolated application boundary with the selected available
 backup, decryption key and current inventory. It does not prove recovery after

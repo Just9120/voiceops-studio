@@ -5,15 +5,21 @@ VoiceOps Studio — PWA для подготовки аудио, транскри
 1. **Google Colab** — batch-транскрибации в Google Docs и realtime-транскрибация в окне браузера.
 2. **VoiceOps Studio PWA** — web-приложение с отдельной подготовкой WAV/FLAC до транскрибации, batch и realtime, авторизацией, Google Drive, Cloudflare R2, worker processing, history, analytics и diagnostics.
 
-Personal Studio PWA работает и развивается. Яндекс Диск входит в согласованные требования; его текущие gaps зафиксированы в delivery-plan. Полные готовые обычные транскрипции не хранятся отдельной постоянной копией в Studio. Live сохраняет текст до ручной очистки, а незавершённая обычная транскрибация — до полного документа, отмены или явного закрытия ошибки; это recovery state. Готовое аудио скачивается или экспортируется через временную сборку из доступных исходников. Colab не получает новые PWA/commercial возможности автоматически.
+Personal Studio PWA работает и развивается. Яндекс Диск входит в согласованные требования. Полные готовые обычные транскрипции не хранятся отдельной постоянной копией в Studio. Live сохраняет текст до ручной очистки, а незавершённая обычная транскрибация — до полного документа, отмены или явного закрытия ошибки; это recovery state. Готовое аудио скачивается или экспортируется через временную сборку из доступных исходников. Colab не получает новые PWA/commercial возможности автоматически.
 
 Единый бренд проекта — **VoiceOps Studio**, canonical repository `Just9120/voiceops-studio`. Colab запускается через `voiceops_batch.py` и `voiceops_realtime.py`. Каталоги, Compose, образы и постоянные тома используют префикс `voiceops-studio`. ElevenLabs доступен как провайдер распознавания.
 
 Публичная информация Studio доступна без входа и API-запросов: [описание приложения](apps/studio/public/about.html), [обработка данных](apps/studio/public/privacy.html), [правила personal использования](apps/studio/public/terms.html). В развернутом Studio это `/about.html`, `/privacy.html`, `/terms.html`; страница входа и основная навигация содержат ссылки на них. Google Branding использует существующий canonical host и эти страницы после подтверждённой поставки.
 
-README не дублирует быстро устаревающие проценты и revision IDs. Полный scope, atomic AC, источники и метод расчёта находятся в [docs/project-spec.md](docs/project-spec.md). Все текущие статусы AC, Evidence, numerator/denominator, текущая и предыдущая оценки, findings, варианты Goal и checkpoint находятся только в [docs/delivery-plan.md](docs/delivery-plan.md).
+## Рабочее состояние и восстановление
 
-Commercial production включён в durable product scope; его фактическое состояние и приоритеты отражены в delivery dashboard. Существующий personal code не считается commercial Evidence.
+Требования, критерии и решения хранятся в [Project Spec](docs/project-spec.md), канонические команды — в этом README и [руководстве по проверкам](docs/runbooks/validation.md).
+
+Для `Just9120/voiceops-studio` установлен локальный корень `~/.codex/project-state/github.com/just9120/voiceops-studio/`. Определяй проект по Git remote. `active/<goal-id>.md` содержит план и checkpoint одной текущей Goal, `backlog.md` — задачи и открытые обязательства, `audits/` — источники, отчёты и доказательства. Эти файлы хранятся вне Git и между машинами автоматически не синхронизируются.
+
+В чистом клоне сначала проверь remote, свежий `origin/main` и применимые инструкции. Используй спецификацию, код, PR и первичные CI/CD records для восстановления подтверждённых фактов. Для продолжения незавершённой работы проверь точную базу и состояние её ветки, рабочей копии и PR. При передаче checkpoint убедись, что он доступен следующему исполнителю.
+
+Commercial входит в будущий продуктовый scope. Его требования и границы собраны в [спецификации Commercial](docs/spec/commercial.md).
 
 ## Stack и карта кода
 
@@ -52,7 +58,7 @@ npm run dev
 git diff --check
 ```
 
-На Windows portable suite всё ещё включает shell-dependent проверки; ограничения и фактические результаты последнего аудита указаны в [delivery-plan](docs/delivery-plan.md) и [validation runbook](docs/runbooks/validation.md).
+На Windows portable suite всё ещё включает shell-dependent проверки; возможности и ограничения описаны в [validation runbook](docs/runbooks/validation.md).
 
 Для локального API нужны отдельные тестовые PostgreSQL/Redis, migrations и synthetic configuration. Подготовка окружения и запуск `uvicorn studio_api.main:app` описаны в [validation runbook](docs/runbooks/validation.md).
 
@@ -63,11 +69,9 @@ Colab batch запускается вручную через `notebooks/voiceops
 | Документ | Назначение |
 |---|---|
 | [Источники требований](docs/project-spec.md#1-назначение-источники-и-область) | Согласованные источники, версии и трассировка; сами требования не разрешают implementation. |
-| [AGENTS.md](AGENTS.md) | Goal-driven repository router, execution kernel, authority и scope. |
+| [AGENTS.md](AGENTS.md) | Правила работы, границы поручения и восстановление Goal. |
 | [docs/project-spec.md](docs/project-spec.md) | Canonical product contract и индекс эпиков; формулировки AC — в docs/spec/*.md. |
-| [docs/delivery-plan.md](docs/delivery-plan.md) | Живой dashboard, readiness, blockers и checkpoint; полные реестры AC — в docs/delivery/*.md. |
-| [docs/delivery-plan-archive.md](docs/delivery-plan-archive.md) | Архив завершённой delivery history. |
-| [docs/ci-cd-rules.md](docs/ci-cd-rules.md) | Настройка и исправление pipeline; не обязательное чтение для routine checks/merge/deploy. |
+| [docs/ci-cd-rules.md](docs/ci-cd-rules.md) | Профили CI/CD, merge gates, доверенные входы и восстановление. |
 | [docs/architecture.md](docs/architecture.md) | Logical/runtime architecture, data flow и state ownership. |
 | [docs/studio-processing-contract.md](docs/studio-processing-contract.md) | Детальные Studio processing invariants. |
 | [SECURITY.md](SECURITY.md) | Security reporting, safe research boundaries и authority routing. |
@@ -75,18 +79,6 @@ Colab batch запускается вручную через `notebooks/voiceops
 | [docs/runbooks/studio-platform-ops.md](docs/runbooks/studio-platform-ops.md) | Studio rollout и production operations. |
 | [docs/runbooks/realtime-colab.md](docs/runbooks/realtime-colab.md) | Realtime Colab prototype, диагностика и ограничения runtime-проверок. |
 | [docs/runbooks/local-worker.md](docs/runbooks/local-worker.md) | Windows-клиент personal: установка, привязка, локальные модели и восстановление. |
-
-## Historical и supporting evidence
-
-Dated audits фиксируют состояние на указанный revision/date. Они не являются current source of truth, readiness input или implementation authorization.
-
-| Документ | Назначение |
-|---|---|
-| [docs/audits/repository-audit-2026-08-27.md](docs/audits/repository-audit-2026-08-27.md) | Evidence-based audit на pre-PR `#245` baseline; findings и gaps. |
-| [docs/audits/repository-audit-2026-07-26.md](docs/audits/repository-audit-2026-07-26.md) | Исторический audit supporting evidence. |
-| [docs/audits/repository-audit-2026-07-21.md](docs/audits/repository-audit-2026-07-21.md) | Более ранний historical audit, перенесённый из operational runbooks. |
-
-Опциональные `docs/utility/context-bundle-builder.md` и `docs/ai-delivery-infrastructure-plan.md` в текущем repository отсутствуют; их содержание не предполагается.
 
 ## Границы статусов
 

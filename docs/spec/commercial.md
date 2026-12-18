@@ -1,6 +1,6 @@
 # AC: Commercial и разделение контуров
 
-Часть [canonical spec](../project-spec.md). Единственный владелец формулировок AC этой подсистемы. Статусы/Evidence находятся в [реестре](../delivery/commercial.md).
+Часть [canonical spec](../project-spec.md). Единственный владелец формулировок AC этой подсистемы.
 
 Q004/Q005/Q010..014: commercial остаётся полным будущим scope. Технические EVC-33..48/50 применимы и к personal; их реализация не доказывает commercial rollout. Остальные commercial AC не блокируют current personal.
 
@@ -59,7 +59,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `EVC-49` | Unused integration code не делает capability доступной в commercial. |
 | `EVC-50` | Российские и иностранные providers используют общий interface, когда capabilities совместимы. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-INFRA-DATA-01` — infrastructure и localization
 
@@ -74,11 +74,6 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CINF-07` | Intermediate processing results хранятся на российской инфраструктуре. |
 | `CINF-08` | Logs, analytics и diagnostics не отправляют персональные данные в зарубежные services без контроля. |
 | `CINF-09` | Cloudflare и другие foreign infrastructure services проверяются по фактическому data flow. |
-| `CINF-10` | **ALIAS, вне denominator → EVC-07.** Сохранённая формулировка: Commercial использует отдельный PostgreSQL. |
-| `CINF-11` | **ALIAS, вне denominator → EVC-08.** Сохранённая формулировка: Commercial использует отдельное S3 storage. |
-| `CINF-12` | **ALIAS, вне denominator → EVC-06.** Сохранённая формулировка: Commercial использует отдельные secrets. |
-| `CINF-13` | **ALIAS, вне denominator → EVC-09.** Сохранённая формулировка: Commercial использует отдельные API keys. |
-| `CINF-14` | **ALIAS, вне denominator → EVC-10.** Сохранённая формулировка: Commercial использует отдельные OAuth credentials. |
 | `CINF-15` | Остальные production resources commercial изолированы от personal. |
 | `CINF-16` | Для PostgreSQL утверждён RPO. |
 | `CINF-17` | Для PostgreSQL утверждён RTO. |
@@ -86,7 +81,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CINF-19` | Реальное восстановление данных из backup регулярно проверяется. |
 | `CINF-20` | Удалённые пользователем данные не возвращаются в production после restore старого backup. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-IDENTITY-01` — registration, auth и TOTP
 
@@ -111,7 +106,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CID-17` | Определён безопасный account recovery. |
 | `CID-18` | Определён безопасный second-factor reset. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-DATA-GOVERNANCE-01` — персональные данные
 
@@ -144,7 +139,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CDG-25` | Подготовлены необходимые consents на обработку персональных данных. |
 | `CDG-26` | Проверена необходимость уведомления Роскомнадзора как operator персональных данных. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-CROSS-BORDER-01` — foreign services и legal gates
 
@@ -165,7 +160,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CXB-13` | Google Drive не является primary internal storage сервиса. |
 | `CXB-14` | Google Drive OAuth отделён от OAuth login в сам сервис. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-STT-QUOTA-01` — provider tariffs, quotas и dispatch
 
@@ -188,7 +183,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CSQ-15` | BYOK доступен только при technical compatibility provider. |
 | `CSQ-16` | BYOK доступен только после legal permission provider. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-SPEAKER-PRIVACY-01` — diarization без biometrics
 
@@ -198,7 +193,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CSP-02` | Commercial не выполняет automatic voice-reference/voiceprint identification. |
 | `CSP-03` | Voice identification не добавляется до отдельной legal проработки biometric personal data. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-QUEUE-FAIRNESS-01` — fair resource allocation
 
@@ -211,7 +206,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CQF-05` | Один пользователь не может занять всю queue. |
 | `CQF-06` | Один пользователь не может занять все worker resources. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-BILLING-01` — payments, subscriptions и fiscalization
 
@@ -245,7 +240,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CBI-26` | Admin видит payments. |
 | `CBI-27` | Admin видит API spend. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-ECONOMICS-01` — unit economics
 
@@ -267,7 +262,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CEC-14` | Рассчитывается LTV. |
 | `CEC-15` | До advertising launch определён maximum allowed acquisition cost. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-SECURITY-01` — least privilege, tenancy и backups
 
@@ -288,14 +283,12 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CSEC-13` | Основные user-owned tables используют PostgreSQL RLS как дополнительную isolation layer. |
 | `CSEC-14` | Critical actions записываются в audit log. |
 | `CSEC-15` | User/API rate limits включены. |
-| `CSEC-16` | **ALIAS, вне denominator → CQF-01, CQF-03.** Сохранённая формулировка: Concurrent running jobs ограничены. |
 | `CSEC-17` | Media/FFmpeg workers отделены от API. |
 | `CSEC-18` | Media/FFmpeg workers имеют minimum required privileges. |
 | `CSEC-19` | Database backup выполняется регулярно. |
-| `CSEC-20` | **ALIAS, вне denominator → CINF-19.** Сохранённая формулировка: Database restore регулярно проверяется. |
 | `CSEC-21` | Credentials personal и commercial production никогда не переиспользуются между contours. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-NOTIFICATIONS-01` — replaceable notification providers
 
@@ -310,7 +303,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CNOT-07` | Notification provider можно заменить. |
 | `CNOT-08` | Notification provider можно отключить. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-LEGAL-01` — launch legal readiness
 
@@ -322,9 +315,6 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CLEG-04` | Cross-border transfer для каждого foreign STT provider проверен отдельно. |
 | `CLEG-05` | Допустимость Eleven Labs проверена отдельно. |
 | `CLEG-06` | Допустимость каждой другой foreign integration проверена отдельно. |
-| `CLEG-07` | **ALIAS, вне denominator → CDG-24.** Сохранённая формулировка: Подготовлено user agreement/public offer. |
-| `CLEG-08` | **ALIAS, вне denominator → CDG-23.** Сохранённая формулировка: Подготовлена personal-data processing policy. |
-| `CLEG-09` | **ALIAS, вне denominator → CDG-25.** Сохранённая формулировка: Подготовлены необходимые consents. |
 | `CLEG-10` | Определён retention audio recordings. |
 | `CLEG-11` | Определено deletion audio recordings. |
 | `CLEG-12` | Определён retention transcripts. |
@@ -335,7 +325,7 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CLEG-17` | При отключении integration связанные tokens удаляются. |
 | `CLEG-18` | Перед production launch актуальные legal requirements проверяются повторно. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.
 
 ### Эпик `COMMERCIAL-COMPLETENESS-02` — Дополнение commercial и personal preview
 
@@ -351,4 +341,4 @@ Q004/Q005/Q010..014: commercial остаётся полным будущим sco
 | `CX-08` | Отдельно требуемые согласия не объединяются скрыто с офертой. Основание: S217. |
 | `CX-09` | LTV estimate отличается от фактических исторических данных; доступна выручка. Основание: S242. |
 
-Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Изолированный commercial target; positive/negative tenancy, permissions, quotas и recovery; документы/решения проверяются по принятому содержимому и фактическому data flow.

@@ -3767,7 +3767,7 @@ def test_provider_authority_docs_do_not_include_fake_secret_values_or_raw_bodies
         ROOT / "README.md",
         ROOT / "docs" / "project-spec.md",
         ROOT / "docs" / "architecture.md",
-        ROOT / "docs" / "delivery-plan.md",
+        ROOT / "docs" / "studio-processing-contract.md",
     ]
     forbidden = ["sk-", "Bearer ", "raw request", "raw response body"]
     for doc in docs:

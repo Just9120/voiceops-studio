@@ -110,4 +110,4 @@ def test_rehearsal_selection_is_scoped_to_release_risk():
     ci = importlib.util.module_from_spec(spec); spec.loader.exec_module(ci)
     assert ci.requires_release_rehearsal(["apps/studio-api/alembic/versions/0041_source_retention_default.py"])
     assert ci.requires_release_rehearsal(["deploy/studio/worker-db-role.sql"])
-    assert not ci.requires_release_rehearsal(["apps/studio/src/App.tsx", "docs/delivery-plan.md"])
+    assert not ci.requires_release_rehearsal(["apps/studio/src/App.tsx", "docs/project-spec.md"])
