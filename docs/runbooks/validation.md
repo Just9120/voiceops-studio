@@ -41,19 +41,21 @@ CI process budget полной Python suite —300s с diagnostic SIGABRT и har
 
 `CI` запускается на PR и push в `main`. Ручной профиль `studio` запускает Studio и browser. `python scripts/ci_validation.py plan` освобождает от executable suites только известные Markdown-only изменения docs/README/AGENTS. Lightweight `scripts/ci_checks.py` остаётся обязательным. Workflows, scripts, deploy, apps, tests и dependency inputs выбирают полный root плюс Studio. Root-only executable changes проверяет root suite. При unknown base выполняются обе suite. Допуск к Deploy выдаёт проверенный push CI точного `main`.
 
+### Проверки PR до push
+
+В корне репозитория выполни `python scripts/ci_checks.py` и `git diff --check`. На точном кандидате проведи self-review, закрой отдельные REQUIRED из Validation Plan и выполни минимальный достаточный набор тестов по изменённому поведению, зависимостям и рискам. Для документации проверь содержание, маршруты и ссылки. Изменения поведения покрывай подходящими регрессионными тестами. Сначала читай сводку. При сбое открывай относящийся к нему фрагмент лога и исправляй причину. Успешную проверку повторяй при изменении входов или другом обоснованном условии.
+
+Обычный PR проходит штатный CI в GitHub Actions. Готовность общего Windows LocalCI для такого PR не проверяется и профиль не запускается. Подтверждённая ошибка проекта или недоступная обязательная проверка оставляет зависимый этап открытым. До merge дождись `ci-required` на актуальном test merge и применимого review.
+
+### Полная регрессия по отдельному поручению
+
 По отдельному запросу запусти `Full regression` через GitHub Actions на текущем `main`. Укажи полный SHA в поле `sha`. Профиль сверяет ref, checkout и GitHub `main`, проводит весь root/Studio/browser набор и обе репетиции на синтетических данных. Release rehearsal использует первый родитель проверяемого коммита как baseline. После запуска ручной полной регрессии сверь `headSha` записи с заказанным SHA. При расхождении останови свой незавершённый прогон. Ручная регрессия и диагностика Studio самостоятельны и результатов для Deploy не дают.
 
 ### LocalCI на личном Windows-хосте
 
-Перед первым push проверь готовность LocalCI и профиля `voiceops-studio/pr-preflight`. Подготовь test merge с первым родителем exact `main` и вторым родителем exact PR head. Проверь профиль через действующий launcher. При временном сбое повтори проверку один раз. Если профиль готов и ресурсы достаточны, запусти применимые стадии.
+Общий LocalCI применяй по явному поручению владельца на конкретную полную регрессию или специальную диагностику. Для полной регрессии зафиксируй точный SHA назначенной ветки, сейчас `main`. Для специальной диагностики установи затронутые компоненты, ревизию и требуемый результат. Используй допущенный профиль по процедуре среды LocalCI и указывай охват фактически выполненных стадий.
 
-~~~text
-python ci.py start --project voiceops-studio --profile pr-preflight --source <candidate-repo> --base <base-sha> --head <head-sha> --revision <test-merge-sha> --selector test-merge --check-profile
-~~~
-
-`MATCH` подтверждает совпадение привязки, входов и допущенных стадий. Для локального прогона повтори команду без `--check-profile` и зафиксируй результаты реально выполненных стадий. Если launcher вернул `BLOCKED`, зафиксируй причину и затронутые входы.
-
-При паузе, недоступности LocalCI или нехватке места в Windows или WSL укажи выбранный маршрут и причину в Validation Plan. До push на точном кандидате выполни отдельные обязательные проверки, включая `python scripts/ci_checks.py`, `git diff --check` и self-review применимого diff. До merge весь применимый PR-профиль с canonical selector должен пройти через GitHub Actions на актуальном test merge. Для обязательной стадии без допустимой среды зафиксируй открытый gate. `ci-required`, применимые review и защищённые проверки поставки сохраняются.
+### Ревизия штатного GitHub CI
 
 На PR штатный checkout проверяет `refs/pull/<PR>/merge`. Успешный `ci-required` хранит небольшой `identity.json` в артефакте `ci-validation-identity-<run_attempt>` семь дней. Proof содержит checkout/tree/head/base, run и attempt, контекст workflow и отдельную фактическую среду каждой выбранной job. Селектор, aggregate и переносимые jobs, участвующие в reuse, используют явный образ `ubuntu-24.04`. FFmpeg/ffprobe, PostgreSQL, Redis и Chromium проверяются теми же jobs.
 

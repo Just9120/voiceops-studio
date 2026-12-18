@@ -34,31 +34,29 @@ Commercial входит в будущий продуктовый scope. Его �
 
 Если запуск прервался и исход распознавания неизвестен, при попытке повтора Colab покажет код резерва. В разделе «Восстановление после неизвестного результата» укажи этот код и ссылку на готовый Google Doc, если он есть. Если документа нет, сначала останови другие запуски этой записи и проверь папку результата, затем закрой резерв вручную. Закрытие не запускает распознавание. Следующий запуск при отсутствии документа может снова списать оплату.
 
+### Проверки обычного PR
+
+До push проведи self-review, выполни базовые проверки из корня и выбери минимальные тесты по изменённому поведению и рискам.
+
 ```bash
-# Lightweight repository checks
 python scripts/ci_checks.py
-
-# Python tests (PostgreSQL/Redis + bash нужны для полного CI-профиля)
-pytest -q
-
-# Ограниченный локальный профиль
-pytest -q --portable
-
-# VoiceOps Studio PWA
-cd apps/studio
-npm ci
-npm run lint
-npm run test -- --run
-npm run build
-
-# Локальный интерфейс Studio
-npm run dev
-
-# Проверка whitespace/diff
 git diff --check
 ```
 
-На Windows portable suite всё ещё включает shell-dependent проверки; возможности и ограничения описаны в [validation runbook](docs/runbooks/validation.md).
+Например, для изменения селектора CI в корне можно выполнить `python -m pytest -q tests/test_ci_validation.py`. Для изменения API-клиента Studio из `apps/studio/` — `node node_modules/vitest/vitest.mjs run src/apiClient.test.ts`. [Руководство по проверкам](docs/runbooks/validation.md#проверки-pr-до-push) описывает окружения, обязательные проверки и ограничения portable Python на Windows.
+
+Обычный PR проходит обязательный CI в GitHub Actions. [Полная регрессия](docs/runbooks/validation.md#полная-регрессия-по-отдельному-поручению) запускается по отдельному запросу на конкретный SHA ветки.
+
+### Запуск Studio
+
+Установи зависимости и запусти Web из `apps/studio/`.
+
+```bash
+npm ci
+npm run dev
+```
+
+Команды lint, build и интеграционных сценариев описаны в [руководстве по проверкам](docs/runbooks/validation.md#repository-checks).
 
 Для локального API нужны отдельные тестовые PostgreSQL/Redis, migrations и synthetic configuration. Подготовка окружения и запуск `uvicorn studio_api.main:app` описаны в [validation runbook](docs/runbooks/validation.md).
 
