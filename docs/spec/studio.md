@@ -1,6 +1,6 @@
 # AC: Studio: существующие personal-подсистемы
 
-Часть [canonical spec](../project-spec.md). Единственный владелец формулировок AC этой подсистемы. Статусы/Evidence находятся в [реестре](../delivery/studio.md).
+Часть [canonical spec](../project-spec.md). Единственный владелец формулировок AC этой подсистемы.
 
 ### Эпик `PWA-CORE-01` — application shell, auth и integrations
 
@@ -17,19 +17,20 @@
 | `PC-09` | В Settings выбирается retention period local uploads. |
 | `PC-10` | После expiry object удаляется из R2 идемпотентным cleanup. |
 | `PC-11` | После expiry local source исчезает из active web UI. |
-| `PC-12` | Доступны system, light и dark themes. |
-| `PC-13` | Пользователь выбирает accent/interface color. |
+| `PC-12` | Доступны системная, светлая, тёмная и OLED-темы. Q018. |
+| `PC-13` | Пользователь выбирает акцентный цвет из доступных для выбранной темы. Q018. |
 | `PC-14` | Direct local upload в `Обработке аудио` и `Транскрибациях` показывает реальный progress текущего файла в bytes/percent и aggregate queue progress; timeout/network outcome проходит completion reconciliation без автоматического повторного PUT. |
 | `PC-15` | Когда для открытой Studio PWA установлена новая версия service worker, интерфейс сообщает о доступном обновлении без самопроизвольной перезагрузки; при возвращении к открытой вкладке выполняется проверка версии, а отсутствие сети или ошибка проверки не прерывают текущую работу. Проверка: simulated registration/update, visibility и offline states. |
 | `PC-16` | Уведомление о новой версии предлагает `Обновить сейчас` и `Позже`: второе действие оставляет незавершённый ввод и текущую страницу, первое применяет ожидающую версию и перезагружает страницу; повторное предложение возможно после возвращения к вкладке. Обновление в другой вкладке не вызывает принудительную перезагрузку текущей. Проверка: component и multi-tab/browser regression. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Редакция требований от 27 ноября 2026
 
 | AC | Проверяемое требование |
 | --- | --- |
 | `PC-17` | Personal PWA на компьютере и телефоне соответствует согласованным в разделе «Интерфейс PWA → Основные экраны» макетам VoiceOps Studio. Покрытие включает общие компоненты, темы, экраны, пикеры, диалоги и состояния ввода, выполнения, ошибки и восстановления. Приёмка по соответствию маршрута и состояния утверждённому фрейму. |
+| `PC-18` | Список текущих задач по умолчанию свёрнут. Пользовательский выбор сохраняется при навигации и перезагрузке. Проверка: новый сеанс, переключение разделов и reload. Q352. |
 | `OBS-IMPORT-01` | После остановки записи в OBS Studio загружает только аудио и создаёт один редактируемый черновик транскрибации. Windows Companion может быть закрыт. После временного сбоя импорт можно повторить. Распознавание запускается владельцем вручную. |
 
 ### Эпик `PWA-USER-EXPERIENCE-02` — пользовательский язык и progressive disclosure
@@ -59,18 +60,18 @@
 | `PUX-21` | Основное действие длинной формы доступно в закреплённой панели без перекрытия существенных controls/errors и mobile keyboard viewport. Проверка: desktop/mobile layout/focus/scroll. |
 | `PUX-22` | Название незапущенного документа редактируется в строке: Enter завершает ввод, Escape возвращает значение до текущего редактирования; существующий внешний документ не переименовывается. Проверка: inline input и отсутствие внешних mutation calls. |
 | `PUX-23` | Пустые файлы/словарь предлагают прямой доступный следующий шаг; отсутствие интеграции/permissions не объявляется успехом. Проверка: empty CTA и fail-closed состояния. |
+| `PUX-24` | В «Подключениях» доступны быстрые переходы к провайдерам, облачным дискам и компьютеру. Проверка: видимость трёх переходов и доступность целевых разделов с клавиатуры. Q354. |
 
 Основание PUX-14..23: owner decision14Oct2026 — все правки повторного UX/UI-ревью выбраны единой Goal. Исправления UXR20/21/12/19 уточняют existing AP/PUX/cost AC, сами findings denominator не увеличивают. Черновики хранятся только в текущей browser session; полного восстановления File после закрытия приложения не обещают.
 
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-UX-POLISH-03` — содержательный dashboard и сворачиваемые support/maintenance details
 
 | AC | Проверяемое требование |
 |---|---|
 | `UXPOL-01` | Owner dashboard показывает полезные незавершённые/последние транскрибации, последние документы, connection/system attention и быстрые действия; корректные loading/empty/error states не подменяются техническими counters. |
-| `UXPOL-02` | **SUPERSEDED, вне denominator → PTM-01.** Сохранённая формулировка: Maintenance-вкладка называется `Подготовка документов` и объясняет проверку/стандартизацию текущего формата без двусмысленного обещания, что все документы уже готовы. |
 | `UXPOL-03` | Завершённый scan/apply plan сначала показывает summary; document list сворачивается, а весь завершённый результат можно явно убрать/reset без удаления durable run/history или влияния на running operation. |
 | `UXPOL-04` | System state в `Для поддержки` по умолчанию показывает понятный readiness summary, а component identities, commits, schema и technical probes находятся под доступным disclosure. |
 | `UXPOL-05` | Diagnostic events отображаются bounded страницами; каждая строка имеет понятный human label/summary и раскрывает technical code/metadata только по запросу пользователя. |
@@ -78,7 +79,7 @@
 | `UXPOL-07` | Связанная операция/задача выбирается из недавних операций или ищется по понятному названию/ID case-insensitively; поле остаётся optional, объясняет назначение и не требует угадать exact register/internal identifier. |
 | `UXPOL-08` | Eleven Labs account/cost panel объясняет план, использовано/осталось, overage и invoice простым русским языком; raw provider units/provenance находятся под optional disclosure. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-UX-CONTROLS-04` — честные controls, recovery и compact diagnostics
 
@@ -99,7 +100,7 @@
 | `UXCTL-13` | Diagnostic projection сохраняет safe blocker reason и source/object type, необходимые для понимания failed или blocked действия. |
 | `UXCTL-14` | Весь diagnostic event log можно свернуть; errors/warnings приоритетны, informational events доступны по запросу, список остаётся bounded/paginated. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-TRANSCRIPTIONS-UX-01` — пользовательская модель транскрибаций
 
@@ -109,8 +110,9 @@
 | `PT-02` | Для запуска новой транскрибации пользователь не создаёт, не редактирует и не архивирует технический Project вручную. |
 | `PT-03` | Один массовый запуск отображается как одна группа транскрибаций с отдельными source/fragment items. |
 | `PT-04` | Существующие active legacy workspaces, sources, jobs и outputs остаются доступны без destructive migration; archived production data не восстанавливается автоматически. |
+| `PT-05` | При переходе между обычной транскрибацией и Live выбранное подготовленное аудио сохраняется. Новый черновик открывается отдельным действием. Проверка: переключение в обе стороны и явный сброс. Q358. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-INGEST-01` — target и source selection, multi-transcription
 
@@ -128,7 +130,7 @@
 | `PI-10` | Один batch принимает одну target folder и source folder. |
 | `PI-11` | Для каждой composer row можно независимо выбрать source и target folder. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-GOOGLE-PICKER-UX-01` — app-owned Drive selection, search и viewport
 
@@ -143,8 +145,9 @@
 | `PG-07` | Source-folder flow использует app-owned интерфейс, визуально и поведенчески согласованный с output-folder dialog; текущая открытая папка является допустимым selection, включая empty folder. |
 | `PG-08` | Source-folder dialog позволяет искать доступные папки по имени, открыть найденную папку и выбрать её как current source folder. |
 | `PG-09` | По выбору пользователя папки сортируются по имени (А→Я/Я→А) или дате обновления (новые/старые); порядок действует на весь запрос Drive, navigation/search/pagination сохраняют выбор и не смешивают страницы разных порядков. Проверка: component tests с несколькими страницами и поздними ответами. Основание: UX-аннотация 2, 2026-09-07. |
+| `PG-10` | В результатах поиска Google Drive виден путь к родительской папке. Её можно открыть и вернуться к результатам с прежним запросом. Проверка: поиск, переход и возврат, boundary отсутствия доступа. Q031. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-SEGMENTS-01` — произвольные пользовательские фрагменты
 
@@ -153,10 +156,10 @@
 | `PS-01` | Пользователь задаёт число фрагментов. |
 | `PS-02` | Поддерживается произвольное число `N >= 1`, а не только две части. |
 | `PS-03` | Для каждого фрагмента задаётся start time на исходной шкале до обрезки/сокращения пауз; при concat это общая шкала исходников в выбранном порядке. Проверка: original→prepared mapping после trim/silence/concat и повторной подготовки; legacy prepared source без карты не получает выдуманную шкалу. Q065,Q070; уточнение04Nov2026 paragraph92. |
-| `PS-04` | Для каждого фрагмента независимо задаётся end time либо явный `Конец` исходной шкалы. До подтверждения видны интервалы и папки; пустые/обратные интервалы, выход за известную исходную длительность и полностью удалённый подготовкой диапазон отклоняются. Неизвестная длительность явно требует проверки. Ввод количества фрагментов допускает промежуточное пустое значение без подстановки числа на каждом нажатии. Проверка: composer/API boundaries, original-clock clips, reload и negative cases до STT. Q065,Q066,Q069,Q070; paragraph92. |
+| `PS-04` | Для каждого фрагмента независимо задаётся end time либо явный `Конец` исходной шкалы. До подтверждения видны интервалы и папки; пустые/обратные интервалы, выход за известную исходную длительность и полностью удалённый подготовкой диапазон отклоняются. Неизвестная длительность явно требует проверки. Ввод количества фрагментов допускает промежуточное пустое значение без подстановки числа на каждом нажатии. Проверка: composer/API boundaries, original-clock clips, reload и negative cases до STT. Q065,Q066,Q069,Q070; paragraph92. Если подготовка удаляет часть фрагмента, отправляются оставшиеся участки с исходной временной привязкой. Полностью удалённый диапазон отклоняется с объяснением до STT. Q356. |
 | `PS-05` | Для каждого валидного фрагмента создаётся отдельный transcript document. Пересечения, пропуски и порядок фрагментов не ограничивают валидность отдельных интервалов; отдельные аудиофайлы не требуются. Q065,Q067. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-BATCH-01` — transcription options, progress и output
 
@@ -173,8 +176,9 @@
 | `PB-09` | Если timestamp нужен в metadata при отсутствии даты в title, он имеет ISO 8601 format. |
 | `PB-10` | Опциональный timestamp получен из подтверждённого creation time исходного media file; дата в title не становится authority для source matching. |
 | `PB-11` | Composer и preflight явно текстом показывают `Разделение спикеров: включено` или `Разделение спикеров: выключено`; включённое состояние визуально заметно и не передаётся только цветом. |
+| `PB-12` | Обычная транскрибация запускается одним действием из формы, когда отдельное подтверждение не требуется. До действия видны версия аудио, длительность, сервис, папка результата, оценка применимого расхода и интервал выбранного фрагмента. Проверка: обычный запуск, случай обязательного подтверждения и неизвестная оценка расхода. Q357. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-AUDIO-PREPARATION-01` — самостоятельная обработка аудио
 
@@ -210,9 +214,11 @@
 | `AP-28` | UI показывает current-file и aggregate progress в bytes и процентах, текущую стадию и cancellation; automatic retry/replay отсутствует. |
 | `AP-29` | File count, per-file/aggregate size и MIME имеют явные bounds; partial failures изолированы, а manual retry использует устойчивый idempotency marker и не дублирует уже подтверждённые uploads. |
 | `AP-31` | После анализа пауз пользователь видит waveform с отмеченными интервалами тишины/сокращения, может прослушать репрезентативный результат и сравнить исходную/итоговую длительность. Проверка: known silent intervals, no-silence/empty/error/loading и keyboard controls. Q060. |
+| `AP-32` | В подготовке аудио доступны устройство, Google Drive, Яндекс Диск и сохранённые файлы Studio. После выбора файла с устройства пользователь выбирает обработку в браузере или в Studio. Проверка: четыре пути, порядок действий для устройства и отмена без загрузки. Q353. |
+| `AP-33` | В истории подготовки аудио доступны завершённые задания за последние 30 дней. Проверка: граница времени, завершённые и незавершённые задания, owner isolation. Q355. |
 | `AP-30` | API server-side проверяет owner destination и result metadata: file ID, parent, name, MIME, size и idempotency marker; UI показывает только safe Drive links, а token/resumable upload URL/private diagnostics не логируются и не сохраняются. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-SPEAKER-IDENTITY-01` — имена и роли спикеров
 
@@ -226,7 +232,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `SP-04` | Пользователь явно связывает provider speaker label с выбранным именем. |
 | `SP-05` | Подтверждённое имя/роль используется в transcript output и history metadata. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-MANIFEST-01` — duplicate protection и каталог
 
@@ -240,7 +246,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `PM-06` | Duplicate identity использует owner-scoped исходник и его версию, выбранные original-clock фрагменты и settings, не filename alone. Изменённое содержимое облачного файла считается новой версией даже при прежних file ID/name; reuse/regeneration не наследует старую provenance без подтверждённых bytes/version. Проверка: same-ID changed revision/SHA-only source, mixed legacy identities, settings/clip mismatch и неизменная версия без duplicate STT. Q147; paragraph190. |
 | `PM-07` | При создании новой транскрибации прежняя завершившаяся ошибкой попытка распознавания до создания Google Docs не блокирует запуск; если создание документа началось, новая задача допускается после явного подтверждения владельцем отсутствия результата. Для терминальной неопределённой попытки preflight предоставляет действие подтверждения отсутствия документа без поиска старой задачи по страницам истории или проектам, только если не найден принятый связанный документ Studio или импортированного каталога; действие не запускает новую транскрибацию автоматически. Preflight, создание задачи и worker учитывают подтверждение одинаково. Активная обработка того же исходника и настроек и неопределённое создание Google Docs без подтверждения остаются заблокированными; принятый документ проверяется отдельно. Проверка: unit/API/worker и UI regression на эти состояния, включая скрытую из истории и другого проекта подтверждённую ошибку. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-STANDARDIZATION-01` — стандартизация Google Docs
 
@@ -261,7 +267,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `PD-13` | Existing eligible Google Docs приводятся к текущему `transcript_doc` через существующий explicit dry-run/apply standardization flow одной пользовательской операцией; historical version selection не требуется. |
 | `PD-14` | Existing legacy Google Doc стандартируется без обязательной связи с исходным media file: валидный существующий `Created at` сохраняется при отсутствии даты в title, иначе не дублируется; отсутствующий/невалидный не заменяется `unknown` или догадкой, при известном source допустима его подтверждённая дата. Подтверждённый source-date conflict остаётся blocker. Compact header без Speakers/date принимается каталогом и при известной source date. Решение владельца24Oct2026 уточняет прежнее обязательное сохранение видимой даты. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-TRANSCRIPT-MAINTENANCE-01` — workspace и durable execution обслуживания
 
@@ -277,7 +283,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `PTM-08` | Worker обрабатывает maintenance runs только после normal audio-preparation/transcription work; lease generation и heartbeat не позволяют потерявшему lease worker перезаписать reclaimed run. |
 | `PTM-09` | Пока owner-scoped maintenance run имеет status `queued` или `running`, открытый workspace автоматически запрашивает fresh `no-store` state и обновляет progress до terminal status без reload, remount или переключения вкладки. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-REALTIME-01` — realtime-транскрибация
 
@@ -297,7 +303,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `PR-12` | Каждая Live-сессия имеет отдельный owner-scoped текст без TTL до ручной очистки. Reload и новая сессия сохраняют предыдущие; одновременные вкладки/браузеры не смешивают текст, stop/clear одной сессии не меняет другие. Late corrections относятся только к своей сессии и не возвращают очищенные фрагменты. Проверка: local/server recovery более72h, concurrent sessions/save/clear/reconnect, tombstone/revision fencing и foreign-owner denial. Q118..120; paragraphs152..157. |
 | `PR-13` | Live draft не сохраняет audio и не включает transcript body в logs, diagnostics, audit events или ordinary History/Analytics. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-OPERABILITY-01` — diagnostics, history и analytics
 
@@ -321,8 +327,9 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `PO-16` | Analytics показывает дополнительные safe outcome/options metadata. |
 | `PO-17` | Analytics можно очистить owner-scoped action. |
 | `PO-18` | Очистка Analytics требует подтверждения Да/Нет. |
+| `PO-19` | Пользовательские сводка и подробная статистика обработки доступны только в «Истории». Проверка: доступность обоих представлений в истории и отсутствие пользовательской аналитики в других разделах. Q235. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-SECURITY-HARDENING-02` — personal auth и security lifecycle
 
@@ -350,7 +357,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `PWASEC-20` | Пока доверие не истекло и не отозвано, владелец в действующей сессии выполняет разрешённые sensitive actions после обычного 10-минутного окна без нового пароля; отсутствие, чужое, истёкшее или отозванное доверие требует обычной re-authentication. |
 | `PWASEC-21` | Владелец видит срок доверия и может отозвать его для текущего или всех браузеров; сброс пароля и изменение 2FA отзывают доверие. Отзыв проверяется сервером на следующей защищённой операции. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `GOOGLE-DRIVE-RELIABILITY-02` — Drive upload/token/preflight reliability
 
@@ -363,7 +370,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `GOOGLE-05` | До provider spend повторно проверяется доступность source. |
 | `GOOGLE-06` | До provider spend повторно проверяется возможность записи в target folder. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `STORAGE-LIFECYCLE-02` — полный storage lifecycle
 
@@ -392,7 +399,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `STORAG-22` | Загруженная копия исходника созвона автоматически удаляется после подтверждённого создания всех полных документов по нему; failed/partial/export-unresolved и active jobs не удаляют bytes, оригинал устройства не затрагивается. Проверка: multiple fragments/all-success/one-failure/retry/concurrency. Q168. |
 | `STORAG-21` | Два reference buckets имеют независимо ограниченные access permissions. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `STT-PROVIDER-ABSTRACTION-01` — provider-neutral STT contract
 
@@ -413,7 +420,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `STTPRO-13` | Automatic cross-provider fallback не выполняется. |
 | `STTPRO-14` | BYOK eligibility конфигурируется отдельно для каждого provider. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `YANDEX-STT-01` — Yandex Speech Kit provider
 
@@ -425,7 +432,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `YANDEX-04` | Deferred Yandex jobs сохраняют provider operation ID. |
 | `YANDEX-05` | Deferred Yandex jobs poll и сохраняют terminal provider result. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-DICTIONARIES-01` — пользовательские словари
 
@@ -433,7 +440,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 |---|---|
 | `PWADIC-01` | Owner-scoped dictionaries поддерживают terms, surnames, names и abbreviations для улучшения STT. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-WORKER-ISOLATION-02` — worker resource и privilege boundary
 
@@ -443,7 +450,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `PWAWOR-02` | Media/FFmpeg worker имеет явные CPU/memory/process resource bounds. |
 | `PWAWOR-03` | Media/FFmpeg worker имеет минимально необходимые filesystem/network/database privileges. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `PWA-DATABASE-LEAST-PRIVILEGE-03` — отдельные PostgreSQL owner, migrator и runtime roles
 
@@ -458,7 +465,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `DBLP-07` | Clean initialization и upgrade проверяют positive/negative role matrix, schema ownership, Alembic current/head, API/worker readiness и отсутствие privilege escalation. |
 | `DBLP-08` | Production switch имеет verified pre-change backup, staged credential/role preflight, bounded API smoke и explicit compatible rollback/recovery без возврата bootstrap/superuser credential в runtime. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `JOB-RELIABILITY-02` — durable batch execution contract
 
@@ -482,32 +489,29 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `JOBREL-16` | Target write readiness проверяется до provider dispatch. |
 | `JOBREL-17` | После immutable authoritative snapshot долгие source availability/materialization и media preparation операции не удерживают idle worker DB transaction; после I/O выполняется fresh fail-closed lifecycle/source/credential/output revalidation до любого provider call. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `JOB-NOTIFICATIONS-01` — уведомления о завершении/error
 
 | AC | Проверяемое требование |
 |---|---|
-| `JOBNOT-01` | **SUPERSEDED: требование отменено владельцем25Oct2026, вне denominator.** Web Push об успехе не требуется; вместо него JOBNOT-05. |
-| `JOBNOT-02` | **SUPERSEDED: требование отменено владельцем25Oct2026, вне denominator.** Web Push об ошибке не требуется; вместо него JOBNOT-06. |
-| `JOBNOT-03` | **SUPERSEDED: требование отменено владельцем25Oct2026, вне denominator.** Email об успехе не требуется; вместо него JOBNOT-05. |
-| `JOBNOT-04` | **SUPERSEDED: требование отменено владельцем25Oct2026, вне denominator.** Email об ошибке не требуется; вместо него JOBNOT-06. |
-| `JOBNOT-05` | После явного opt-in настроенный Telegram-бот уведомляет об успешном завершении. Получатель привязан к конкретному owner; другой/disabled owner не может использовать этот chat. Повторные intent/claim не создают дублей; внешняя доставка at-least-once при потерянном ACK. Проверка: owner/opt-out, durable retry, positive message ACK, безопасный payload и разрешённая реальная доставка после настройки. |
+| `JOBNOT-05` | После явного opt-in настроенный Telegram-бот уведомляет об успешном завершении. Получатель привязан к конкретному owner; другой/disabled owner не может использовать этот chat. Повторные intent/claim не создают дублей; внешняя доставка at-least-once при потерянном ACK. Проверка: owner/opt-out, durable retry, positive message ACK, безопасный payload и разрешённая реальная доставка после настройки. При подключённом боте один переключатель управляет обоими исходами. В Telegram передаётся только статус, результат и доступные сведения об ошибке показывает Studio. Q267. |
 | `JOBNOT-06` | Telegram уведомляет о terminal error; автоматический retry подавляет устаревшее сообщение предыдущей попытки. Ошибка Telegram не отменяет обработку и не скрывает готовый результат. Проверка: terminal/retry races, claim fences/backoff, malformed/negative ACK и ошибочный получатель без отправки. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `REALTIME-CONTINUITY-02` — expanded realtime consumers
 
 | AC | Проверяемое требование |
 |---|---|
 | `REALTI-01` | Capture-source loss и STT-connection loss отображаются как разные user-visible errors. |
+| `REALTI-13` | После выбора вкладки, окна или экрана Studio показывает, поступает ли звук из выбранного источника. Проверка: доступный звук, тишина и недоступный захват. Q112. |
 | `REALTI-02` | Realtime subtitles доступны через отдельный browser/OBS overlay. |
 | `REALTI-03` | Realtime subtitles могут передаваться в You Tube Live. |
 | `REALTI-04` | Realtime subtitles могут передаваться другому явно поддержанному external consumer. |
 | `REALTI-05` | Failure одного external realtime consumer не останавливает primary session. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `TRANSCRIPT-EXPORTS-02` — дополнительные export formats
 
@@ -517,7 +521,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `TRANSC-02` | Live-текст с подтверждёнными временными данными скачивается как SRT с корректным порядком/диапазонами; без timing показано ограничение. Q135..137. |
 | `TRANSC-03` | Live-текст с подтверждёнными временными данными скачивается как VTT с корректным порядком/диапазонами; без timing показано ограничение. Q135..137. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `USAGE-COST-ACCOUNTING-01` — personal usage/cost evidence
 
@@ -530,7 +534,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `USAGEC-05` | Owner UI раздельно показывает job-level nominal cost и provider account actuals, включая provider-reported remaining period units, overage и invoice amounts; unavailable или semantically incomparable данные не подменяются расчётной цифрой. |
 | `USAGEC-06` | Account snapshot имеет видимые `fetched_at`, period/window provenance и current/stale/unavailable state; при открытом экране выполняется bounded refresh, ручное обновление доступно, а provider error сохраняет последний успешный snapshot только как stale. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `OBSERVABILITY-AUDIT-02` — health, tracing, alerts и protected audit
 
@@ -572,7 +576,7 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `OBSERV-34` | Ordinary application flows не могут удалять audit records. |
 | `OBSERV-35` | Очистка History/Analytics не удаляет audit records. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 ### Эпик `RELEASE-SAFETY-02` — personal release safety
 
@@ -583,8 +587,9 @@ Q009,Q089..092: отложено до отдельного решения вла
 | `RELEAS-03` | Deployment валидирует required environment configuration. |
 | `RELEAS-04` | Deployment валидирует required secrets без раскрытия values. |
 | `RELEAS-05` | Deployment fail-closed при отсутствии critical settings. |
+| `RELEAS-06` | До миграции Studio создаётся и проверяется отдельная копия базы. Проверка: подходящая pre-migration копия и остановка при отсутствии подтверждения. Q273. |
 
-Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии. Конкретные существующие suites и незакрытые gaps — в [delivery dashboard](../delivery-plan.md). Наличие suite не подтверждает её полноту.
+Проверка AC этого эпика: Unit/component/contract проверки позитивного и негативного сценария, owner isolation и повторов; browser проверяет пользовательский результат; внешние side effects и recovery — отдельный разрешённый сценарий точной версии.
 
 
 ### Эпик `PERSONAL-TECHNICAL-01` — проверяемые ограничения стека

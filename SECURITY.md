@@ -8,7 +8,7 @@ unmaintained local deployments are not supported separately.
 The repository has two product contours with different maturity:
 
 - the Google Colab batch workflow is the stable operational baseline;
-- Studio PWA remains in active development. Current requirements and unresolved risks belong in [project spec](docs/project-spec.md) and [delivery dashboard](docs/delivery-plan.md). The exact schema and running component versions must be read from primary CI/CD/runtime records; this policy does not maintain a second version snapshot or assert deployment readiness.
+- Studio PWA remains in active development. Current requirements belong in the [project spec](docs/project-spec.md). Unresolved risks belong in the local backlog described in the [README](README.md#рабочее-состояние-и-восстановление). The exact schema and running component versions must be read from primary CI/CD/runtime records; this policy does not maintain a second version snapshot or assert deployment readiness.
 
 Realtime Colab is experimental. Source code, CI success, deployment success, and
 production security evidence are different states; none should be inferred from
@@ -99,7 +99,7 @@ This file is the reporting and routing entry point. Detailed requirements live i
 - `docs/runbooks/studio-platform-ops.md` — operator-managed runtime and rollout
   procedures;
 - `docs/runbooks/validation.md` — safe validation evidence;
-- `docs/delivery-plan.md` — current unresolved security and delivery risks.
+- `README.md` — location of the local backlog for unresolved security and delivery risks.
 
 If these sources conflict, follow the priority in `AGENTS.md` and report the
 conflict instead of silently weakening a security boundary.
