@@ -28,7 +28,7 @@ async function setup(statuses: unknown[] = [active([1]), active([1, 2]), active(
       return json({ configured: true, connected: url.includes("/google/connection") });
     }
     if (url.endsWith("/local-upload/initiate")) {
-      expect(JSON.parse(String(init?.body))).toMatchObject({ reference_class: "audio_processing", size_bytes: fileSize, mime_type: "audio/wav" });
+      expect(JSON.parse(String(init?.body))).toMatchObject({ reference_class: "audio_processing", size_bytes: fileSize, mime_type: "audio/wav", audio_retention_days: 7 });
       return json({ source_id: "audio-source", upload: { mode: "multipart", part_size_bytes: partSize, part_count: 3, expires_in: 3600 } });
     }
     const match = url.match(/\/multipart\/parts\/(\d+)$/);
@@ -53,15 +53,14 @@ async function setup(statuses: unknown[] = [active([1]), active([1, 2]), active(
   await waitFor(() => expect(add).toBeEnabled());
   expect(await screen.findByText("Диск подключён")).toBeVisible();
   expect(await screen.findByText("Диск не подключён")).toBeVisible();
-  await userEvent.click(await screen.findByRole("button", { name: "С устройства", exact: true }));
+  await userEvent.click(add);
+  await userEvent.upload(screen.getByLabelText("Выбрать файлы с устройства"), new File([new Uint8Array(fileSize)], "reference.wav", { type: "audio/wav" }));
   await userEvent.click(screen.getByRole("button", { name: /^Обработать в Studio/ }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Выбрать и загрузить в Studio" })).toBeEnabled());
+  const uploadButton = screen.getByRole("button", { name: "Загрузить в Studio", exact: true });
+  expect(uploadButton).toBeEnabled();
   const upload = async () => {
-    await userEvent.upload(screen.getByLabelText("Выбрать файлы для загрузки в Studio"), new File([new Uint8Array(fileSize)], "reference.wav", { type: "audio/wav" }));
-    await waitFor(() => {
-      const settled = screen.queryByRole("button", { name: "Выбрать и загрузить в Studio" }) ?? add;
-      expect(settled).toBeEnabled();
-    });
+    await userEvent.click(uploadButton);
+    await waitFor(() => expect(add).toBeEnabled());
   };
   const completeCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/multipart/complete"));
   return { put, upload, fetchMock, issuedParts, completeCalls };

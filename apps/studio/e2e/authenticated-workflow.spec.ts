@@ -438,12 +438,13 @@ test('Audio workspace processes a device WAV in-browser without uploading source
     .getByRole('button', { name: 'С устройства', exact: true })
     .click();
   await page
-    .getByLabel('Выбрать файлы для обработки на устройстве')
+    .getByLabel('Выбрать файлы с устройства')
     .setInputFiles({
       name: 'Лекция 1. Предмет, задачи и методы социальной психологии.wav',
       mimeType: 'audio/wav',
       buffer: browserLocalWavFixture(),
     });
+  await page.getByRole('button', { name: /Обработать на устройстве.*Файлы остаются в браузере/ }).click();
 
   await expect(
     page.getByText('Выбрано файлов: 1 · обработка на устройстве'),

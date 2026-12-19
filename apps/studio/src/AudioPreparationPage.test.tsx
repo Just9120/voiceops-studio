@@ -784,12 +784,13 @@ describe("AudioPreparationPage", () => {
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await screen.findByRole("heading", { name: "Подготовка аудио" });
     await userEvent.click(screen.getByRole("button", { name: "С устройства", exact: true }));
-    expect(screen.getByRole("button", { name: /^Обработать на устройстве/ })).toBeEnabled();
+    expect(screen.queryByText("Где обработать файлы?")).not.toBeInTheDocument();
 
     await userEvent.upload(
-      screen.getByLabelText("Выбрать файлы для обработки на устройстве"),
+      screen.getByLabelText("Выбрать файлы с устройства"),
       new File(["local bytes"], "private-recording.wav", { type: "audio/wav" }),
     );
+    await userEvent.click(screen.getByRole("button", { name: /^Обработать на устройстве/ }));
 
     expect(screen.getByText(/Выбрано файлов: 1 · обработка на устройстве/i)).toBeInTheDocument();
     expect(
@@ -820,7 +821,7 @@ describe("AudioPreparationPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("sends separately selected audio retention and retains it after an upload admission error", async () => {
+  it.each([3, 30])("sends the selected %i-day retention only on explicit upload and keeps it after an error", async (days) => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       void init;
       const url = String(input).replace(/\?view=workspace$/, "");
@@ -833,27 +834,40 @@ describe("AudioPreparationPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await screen.findByRole("heading", { name: "Подготовка аудио" });
-    await userEvent.click(screen.getByRole("button", { name: "С устройства", exact: true }));
+    const device = screen.getByRole("button", { name: "С устройства", exact: true });
+    const localFiles = screen.getByLabelText("Выбрать файлы с устройства");
+    const file = new File(["synthetic"], "safe.wav", { type: "audio/wav" });
+    await userEvent.click(device);
+    await userEvent.upload(localFiles, file);
     await userEvent.click(screen.getByRole("button", { name: /^Обработать в Studio/ }));
+    const initiations = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/local-upload/initiate"));
     const retention = screen.getByRole("combobox", { name: "Хранить исходники аудио" });
     expect(retention).toHaveValue("7");
     expect(within(retention).getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["3", "7", "30"]);
-    await userEvent.selectOptions(retention, "30");
-    await userEvent.upload(screen.getByLabelText("Выбрать файлы для загрузки в Studio"), new File(["synthetic"], "safe.wav", { type: "audio/wav" }));
+    await userEvent.selectOptions(retention, String(days));
+    expect(initiations()).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Загрузить в Studio", exact: true }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Не удалось загрузить файлы: safe.wav:/);
-    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/local-upload/initiate"));
-    expect(JSON.parse((call?.[1] as RequestInit).body as string)).toMatchObject({ reference_class: "audio_processing", audio_retention_days: 30 });
-    expect(retention).toHaveValue("30");
+    expect(initiations()).toHaveLength(1);
+    expect(JSON.parse(String(initiations()[0][1]?.body))).toMatchObject({
+      original_filename: file.name, reference_class: "audio_processing", audio_retention_days: days,
+    });
+    await userEvent.click(device);
+    await userEvent.upload(localFiles, file);
+    await userEvent.click(screen.getByRole("button", { name: /^Обработать в Studio/ }));
+    expect(screen.getByRole("combobox", { name: "Хранить исходники аудио" })).toHaveValue(String(days));
+    expect(initiations()).toHaveLength(1);
   });
 
   it("exposes four keyboard-accessible inline source entries and isolates direct Drive upload from processing controls", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
       if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
       throw new Error(`unexpected request: ${url}`);
-    }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     await screen.findByRole("heading", { name: "Подготовка аудио" });
 
@@ -870,12 +884,21 @@ describe("AudioPreparationPage", () => {
     expect(within(entries).getByRole("button", { name: "Из файлов Studio" })).toHaveFocus();
     device.focus();
     await userEvent.keyboard("{Enter}");
+    expect(device).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Где обработать файлы?")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Выбрать файлы с устройства"), {
+      target: { files: [new File(["wav"], "cancel.wav", { type: "audio/wav" })] },
+    });
     expect(device).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Где обработать файлы?")).toHaveFocus();
     expect(screen.getByRole("button", { name: /^Обработать на устройстве/ })).toBeEnabled();
-    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: /^Обработать в Studio/ }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Хранить исходники аудио" }), "30");
+    await userEvent.click(screen.getByRole("button", { name: "Назад", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Отмена", exact: true }));
     expect(device).toHaveFocus();
     expect(device).toHaveAttribute("aria-expanded", "false");
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/local-upload/"))).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "Копировать файлы в Google Drive", exact: true }));
     expect(screen.getByRole("heading", { name: "Загрузить исходные файлы без обработки" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Подготовка", exact: true })).not.toBeInTheDocument();
