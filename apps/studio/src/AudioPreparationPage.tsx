@@ -247,7 +247,8 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const [selected, setSelected] = useState<string[]>([]);
   const [sourceMode, setSourceMode] = useState<SourceMode>("drive");
   const [sourceConnections, setSourceConnections] = useState({ google: "", yandex: "" });
-  const [deviceSourceStep, setDeviceSourceStep] = useState<"choose" | "studio" | null>(null);
+  const [deviceSelection, setDeviceSelection] = useState<{ files: File[]; step: "choose" | "studio" } | null>(null);
+  const deviceSourceStep = deviceSelection?.step ?? null;
   const [savedSourceDraft, setSavedSourceDraft] = useState<string[] | null>(null);
   const [audioRetentionDays, setAudioRetentionDays] = useState(7);
   const [processingPath, setProcessingPath] = useState<ProcessingPath>("studio");
@@ -300,7 +301,6 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const [localProgress, setLocalProgress] = useState<LocalAudioProgress | null>(null);
   const [localResults, setLocalResults] = useState<LocalResultView[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
-  const localFileInput = useRef<HTMLInputElement>(null);
   const localAbort = useRef<AbortController | null>(null);
   const yandexAbort = useRef<AbortController | null>(null);
   useEffect(() => () => { yandexAbort.current?.abort(); }, []);
@@ -375,13 +375,16 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   }, [selectingInput, jobView, deviceSourceStep, busy]);
 
   useLayoutEffect(() => {
-    if (deviceSourceStep === "choose") deviceSourceHeading.current?.focus();
-    if (deviceSourceStep === "studio") audioRetentionSelect.current?.focus();
-  }, [deviceSourceStep]);
+    if (deviceSelection?.step === "choose") deviceSourceHeading.current?.focus();
+    if (deviceSelection?.step === "studio") audioRetentionSelect.current?.focus();
+  }, [deviceSelection]);
 
   const savedPickerOpen = active && savedSourceDraft !== null;
   useEffect(() => {
-    if (!active) setSavedSourceDraft(null);
+    if (!active) {
+      setSavedSourceDraft(null);
+      setDeviceSelection(null);
+    }
   }, [active]);
   useEffect(() => {
     const dialog = savedSources.current;
@@ -430,23 +433,23 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
     historyFocus.current = null;
     if (jobView || directDrive) nextStepFocus.current = "open-sources";
     else openSourcesButton.current?.focus();
-    setDeviceSourceStep(null);
+    setDeviceSelection(null);
   }
 
   function closeDeviceSources() {
-    setDeviceSourceStep(null);
+    setDeviceSelection(null);
     openSourcesButton.current?.focus();
   }
 
   function returnToPreparation() {
     if (directDrive || deviceSourceStep) nextStepFocus.current = "open-sources";
-    setDeviceSourceStep(null);
+    setDeviceSelection(null);
     if (directDrive) setSourceMode("drive");
   }
 
   function openUnprocessedDriveUpload() {
     nextStepFocus.current = "heading";
-    setDeviceSourceStep(null);
+    setDeviceSelection(null);
     setError("");
     setSourceMode("direct-drive");
   }
@@ -953,11 +956,13 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
         setError(uploaded.length > 0
           ? `Загрузка завершена частично: ${failures.join(" ")}`
           : `Не удалось загрузить файлы: ${failures.join(" ")}`);
-      } else {
-        returnToPreparation();
       }
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Не удалось обновить список загруженных файлов."); }
-    finally { setBusy(false); setUploadProgress(null); if (fileInput.current) fileInput.current.value = ""; }
+    finally {
+      setBusy(false);
+      setUploadProgress(null);
+      returnToPreparation();
+    }
   }
 
   function silenceValues() {
@@ -1084,7 +1089,6 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
       return [];
     });
     setOperationMode("separate");
-    if (localFileInput.current) localFileInput.current.value = "";
     returnToPreparation();
   }
 
@@ -1367,7 +1371,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
           <div className="audio-source-methods" role="group" aria-labelledby="audio-input-methods">
             <button type="button" className="secondary" ref={openSourcesButton} disabled={busy}
               aria-expanded={deviceSourceStep !== null} aria-controls="audio-device-sources"
-              onClick={() => deviceSourceStep ? closeDeviceSources() : setDeviceSourceStep("choose")}>
+              onClick={() => fileInput.current?.click()}>
               С устройства
             </button>
             <button type="button" className="secondary" disabled={busy || !project}
@@ -1379,32 +1383,46 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
           </div>
           <span id="audio-method-drive-caption" className="visually-hidden">{sourceConnections.google}</span>
           <span id="audio-method-yandex-caption" className="visually-hidden">{sourceConnections.yandex}</span>
-          <div id="audio-device-sources" hidden={deviceSourceStep === null}>
-            {deviceSourceStep && <div className="audio-source-mode-panel"
+          <input aria-label="Выбрать файлы с устройства" ref={fileInput}
+            hidden type="file" multiple accept="audio/*,video/*,.ogg"
+            onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = "";
+              if (files.length === 0) return;
+              setError("");
+              setDeviceSelection({ files, step: "choose" });
+            }} />
+          <div id="audio-device-sources" hidden={!deviceSelection}>
+            {deviceSelection && <div className="audio-source-mode-panel"
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || busy) return;
                 event.preventDefault();
-                if (deviceSourceStep === "studio") setDeviceSourceStep("choose");
+                if (deviceSelection.step === "studio") setDeviceSelection({ ...deviceSelection, step: "choose" });
                 else closeDeviceSources();
               }}>
               <p tabIndex={-1} ref={deviceSourceHeading}>Где обработать файлы?</p>
-              {deviceSourceStep === "choose" ? <div className="audio-source-options">
-                <button type="button" disabled={busy} onClick={() => localFileInput.current?.click()}>
-                  Обработать на устройстве<small>Файлы остаются в браузере</small>
-                </button>
-                <button type="button" disabled={busy || !project} onClick={() => { setError(""); setDeviceSourceStep("studio"); }}>
-                  Обработать в Studio<small>Вы выберете срок хранения перед загрузкой</small>
-                </button>
-              </div> : <>
+              <p className="muted">Выбрано файлов: {deviceSelection.files.length}</p>
+              {deviceSelection.step === "choose" ? <>
+                <div className="audio-source-options">
+                  <button type="button" disabled={busy} onClick={() => chooseLocalFiles(deviceSelection.files)}>
+                    Обработать на устройстве<small>Файлы остаются в браузере</small>
+                  </button>
+                  <button type="button" disabled={busy || !project} onClick={() => { setError(""); setDeviceSelection({ ...deviceSelection, step: "studio" }); }}>
+                    Обработать в Studio<small>Вы выберете срок хранения перед загрузкой</small>
+                  </button>
+                </div>
+                <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={closeDeviceSources}>Отмена</button></div>
+              </> : <>
                 <label>Хранить исходники аудио<select ref={audioRetentionSelect} value={audioRetentionDays} disabled={busy}
                   onChange={(event) => setAudioRetentionDays(Number(event.target.value))}>
                   <option value="3">3 дня</option><option value="7">7 дней</option><option value="30">30 дней</option>
                 </select></label>
                 <p className="muted">Срок начинается после завершения загрузки. Исходник на устройстве сохранится.</p>
                 <div className="actions">
-                  <button type="button" className="secondary" disabled={busy} onClick={() => setDeviceSourceStep("choose")}>Назад</button>
+                  <button type="button" className="secondary" disabled={busy}
+                    onClick={() => setDeviceSelection({ ...deviceSelection, step: "choose" })}>Назад</button>
                   <button type="button" className="primary" disabled={busy || !project}
-                    onClick={() => fileInput.current?.click()}>Выбрать и загрузить в Studio</button>
+                    onClick={() => void addLocalFiles(deviceSelection.files)}>Загрузить в Studio</button>
                 </div>
                 {uploadProgress && <div className="upload-progress" aria-live="polite">
                   <p><strong>Файл {uploadProgress.fileIndex} из {uploadProgress.fileCount}:</strong> {uploadProgress.filename}</p>
@@ -1412,12 +1430,6 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
                   <small>{uploadProgress.percent}% текущего файла · {formatBytes(uploadProgress.loadedBytes)} из {formatBytes(uploadProgress.totalBytes)} · всего {uploadProgress.aggregatePercent}%</small>
                 </div>}
               </>}
-              <input aria-label="Выбрать файлы для обработки на устройстве" ref={localFileInput}
-                hidden type="file" multiple accept="audio/*,video/*,.ogg"
-                onChange={(event) => chooseLocalFiles(Array.from(event.target.files || []))} />
-              <input aria-label="Выбрать файлы для загрузки в Studio" ref={fileInput}
-                hidden type="file" multiple accept="audio/*,video/*,.ogg"
-                onChange={(event) => void addLocalFiles(Array.from(event.target.files || []))} />
             </div>}
           </div>
           <div className="audio-input-actions">

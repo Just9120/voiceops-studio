@@ -3341,7 +3341,8 @@ describe("Studio PWA", () => {
           reader.readAsArrayBuffer(wav);
         }),
       });
-      await userEvent.upload(screen.getByLabelText("Выбрать файлы для обработки на устройстве"), file);
+      await userEvent.upload(screen.getByLabelText("Выбрать файлы с устройства"), file);
+      await userEvent.click(screen.getByRole("button", { name: /^Обработать на устройстве/ }));
       await userEvent.click(screen.getByRole("button", { name: "Обработать на устройстве" }));
       const download = await screen.findByRole("link", { name: "Скачать файл" });
       expect(download).toHaveAttribute("href", "blob:ux-audit-result");
