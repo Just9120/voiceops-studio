@@ -3,7 +3,7 @@ name: Full regression
 on:
   workflow_dispatch:
     inputs:
-      sha:
+      expected_sha:
         description: 'Full SHA of the current main commit'
         type: string
         required: true
@@ -17,4 +17,4 @@ jobs:
   validation:
     uses: ./.github/workflows/ci.yml
     with:
-      full_regression_sha: ${{ inputs.sha }}
+      full_regression_sha: ${{ inputs.expected_sha }}

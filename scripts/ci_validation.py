@@ -222,6 +222,7 @@ def required_runner_jobs(paths: list[str]) -> set[str]:
 def plan(api: GitHub, event: dict) -> None:
     mode, reason, reused = "full", "applicable suites", None
     event_name = os.environ["GITHUB_EVENT_NAME"]
+    dispatch_inputs = event.get("inputs") or {}
     regression_sha = os.environ.get("FULL_REGRESSION_SHA", "")
     rehearsal = storage = False
     baseline = None
@@ -232,9 +233,10 @@ def plan(api: GitHub, event: dict) -> None:
                 reason = "full suites: equivalent successful PR/source/runner proof not established"
         except (ValueError, KeyError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
             reason = "reuse evidence unavailable: full validation"
-    if regression_sha or "sha" in (event.get("inputs") or {}):
+    if regression_sha or "expected_sha" in dispatch_inputs:
         if (
             event_name != "workflow_dispatch"
+            or dispatch_inputs.get("expected_sha") != regression_sha
             or os.environ.get("GITHUB_REPOSITORY") != REPOSITORY
             or os.environ.get("GITHUB_REF") != "refs/heads/main"
             or not SHA.fullmatch(regression_sha)
@@ -247,7 +249,7 @@ def plan(api: GitHub, event: dict) -> None:
         root = studio = rehearsal = storage = True
         mode, reason = "full_regression", f"full regression of main {regression_sha}"
     elif event_name == "workflow_dispatch":
-        profile = (event.get("inputs") or {}).get("profile", "studio")
+        profile = dispatch_inputs.get("profile", "studio")
         if profile != "studio":
             raise ValueError("unsupported manual CI profile")
         root, studio = False, True
