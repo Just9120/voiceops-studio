@@ -217,7 +217,7 @@ def configure_full_regression(monkeypatch, tmp_path):
 
 def test_full_regression_selects_all_suites_and_first_parent(monkeypatch, tmp_path):
     configure_full_regression(monkeypatch, tmp_path)
-    ci.plan(API(), {"inputs": {"sha": TARGET}})
+    ci.plan(API(), {"inputs": {"expected_sha": TARGET}})
     assert (tmp_path / "output").read_text().splitlines() == [
         "root=true", "studio=true", "mode=full_regression", "rehearsal=true", "storage=true",
         f"baseline={BASE}",
@@ -237,17 +237,26 @@ def test_full_regression_rejects_unbound_dispatch(monkeypatch, tmp_path, name, v
     configure_full_regression(monkeypatch, tmp_path)
     monkeypatch.setenv(name, value)
     with pytest.raises(ValueError, match="exact current main SHA"):
-        ci.plan(API(), {"inputs": {"sha": value}})
+        ci.plan(API(), {"inputs": {"expected_sha": TARGET}})
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("inputs", [{}, {"expected_sha": ""}, {"expected_sha": HEAD}])
+def test_full_regression_requires_dispatch_and_reusable_input_to_match(monkeypatch, tmp_path, inputs):
+    configure_full_regression(monkeypatch, tmp_path)
+    with pytest.raises(ValueError, match="exact current main SHA"):
+        ci.plan(API(), {"inputs": inputs})
     assert not (tmp_path / "output").exists()
 
 
 def test_full_regression_rejects_stale_main_or_mismatched_checkout(monkeypatch, tmp_path):
     configure_full_regression(monkeypatch, tmp_path)
+    event = {"inputs": {"expected_sha": TARGET}}
     with pytest.raises(ValueError, match="exact current main SHA"):
-        ci.plan(SimpleNamespace(request=lambda path: {"object": {"sha": HEAD}}), {})
+        ci.plan(SimpleNamespace(request=lambda path: {"object": {"sha": HEAD}}), event)
     monkeypatch.setattr(ci, "git", lambda *args: HEAD)
     with pytest.raises(ValueError, match="exact current main SHA"):
-        ci.plan(API(), {})
+        ci.plan(API(), event)
 
 
 def test_studio_profile_input_cannot_narrow_pull_request_checks(monkeypatch, tmp_path):
@@ -343,7 +352,9 @@ def test_full_regression_workflow_reuses_validation_without_release_inputs():
     regression = (ROOT / ".github/workflows/full-regression.yml").read_text(encoding="utf-8")
     workflow = (ROOT / ci.WORKFLOW).read_text(encoding="utf-8")
     assert "workflow_dispatch:" in regression and "uses: ./.github/workflows/ci.yml" in regression
-    assert "full_regression_sha:" in regression and "secrets:" not in regression
+    assert re.search(r"^      expected_sha:\n(?:        [^\n]+\n)*?        required: true$", regression, re.M)
+    assert "      sha:" not in regression
+    assert "full_regression_sha: ${{ inputs.expected_sha }}" in regression and "secrets:" not in regression
     proof_step = workflow.split("- name: Record tested source identity", 1)[1]
     assert proof_step.startswith("\n        if: inputs.full_regression_sha == ''\n")
 
