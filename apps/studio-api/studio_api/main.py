@@ -4189,23 +4189,26 @@ def retry_transcription_input_copy(
 
 @app.post("/api/jobs/{job_id}/dismiss")
 def dismiss_terminal_job(
-    job_id: str, pair=Depends(require_csrf), db: Session=Depends(get_db), _=Depends(require_same_origin),
+    job_id: str, resolve_failed: bool = False, pair=Depends(require_csrf), db: Session=Depends(get_db), _=Depends(require_same_origin),
 ):
     _, user = pair
     limiter.check("job:dismiss:" + user.id, 240, 3600)
     job = owned_job_or_404(db, user, job_id)
     now = utcnow()
     attention = history_attention_required_expression()
+    allowed = [JobStatus.completed, JobStatus.cancelled]
+    if resolve_failed:
+        allowed.append(JobStatus.failed)
     changed = db.execute(update(TranscriptionJob).where(
         TranscriptionJob.id == job.id, TranscriptionJob.owner_user_id == user.id,
-        TranscriptionJob.status == JobStatus.completed, TranscriptionJob.terminal_dismissed_at.is_(None),
-        ~attention, or_(TranscriptionJob.finished_at.is_(None), TranscriptionJob.finished_at > now - JOB_HISTORY_DELAY),
+        TranscriptionJob.status.in_(allowed), TranscriptionJob.terminal_dismissed_at.is_(None),
+        ~attention, or_(TranscriptionJob.status != JobStatus.completed, TranscriptionJob.finished_at.is_(None), TranscriptionJob.finished_at > now - JOB_HISTORY_DELAY),
     ).values(terminal_dismissed_at=now, updated_at=TranscriptionJob.updated_at).execution_options(synchronize_session=False)).rowcount
     db.refresh(job)
     if not changed and db.scalar(select(TranscriptionJob.id).where(TranscriptionJob.id == job.id, attention)):
         raise HTTPException(409, "Сначала разрешите неопределённый результат задачи")
-    if job.status != JobStatus.completed and job.terminal_dismissed_at is None:
-        raise HTTPException(409, "Только успешно завершённую задачу можно убрать в историю")
+    if job.status not in allowed and job.terminal_dismissed_at is None:
+        raise HTTPException(409, "Проверьте состояние задачи перед переносом в историю")
     if changed:
         audit(db, "job.dismissed", actor_user_id=user.id, subject_user_id=user.id, project_id=job.project_id, job_id=job.id)
     db.commit()

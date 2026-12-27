@@ -197,6 +197,9 @@ def test_history_is_lazy_paged_and_moves_only_successful_jobs_without_altering_o
     workspace = client.get(endpoint, headers={"X-Studio-Jobs-View": "workspace"}).json()["jobs"]
     assert outstanding in {row["id"] for row in workspace}
     assert not new_successes.intersection(row["id"] for row in workspace)
+    decision = client.post(f"/api/jobs/{outstanding}/dismiss?resolve_failed=true", headers=origin)
+    assert decision.status_code == 200 and decision.json()["in_history"] is True
+
 
 
 def test_completed_summary_uses_recorded_media_duration_instead_of_paid_stt_duration(review):

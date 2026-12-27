@@ -4767,7 +4767,7 @@ function PreparationPanel({
     (historyStatus === "all" || job.status === historyStatus) &&
     (!historyDays || Date.parse(job.created_at) >= historyStart),
   ));
-  const eligibleTerminalJobs = pinnedTerminalTranscriptions.flatMap((group) => group.jobs).filter((job) => job.history_attention_required !== true);
+  const eligibleTerminalJobs = pinnedTerminalTranscriptions.flatMap((group) => group.jobs).filter((job) => job.status === "completed" && job.history_attention_required !== true);
   const currentTaskCount = currentTranscriptions.reduce((count, group) => count + group.jobs.length, 0);
   const linkedCurrentTask = linkedJobAnchor.startsWith("#job-") && [...currentTranscriptions, ...pinnedTerminalTranscriptions]
     .some((group) => group.jobs.some((job) => `#job-${job.id}` === linkedJobAnchor));
@@ -4925,14 +4925,14 @@ function PreparationPanel({
       },
     );
   }, [currentJobIds, project.id]);
-  async function dismissTerminalJob(jobId: string) {
+  async function dismissTerminalJob(jobId: string, resolveFailed = false) {
     if (!beginJobMutation("dismiss", jobId)) return;
     let notice: JobMutationNotice | undefined;
     setMessage("");
     try {
       const request = await runBoundedRequest(async (signal) => {
         const candidate = await csrfMutate<unknown>(
-          `/jobs/${jobId}/dismiss`,
+          `/jobs/${jobId}/dismiss${resolveFailed ? "?resolve_failed=true" : ""}`,
           csrf,
           onCsrf,
           { method: "POST", signal },
@@ -5138,9 +5138,9 @@ function PreparationPanel({
         dismissPending={pendingJobMutations.has(
           jobMutationKey("dismiss", job.id),
         )}
-        onDismissTerminal={dismissTerminalJob}
+        onDismissTerminal={id => dismissTerminalJob(id, job.status === "failed")}
         selected={selectedTerminalIds.has(job.id)}
-        onSelect={pinnedTerminal && job.history_attention_required !== true ? (checked) => setSelectedTerminalIds((current) => {const next=new Set(current);if(checked)next.add(job.id);else next.delete(job.id);return next;}) : undefined}
+        onSelect={pinnedTerminal && job.status === "completed" && job.history_attention_required !== true ? (checked) => setSelectedTerminalIds((current) => {const next=new Set(current);if(checked)next.add(job.id);else next.delete(job.id);return next;}) : undefined}
         historyActions={inHistory ? {
           selected: historySelection.has(job.id),
           disabled: historyClearPending || (!historySelection.has(job.id) && selectedHistory.length >= 50),
