@@ -182,12 +182,14 @@ export async function requestProjectJobPage(
   projectId: string,
   cursor: string | null = null,
   signal?: AbortSignal,
+  view?: "workspace" | "history",
 ): Promise<CollectionPage<TranscriptionJob>> {
-  const candidate = await requestCollectionPage(
-    `/projects/${projectId}/jobs`,
-    cursor,
-    signal,
-  );
+  const path = `/projects/${projectId}/jobs`;
+  const candidate = view ? await api<unknown>(view === "workspace" ? path + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "") :
+    path + "?view=history" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""), {
+    headers: view === "workspace" ? { "X-Studio-Jobs-View": "workspace" } : undefined,
+    signal, ignoredAbortReason: LATEST_REQUEST_CANCEL_REASON, cache: "no-store",
+  }) : await requestCollectionPage(path, cursor, signal);
   const page = parseProjectJobPage(candidate, projectId);
   if (!page) throw new Error("invalid_project_job_page");
   return page;
@@ -366,6 +368,8 @@ function parseJobSource(candidate: unknown, projectId: string): JobSource | null
   }
   return {
     ...source,
+    ...(isRecord(candidate.server_copy) && typeof candidate.server_copy.status === "string"
+      ? { server_copy: candidate.server_copy as JobSource["server_copy"] } : {}),
     position: candidate.position,
     job_source_status: candidate.job_source_status,
   };
@@ -538,6 +542,9 @@ function parseJob(
         }
       : {}),
     source_count: candidate.source_count,
+    ...(typeof candidate.in_history === "boolean" ? { in_history: candidate.in_history } : {}),
+    ...(typeof candidate.source_duration_seconds === "number" && Number.isFinite(candidate.source_duration_seconds) &&
+      candidate.source_duration_seconds >= 0 ? { source_duration_seconds: candidate.source_duration_seconds } : {}),
     ...(sourceNames !== undefined ? { source_names: sourceNames as string[] } : {}),
     created_at: candidate.created_at,
     updated_at: candidate.updated_at,

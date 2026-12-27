@@ -5526,3 +5526,21 @@ button.companion-device-entry[data-ready] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.server-copy-options {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: .5rem 0;
+  padding: .75rem;
+  border: 1px solid currentColor;
+  border-radius: .75rem;
+  overflow-wrap: anywhere;
+}
+.server-copy-options label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+}
+.server-copy-options input[type="checkbox"] { width: 1.1rem; min-width: 1.1rem; margin-top: .2rem; }
+.server-copy-options p { margin: .5rem 0 0; }

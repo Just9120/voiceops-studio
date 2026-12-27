@@ -110,6 +110,8 @@ from .source_deletion import (
     validate_bulk_source_selection,
     source_browser_visibility_predicate,
     source_retention_deferrals,
+    server_copy_payloads,
+    retry_server_copy_cleanup,
     is_source_expired,
     request_source_deletion,
 )
@@ -162,6 +164,7 @@ from .audio_preparation_service import (
     AUDIO_PREPARATION_HISTORY_PAGE_SIZE,
     AudioPreparationServiceError,
     list_audio_preparation_history,
+    dismiss_completed_audio_jobs,
     list_audio_preparation_workspace,
     audio_preparation_payload,
     recover_audio_preparation_output,
@@ -401,9 +404,25 @@ class LocalUploadInitiateIn(BaseModel):
     reference_class: SourceReferenceClass
     audio_retention_days: StrictInt|None=None
     delete_after_transcripts: StrictBool=False
+    auto_delete_after_result: StrictBool | None = None
+    retention_days: Literal[3, 7, 30] | None = None
+
+    @field_validator("retention_days", mode="before")
+    @classmethod
+    def typed_upload_retention_days(cls, value):
+        if value is not None and type(value) is not int:
+            raise ValueError("Срок хранения должен быть числом дней")
+        return value
 
     @model_validator(mode="after")
     def audio_retention_is_valid(self):
+        if self.auto_delete_after_result is not None:
+            if self.delete_after_transcripts or self.audio_retention_days is not None:
+                raise ValueError("Выберите одну политику хранения исходника")
+            if self.auto_delete_after_result == (self.retention_days is not None):
+                raise ValueError("При отключённом автоудалении укажите срок хранения")
+        elif self.retention_days is not None:
+            raise ValueError("Выберите политику хранения исходника")
         if self.delete_after_transcripts and self.reference_class != SourceReferenceClass.transcription:
             raise ValueError("Автоудаление после документов применяется только к исходнику транскрибации")
         if self.audio_retention_days is not None and (
@@ -1297,6 +1316,12 @@ def source_payload(s: Source, *, retention_deferred_reason: str | None = None):
     return {**({"retention_deferred_reason": retention_deferred_reason} if retention_deferred_reason else {}), **({"prepared_audio": context} if (context := prepared_audio_context_payload(s.prepared_audio_context_json)) else {}), "id": s.id, "project_id": s.project_id, "source_type": s.source_type.value, "original_filename": s.original_filename, "mime_type": s.mime_type, "size_bytes": s.size_bytes, "drive_file_url": s.drive_file_url, "upload_status": s.upload_status.value, "uploaded_at": s.uploaded_at.isoformat() if s.uploaded_at else None, "source_created_at": s.source_created_at.isoformat() if s.source_created_at else None, "source_created_at_provenance": s.source_created_at_provenance, "expires_at": s.expires_at.isoformat() if s.expires_at else None, "deleted_at": s.deleted_at.isoformat() if s.deleted_at else None, "delete_reason": s.delete_reason, "created_at": s.created_at.isoformat(), "updated_at": s.updated_at.isoformat()}
 
 def _completed_source_retention_seconds(source: Source, user: User) -> int:
+    if source.result_cleanup_policy == "after_result":
+        return 3 * 86400
+    if source.result_cleanup_policy == "fixed":
+        if source.audio_retention_days not in (3, 7, 30):
+            raise HTTPException(409, "Срок хранения исходника не подтверждён")
+        return source.audio_retention_days * 86400
     if source_reference_class(source) == SourceReferenceClass.audio_processing.value:
         days = source.audio_retention_days or 7
         if days not in (3, 7, 30):
@@ -1617,6 +1642,7 @@ def get_source_upload_policy(response: Response, pair=Depends(current_session)):
     )
     return {
         **policy,
+        "result_cleanup_supported": True,
         "media_duration_warning_seconds":settings.media_duration_warning_seconds,
         "media_max_duration_seconds":settings.media_max_duration_seconds,
     }
@@ -2968,7 +2994,10 @@ def initiate_local_upload(project_id: str, data: LocalUploadInitiateIn, response
     # provider has actually created the multipart session, then persist the
     # complete multipart authority atomically with the response.
     now=utcnow(); src=Source(project_id=p.id, source_type=SourceType.local_upload, original_filename=normalize_source_display_filename(data.original_filename), mime_type=mime, size_bytes=data.size_bytes, reference_class=reference_class, upload_protocol=SourceUploadProtocol.single_put.value, upload_status=SourceUploadStatus.pending, expires_at=now+timedelta(seconds=settings.source_upload_ttl_seconds))
-    if reference_class == SourceReferenceClass.audio_processing.value:
+    if data.auto_delete_after_result is not None:
+        src.result_cleanup_policy = "after_result" if data.auto_delete_after_result else "fixed"
+        src.audio_retention_days = data.retention_days
+    elif reference_class == SourceReferenceClass.audio_processing.value:
         src.audio_retention_days = data.audio_retention_days or 7
     src.delete_after_transcripts = data.delete_after_transcripts
     db.add(src); db.flush(); src.s3_bucket=bucket; src.s3_object_key=f"{reference_class}/users/{user.id}/projects/{p.id}/sources/{src.id}/source"
@@ -3412,15 +3441,32 @@ def list_audio_preparations(
         return {"jobs": [audio_preparation_payload(row, now=now) for row in rows], "next_cursor": next_cursor}
     if cursor is not None:
         raise HTTPException(422, "Audio preparation cursor requires history view")
-    loader = list_audio_preparation_workspace if view == "workspace" else list_owned_audio_preparation_jobs
     try:
-        rows = loader(db, owner_user_id=user.id, project_id=project_id)
+        if view == "workspace":
+            rows = list_audio_preparation_workspace(db, owner_user_id=user.id, project_id=project_id, now=now)
+        else:
+            rows = list_owned_audio_preparation_jobs(db, owner_user_id=user.id, project_id=project_id)
     except AudioPreparationServiceError as exc:
         _raise_audio_preparation_error(exc)
     response = {"jobs": [audio_preparation_payload(row, now=now) for row in rows]}
     if view == "workspace":
         response["view"] = "workspace"
+        response["result_cleanup_supported"] = True
     return response
+
+
+@app.post("/api/projects/{project_id}/audio-preparations/dismiss-completed")
+def dismiss_project_completed_audio(
+    project_id: str, pair=Depends(require_csrf), db: Session=Depends(get_db), _=Depends(require_same_origin),
+):
+    _, user = pair
+    limiter.check("audio-preparation:dismiss-all:" + user.id, 30, 3600)
+    project = owned_project_or_404(db, user, project_id)
+    moved = dismiss_completed_audio_jobs(db, owner_user_id=user.id, project_id=project.id, now=utcnow())
+    if moved:
+        audit(db, "audio_preparation.completed_dismissed", actor_user_id=user.id, subject_user_id=user.id)
+    db.commit()
+    return {"moved_count": moved}
 
 
 @app.post("/api/projects/{project_id}/audio-preparations")
@@ -3473,7 +3519,49 @@ def get_audio_preparation(job_id: str, pair=Depends(current_session), db: Sessio
         job = load_owned_audio_preparation_job(db, owner_user_id=user.id, job_id=job_id)
     except AudioPreparationServiceError as exc:
         _raise_audio_preparation_error(exc)
-    return audio_preparation_payload(job)
+    now = utcnow()
+    copies = server_copy_payloads(db, [item.source for item in job.inputs], now=now)
+    payload = audio_preparation_payload(job, now=now)
+    copies_by_position = {item.position: copies.get(item.source_id) for item in job.inputs}
+    for entry in payload["inputs"]:
+        entry["server_copy"] = copies_by_position[entry["position"]]
+    return payload
+
+
+@app.post("/api/audio-preparations/{job_id}/inputs/{position}/cleanup/retry")
+def retry_audio_input_copy(
+    job_id: str, position: int, pair=Depends(require_csrf), db: Session=Depends(get_db),
+    _=Depends(require_same_origin),
+):
+    _, user = pair
+    limiter.check("audio-preparation:cleanup-retry:" + user.id, 120, 3600)
+    try:
+        job = load_owned_audio_preparation_job(db, owner_user_id=user.id, job_id=job_id)
+    except AudioPreparationServiceError as exc:
+        _raise_audio_preparation_error(exc)
+    source_id = next((item.source_id for item in job.inputs if item.position == position), None)
+    return _retry_job_input_copy(db, user.id, job.project_id, source_id)
+
+
+@app.post("/api/audio-preparations/{job_id}/dismiss")
+def dismiss_audio_preparation(
+    job_id: str, pair=Depends(require_csrf), db: Session=Depends(get_db), _=Depends(require_same_origin),
+):
+    _, user = pair
+    limiter.check("audio-preparation:dismiss:" + user.id, 240, 3600)
+    try:
+        job = load_owned_audio_preparation_job(db, owner_user_id=user.id, job_id=job_id)
+        owned_project_or_404(db, user, job.project_id)
+        now = utcnow()
+        moved = dismiss_completed_audio_jobs(db, owner_user_id=user.id, project_id=job.project_id, job_id=job.id, now=now)
+        if moved:
+            audit(db, "audio_preparation.dismissed", actor_user_id=user.id, subject_user_id=user.id, job_id=job.id)
+        db.commit()
+        db.refresh(job)
+    except AudioPreparationServiceError as exc:
+        db.rollback()
+        _raise_audio_preparation_error(exc)
+    return audio_preparation_payload(job, now=now)
 
 
 @app.post("/api/audio-preparations/{job_id}/start")
@@ -3689,8 +3777,31 @@ def listen_audio_result(job_id: str, request: Request, pair=Depends(current_sess
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "X-Accel-Buffering": "no"})
 
 
+class AudioDownloadConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    receipt_id: UUID
+
+
+@app.post("/api/audio-preparations/{job_id}/download/confirm")
+def confirm_audio_download(
+    job_id: str, data: AudioDownloadConfirmIn, pair=Depends(require_csrf),
+    db: Session=Depends(get_db), _=Depends(require_same_origin),
+):
+    _, user = pair
+    limiter.check("audio-preparation:download-confirm:" + user.id, 120, 3600)
+    try:
+        return audio_downloads.confirm_saved(db, owner=user.id, job_id=job_id, receipt_id=str(data.receipt_id))
+    except AudioPreparationServiceError as exc:
+        _raise_audio_preparation_error(exc)
+    except AudioDownloadError as exc:
+        raise HTTPException(409, detail={"reason": exc.reason}) from None
+
+
 @app.get("/api/audio-preparations/{job_id}/download")
-def download_audio_preparation(job_id: str, request: Request, pair=Depends(current_session), db: Session=Depends(get_db)):
+def download_audio_preparation(
+    job_id: str, request: Request, managed: bool = False,
+    pair=Depends(current_session), db: Session=Depends(get_db),
+):
     if request.headers.get("sec-fetch-site", "none") not in {"same-origin", "none"}:
         raise HTTPException(403, detail={"reason": "same_origin_required"})
     _, user = pair
@@ -3705,11 +3816,15 @@ def download_audio_preparation(job_id: str, request: Request, pair=Depends(curre
         owner_id = user.id
         db.rollback()  # Do not pin the dependency's read transaction during a stream.
         try:
-            return stream_audio_download(audio_downloads, owner=owner_id, job_id=job_id)
+            if managed and request.headers.get("range") is not None:
+                raise AudioDownloadError("download_receipt_unavailable")
+            return stream_audio_download(audio_downloads, owner=owner_id, job_id=job_id, managed=managed)
         except AudioDownloadError as exc:
             raise HTTPException(409, detail={"reason": exc.reason}) from None
         except AudioPreparationServiceError as exc:
             _raise_audio_preparation_error(exc)
+    if managed:
+        raise HTTPException(409, detail={"reason": "download_receipt_unavailable"})
     source = owned_source_or_404(db, user, job.output_source_id)
     if source.source_type is not SourceType.local_upload or not source.s3_object_key or is_source_expired(source, utcnow()):
         raise HTTPException(404, "Не найдено")
@@ -3761,16 +3876,71 @@ def history_attention_required_expression():
     )
 
 
+JOB_HISTORY_PAGE_SIZE = 10
+JOB_HISTORY_DELAY = timedelta(hours=24)
+
+
+def _job_history_expression(now: datetime):
+    job = TranscriptionJob
+    return or_(
+        and_(job.status == JobStatus.completed, or_(
+            job.terminal_dismissed_at.is_not(None),
+            job.finished_at <= now - JOB_HISTORY_DELAY,
+        )),
+        and_(job.status.in_((JobStatus.failed, JobStatus.cancelled)), job.terminal_dismissed_at.is_not(None)),
+    )
+
+
+def _job_in_history(job: TranscriptionJob, now: datetime) -> bool:
+    if job.status not in {JobStatus.completed, JobStatus.failed, JobStatus.cancelled}:
+        return False
+    finished = job.finished_at
+    if finished is not None and finished.tzinfo is None:
+        finished = finished.replace(tzinfo=timezone.utc)
+    return job.terminal_dismissed_at is not None or bool(
+        job.status == JobStatus.completed and finished is not None and finished <= now - JOB_HISTORY_DELAY,
+    )
+
+
+@app.post("/api/projects/{project_id}/jobs/dismiss-completed")
+def dismiss_project_completed_jobs(
+    project_id: str, pair=Depends(require_csrf), db: Session=Depends(get_db), _=Depends(require_same_origin),
+):
+    _, user = pair
+    limiter.check("job:dismiss-all:" + user.id, 30, 3600)
+    project = owned_project_or_404(db, user, project_id)
+    now = utcnow()
+    job = TranscriptionJob
+    result = db.execute(update(job).where(
+        job.owner_user_id == user.id, job.project_id == project.id, job.status == JobStatus.completed,
+        job.terminal_dismissed_at.is_(None), job.history_hidden_at.is_(None),
+        ~history_attention_required_expression(),
+        or_(job.finished_at.is_(None), job.finished_at > now - JOB_HISTORY_DELAY),
+    ).values(terminal_dismissed_at=now, updated_at=job.updated_at).execution_options(synchronize_session=False))
+    moved = int(result.rowcount or 0)
+    if moved:
+        audit(db, "job.completed_dismissed", actor_user_id=user.id, subject_user_id=user.id)
+    db.commit()
+    return {"moved_count": moved}
+
+
 @app.get("/api/projects/{project_id}/jobs")
 def list_project_jobs(
     project_id: str,
+    request: Request,
+    view: Literal["all", "workspace", "history"] | None = None,
     cursor: str|None=Query(None, max_length=MAX_COLLECTION_CURSOR_LENGTH),
     page_size: int=Query(DEFAULT_COLLECTION_PAGE_SIZE, ge=1, le=MAX_COLLECTION_PAGE_SIZE),
     pair=Depends(current_session),
     db: Session=Depends(get_db),
 ):
     sess,user=pair; p=owned_project_or_404(db,user,project_id)
-    scope={"project_id": p.id}
+    now = utcnow()
+    if view is None:
+        view = "workspace" if request.headers.get("X-Studio-Jobs-View") == "workspace" else "all"
+    scope = {"project_id": p.id} if view == "all" else {"project_id": p.id, "view": view}
+    if view == "history":
+        page_size = JOB_HISTORY_PAGE_SIZE
     try:
         position=decode_collection_cursor(cursor, secret=sess.csrf_hash, owner_user_id=user.id, surface="jobs", scope=scope)
     except CollectionCursorError:
@@ -3783,8 +3953,22 @@ def list_project_jobs(
         TranscriptionJob.status.in_([JobStatus.queued, JobStatus.processing]),
         attention_required,
     ))
+    in_history = _job_history_expression(now)
+    if view == "history":
+        query = query.filter(in_history, TranscriptionJob.history_hidden_at.is_(None), ~attention_required)
+    elif view == "workspace":
+        query = query.filter(or_(~func.coalesce(in_history, False), attention_required))
     if p.history_reset_at is not None:
-        query=query.filter(or_(TranscriptionJob.status.in_([JobStatus.queued, JobStatus.processing]), TranscriptionJob.finished_at > p.history_reset_at, attention_required))
+        visible_since_reset = or_(
+            TranscriptionJob.status.in_([JobStatus.queued, JobStatus.processing]),
+            TranscriptionJob.finished_at > p.history_reset_at, attention_required,
+        )
+        if view == "workspace":
+            visible_since_reset = or_(
+                visible_since_reset, and_(TranscriptionJob.status == JobStatus.failed,
+                                           TranscriptionJob.terminal_dismissed_at.is_(None)),
+            )
+        query = query.filter(visible_since_reset)
     if position:
         created_at,row_id=position
         query=query.filter((TranscriptionJob.created_at < created_at) | ((TranscriptionJob.created_at == created_at) & (TranscriptionJob.id < row_id)))
@@ -3804,6 +3988,7 @@ def list_project_jobs(
     for row in rows:
         payload=job_payload(row)
         payload["history_attention_required"]=row.id in attention_job_ids
+        payload["in_history"] = row.id not in attention_job_ids and _job_in_history(row, now)
         if row.id in primary_urls:
             payload["primary_output_url"] = primary_urls[row.id]
         payloads.append(payload)
@@ -3841,7 +4026,7 @@ def hide_project_history_selection(
         TranscriptionJob.owner_user_id == user.id,
         TranscriptionJob.id.in_(job_ids),
         TranscriptionJob.status.in_([JobStatus.completed, JobStatus.failed, JobStatus.cancelled]),
-        TranscriptionJob.terminal_dismissed_at.is_not(None),
+        _job_history_expression(utcnow()),
         ~history_attention_required_expression(),
     )
     changed = db.scalars(
@@ -3954,27 +4139,77 @@ def create_transcription_job(project_id: str, data: TranscriptionJobCreateIn, re
 
 @app.get("/api/jobs/{job_id}")
 def get_transcription_job(job_id: str, pair=Depends(current_session), db: Session=Depends(get_db)):
-    _,user=pair; job=owned_job_or_404(db,user,job_id)
+    from .audio_timeline import AudioTimelineError
+    from .transcript_timeline import recorded_transcript_clock
+
+    _, user = pair
+    job = owned_job_or_404(db, user, job_id)
+    now = utcnow()
     payload = job_payload(job, include_sources=True)
-    if failed_recovery_can_be_cancelled(db, job, utcnow()):
+    payload["in_history"] = _job_in_history(job, now) and not bool(db.scalar(
+        select(TranscriptionJob.id).where(TranscriptionJob.id == job.id, history_attention_required_expression())
+    ))
+    copies = server_copy_payloads(db, [item.source for item in job.sources], now=now)
+    for entry in payload["sources"]:
+        entry["server_copy"] = copies.get(entry["id"])
+    required = [item for item in job.sources if item.status != JobSourceStatus.skipped]
+    if job.status == JobStatus.completed and len(required) == 1:
+        try:
+            _, timeline, _ = recorded_transcript_clock(db, job_id=job.id, job_source_id=required[0].id)
+        except AudioTimelineError:
+            timeline = None
+        if timeline is not None:
+            payload["source_duration_seconds"] = timeline.original_duration_seconds
+    if failed_recovery_can_be_cancelled(db, job, now):
         payload["recovery_cancel_available"] = True
     return payload
 
+
+def _retry_job_input_copy(db: Session, owner_user_id: str, project_id: str, source_id: str | None):
+    payload = retry_server_copy_cleanup(
+        db, owner_user_id=owner_user_id, project_id=project_id, source_id=source_id, now=utcnow(),
+    ) if source_id else None
+    if payload is None:
+        raise HTTPException(404, "Не найдено")
+    db.commit()
+    return payload
+
+
+@app.post("/api/jobs/{job_id}/sources/{position}/cleanup/retry")
+def retry_transcription_input_copy(
+    job_id: str, position: int, pair=Depends(require_csrf), db: Session=Depends(get_db),
+    _=Depends(require_same_origin),
+):
+    _, user = pair
+    limiter.check("job:cleanup-retry:" + user.id, 120, 3600)
+    job = owned_job_or_404(db, user, job_id)
+    source_id = next((item.source_id for item in job.sources if item.position == position), None)
+    return _retry_job_input_copy(db, user.id, job.project_id, source_id)
+
+
 @app.post("/api/jobs/{job_id}/dismiss")
-def dismiss_terminal_job(job_id: str, pair=Depends(require_csrf), db: Session=Depends(get_db)):
-    _,user=pair; limiter.check("job:dismiss:"+user.id, 240, 3600); job=owned_job_or_404(db,user,job_id)
-    if job.status not in (JobStatus.completed, JobStatus.failed, JobStatus.cancelled):
-        raise HTTPException(409, "Только завершённую задачу можно убрать в историю")
-    if db.query(TranscriptionJob.id).filter(
-        TranscriptionJob.id == job.id,
-        history_attention_required_expression(),
-    ).first():
+def dismiss_terminal_job(
+    job_id: str, pair=Depends(require_csrf), db: Session=Depends(get_db), _=Depends(require_same_origin),
+):
+    _, user = pair
+    limiter.check("job:dismiss:" + user.id, 240, 3600)
+    job = owned_job_or_404(db, user, job_id)
+    now = utcnow()
+    attention = history_attention_required_expression()
+    changed = db.execute(update(TranscriptionJob).where(
+        TranscriptionJob.id == job.id, TranscriptionJob.owner_user_id == user.id,
+        TranscriptionJob.status == JobStatus.completed, TranscriptionJob.terminal_dismissed_at.is_(None),
+        ~attention, or_(TranscriptionJob.finished_at.is_(None), TranscriptionJob.finished_at > now - JOB_HISTORY_DELAY),
+    ).values(terminal_dismissed_at=now, updated_at=TranscriptionJob.updated_at).execution_options(synchronize_session=False)).rowcount
+    db.refresh(job)
+    if not changed and db.scalar(select(TranscriptionJob.id).where(TranscriptionJob.id == job.id, attention)):
         raise HTTPException(409, "Сначала разрешите неопределённый результат задачи")
-    if job.terminal_dismissed_at is None:
-        now=utcnow(); job.terminal_dismissed_at=now; job.updated_at=now
-        audit(db,"job.dismissed",actor_user_id=user.id,subject_user_id=user.id,project_id=job.project_id,job_id=job.id)
-        db.commit(); db.refresh(job)
-    return job_payload(job)
+    if job.status != JobStatus.completed and job.terminal_dismissed_at is None:
+        raise HTTPException(409, "Только успешно завершённую задачу можно убрать в историю")
+    if changed:
+        audit(db, "job.dismissed", actor_user_id=user.id, subject_user_id=user.id, project_id=job.project_id, job_id=job.id)
+    db.commit()
+    return {**job_payload(job), "in_history": _job_in_history(job, now)}
 
 
 @app.post("/api/jobs/{job_id}/attention-resolution")

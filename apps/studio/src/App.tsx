@@ -1,3 +1,4 @@
+import { RetentionControl, retentionPolicy } from "./ServerCopy";
 import { CollectionPagination } from "./CollectionPagination";
 import { openYandexDiskPicker, diskDisplayPath, diskFailureMessage, type DiskPickerMode } from "./YandexDiskPicker";
 import { parseProjectSourceCollection } from "./projectCollectionContracts";
@@ -1619,6 +1620,7 @@ type LongMediaReview = {
 
 function PreparationPanel({
   historyOnly,
+  historyExpanded, onHistoryExpanded,
   currentTasksExpanded,
   onCurrentTasksExpanded,
   onHistoryReviewHeader,
@@ -1643,7 +1645,7 @@ function PreparationPanel({
   onLoadMoreSources,
   onReloadSources,
   onReloadJobs,
-  onLoadMoreJobs,
+  onLoadMoreJobs, onMoreCurrent,
   onRefreshHistory,
   pendingJobMutations,
   jobMutationNotices,
@@ -1660,6 +1662,7 @@ function PreparationPanel({
   clearBatchSubmission,
 }: {
   historyOnly: boolean;
+  historyExpanded: boolean; onHistoryExpanded: (expanded: boolean) => void;
   currentTasksExpanded: boolean;
   onCurrentTasksExpanded: (expanded: boolean) => void;
   onHistoryReviewHeader: (header: HistoryReviewHeader | null) => void;
@@ -1687,6 +1690,7 @@ function PreparationPanel({
   onLoadMoreSources: (projectId: string, cursor: string) => void;
   onReloadSources: (projectId: string) => void;
   onReloadJobs: (projectId: string) => void;
+  onMoreCurrent: (cursor: string) => void;
   onLoadMoreJobs: (projectId: string, cursor: string) => void;
   onRefreshHistory: (projectId: string) => void;
   pendingJobMutations: ReadonlySet<string>;
@@ -1763,6 +1767,7 @@ function PreparationPanel({
     (notice) =>
       notice.projectId === project.id && notice.panelId !== googlePickerPanelId,
   );
+  const [copyPolicies, setCopyPolicies] = useState<Record<string, { auto: boolean; days: number }>>({});
   const localUploadPanelId = useId();
   const projectPendingLocalUploads = pendingLocalUploads.filter(
     (operation) => operation.projectId === project.id,
@@ -3267,6 +3272,7 @@ function PreparationPanel({
     }
   }
   async function initiateLocalUpload(
+    policy: ReturnType<typeof retentionPolicy>,
     originalFilename: string,
     mimeType: string,
     sizeBytes: number,
@@ -3288,7 +3294,7 @@ function PreparationPanel({
               mime_type: mimeType,
               size_bytes: sizeBytes,
               reference_class: "transcription",
-              delete_after_transcripts: true,
+              ...(sourceUploadPolicy?.result_cleanup_supported ? policy : { delete_after_transcripts: true }),
             }),
             signal,
           },
@@ -3334,6 +3340,9 @@ function PreparationPanel({
       rowId,
     };
     if (!beginLocalUpload(operation)) return;
+    const selectedPolicy = copyPolicies[rowId];
+    const policy = retentionPolicy(selectedPolicy?.auto ?? true, selectedPolicy?.days ?? 7);
+    setCopyPolicies(current => ({ ...current, [rowId]: { auto: true, days: 7 } }));
     let persistentNotice: LocalUploadNotice = {
       ...operation,
       message:
@@ -3372,6 +3381,7 @@ function PreparationPanel({
           const expectedContentType =
             file.type || "application/octet-stream";
           const initiated = await initiateLocalUpload(
+            policy,
             file.name,
             expectedContentType,
             file.size,
@@ -4764,6 +4774,26 @@ function PreparationPanel({
   const currentTasksVisible = currentTasksExpanded || linkedCurrentTask;
   const readyTaskCount = eligibleTerminalJobs.filter((job) => job.status === "completed").length;
   const attentionTaskCount = pinnedTerminalTranscriptions.reduce((count, group) => count + group.jobs.length, 0) - readyTaskCount;
+  async function moveCompleted() {
+    if (terminalBatchRef.current) return;
+    terminalBatchRef.current = true;
+    setTerminalBatchPending(true);
+    const id = project.id;
+    try {
+      const result = await csrfMutate<{ moved_count: number }>(`/projects/${id}/jobs/dismiss-completed`, csrf, onCsrf, { method: "POST" });
+      if (!Number.isInteger(result.moved_count)) throw new Error("invalid_count");
+      if (terminalBatchProject.current === id) {
+        setSelectedTerminalIds(new Set());
+        setTerminalBatchMessage(`Перенесено в историю: ${result.moved_count}. Документы сохранены.`);
+      }
+    } catch {
+      if (terminalBatchProject.current === id) setTerminalBatchMessage("Перенос не подтверждён. Проверьте список задач.");
+    } finally {
+      onReloadJobs(id);
+      terminalBatchRef.current = false;
+      setTerminalBatchPending(false);
+    }
+  }
   async function dismissSelectedTerminal() {
     if (terminalBatchRef.current) return;
     const targets=eligibleTerminalJobs.filter((job) => selectedTerminalIds.has(job.id)).slice(0,50);
@@ -4835,7 +4865,7 @@ function PreparationPanel({
     for (const job of displayJobs) {
       if (
         !["completed", "failed", "cancelled"].includes(job.status) ||
-        job.terminal_dismissed_at !== null &&
+        (job.terminal_dismissed_at !== null || job.in_history) &&
         job.history_attention_required !== true
       ) {
         continue;
@@ -5140,7 +5170,7 @@ function PreparationPanel({
         job,
         ["completed", "failed", "cancelled"].includes(job.status) &&
           (job.history_attention_required === true ||
-            job.terminal_dismissed_at === null),
+            (job.terminal_dismissed_at === null && job.in_history !== true)),
         inHistory,
       );
     }
@@ -5268,6 +5298,7 @@ function PreparationPanel({
           <legend id="composer-source-results" tabIndex={-1}>Задачи подготовки</legend>
           <ol>
             {rows.map((row, index) => {
+              const copy = copyPolicies[row.id] ?? { auto: true, days: 7 };
               const selectedSource = sourceById(row.source_id);
               const preparedContext = selectedSource ? preparedAudioContext(selectedSource) : null;
               const duplicate = duplicateRowIds.has(row.id);
@@ -5502,6 +5533,10 @@ function PreparationPanel({
                     </button>
                     <button type="button" className="secondary" disabled={pickerBusy} onClick={() => void chooseYandex(row.id, "sources")}>Из Яндекс Диска</button>
                     <button type="button" className="secondary" disabled={pickerBusy} onClick={() => void chooseYandex(row.id, "source-folder")}>Папка Яндекс Диска</button>
+                    {sourceUploadPolicy?.local_upload_enabled && sourceUploadPolicy.result_cleanup_supported && <RetentionControl auto={copy.auto}
+                      setAuto={auto => setCopyPolicies(current => ({ ...current, [row.id]: { ...copy, auto } }))}
+                      days={copy.days} setDays={days => setCopyPolicies(current => ({ ...current, [row.id]: { ...copy, days } }))}
+                      disabled={localUploadIsBusy(row.id)} />}
                     <span className="file-picker-control">
                       <label
                         className={`button-like secondary${
@@ -6463,6 +6498,7 @@ function PreparationPanel({
             pinnedTerminalTranscriptions.length === 0 && (
             <p className="notice">Текущих транскрибаций нет.</p>
           )}
+          {readyTaskCount > 0 && jobs.items.some(item => item.in_history === false) && <button type="button" disabled={terminalBatchPending} onClick={() => void moveCompleted()}>Перенести все успешные в историю</button>}
           {eligibleTerminalJobs.length > 0 && <div className="bulk-selection-actions" aria-label="Завершённые задачи">
             <button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set(eligibleTerminalJobs.slice(0,50).map((job) => job.id)))}>Выбрать завершённые (до 50)</button>
             {selectedTerminalIds.size > 0 && <><button type="button" disabled={terminalBatchPending} onClick={() => void dismissSelectedTerminal()}>{terminalBatchPending ? "Убираем в историю…" : `Убрать выбранные в историю (${selectedTerminalIds.size})`}</button><button type="button" disabled={terminalBatchPending} onClick={() => setSelectedTerminalIds(new Set())}>Снять выбор задач</button></>}
@@ -6470,9 +6506,13 @@ function PreparationPanel({
           {terminalBatchMessage && <p role="status">{terminalBatchMessage}</p>}
           {currentTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
           {pinnedTerminalTranscriptions.map(presentation => renderTranscriptionPresentation(presentation))}
+          {jobs.workspaceCursor && <button type="button" disabled={jobs.loading || jobs.loadingMore}
+            onClick={() => onMoreCurrent(jobs.workspaceCursor!)}>Ещё текущие задачи</button>}
         </div>
       </section>
-      <details className="recent-jobs history-transcriptions" data-history-only={historyOnly || undefined} open={historyOnly || undefined} hidden={reviewingBatch || (historyOnly && historyAnalyticsDetailOpen)} data-history-review={historyClearOpen || undefined}>
+      <details className="recent-jobs history-transcriptions" data-history-only={historyOnly || undefined} open={historyOnly || historyExpanded} onToggle={event => {
+        if (!historyOnly && event.currentTarget.open !== historyExpanded) onHistoryExpanded(event.currentTarget.open);
+      }} hidden={reviewingBatch || (historyOnly && historyAnalyticsDetailOpen)} data-history-review={historyClearOpen || undefined}>
         <summary id="history-results" ref={historySummaryRef}>Недавние транскрибации · {recentTranscriptions.length}</summary>
         {historyClearMessage && !historyClearOpen && (
           <p role="status" className="notice">
@@ -7174,6 +7214,12 @@ function ProjectsPage({
   >({});
   const [transcriptionMode, setTranscriptionMode] =
     useState<TranscriptionMode>(parseTranscriptionMode);
+  const historyKey = currentTasksPreferenceKey && currentTasksPreferenceKey + ":history";
+  const [historyExpanded, setHistoryExpanded] = useState(() => {
+    try { return !!historyKey && localStorage.getItem(historyKey) === "expanded"; }
+    catch { return false; }
+  });
+  const showHistory = transcriptionMode === "history" || historyExpanded;
   const [currentTasksExpanded, setCurrentTasksExpanded] = useState(() => {
     try {
       return currentTasksPreferenceKey !== null && localStorage.getItem(currentTasksPreferenceKey) === "expanded";
@@ -7580,9 +7626,9 @@ function ProjectsPage({
       },
     );
   };
-  const loadJobs = (projectId: string, cursor: string | null = null, refreshHistory = false) => {
+  const loadJobs = (projectId: string, cursor: string | null = null, refreshHistory = false, moreCurrent = false) => {
     const append = cursor !== null;
-    const historyRequest = append || refreshHistory;
+    const historyRequest = (append && !moreCurrent) || refreshHistory;
     const requestKey = `jobs:${projectId}`;
     setJobs((current) => ({
       ...current,
@@ -7597,7 +7643,21 @@ function ProjectsPage({
     void settleLatestRequest(
       requestEpochsRef.current,
       requestKey,
-      (signal) => requestProjectJobPage(projectId, cursor, signal),
+      async (signal) => {
+        if (append) return { ...await requestProjectJobPage(projectId, cursor, signal, moreCurrent ? "workspace" : "history"), workspaceCursor: null };
+        const workspace = await requestProjectJobPage(projectId, null, signal, "workspace");
+        // Legacy responses already include history and use a single cursor.
+        if (workspace.items.some(item => item.in_history === undefined)) return { ...workspace, workspaceCursor: null };
+        const currentPage = { items: workspace.items, workspaceCursor: workspace.nextCursor, nextCursor: null };
+        if (!showHistory && !refreshHistory) return currentPage;
+        try {
+          const history = await requestProjectJobPage(projectId, null, signal, "history");
+          return { ...currentPage, items: appendUniqueItems(workspace.items, history.items), nextCursor: history.nextCursor };
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          return { ...currentPage, historyFailed: true };
+        }
+      },
       (page) =>
         setJobs((current) => ({
           ...current,
@@ -7609,8 +7669,9 @@ function ProjectsPage({
             items: append
               ? appendUniqueItems(current[projectId]?.items ?? [], page.items)
               : page.items,
-            nextCursor: page.nextCursor,
-            historyPage: append ? "appended" : refreshHistory ? "refreshed" : undefined,
+            nextCursor: moreCurrent ? current[projectId]?.nextCursor ?? null : page.nextCursor,
+            workspaceCursor: moreCurrent ? page.nextCursor : append ? current[projectId]?.workspaceCursor : page.workspaceCursor,
+            historyPage: "historyFailed" in page ? "refresh" : moreCurrent ? undefined : append ? "appended" : refreshHistory ? "refreshed" : undefined,
           },
         })),
       (failure) =>
@@ -7619,6 +7680,7 @@ function ProjectsPage({
           [projectId]: {
             loading: false,
             loadingMore: false,
+            workspaceCursor: current[projectId]?.workspaceCursor,
             error: historyRequest ? "" : "Не удалось загрузить задачи проекта.",
             historyPage: refreshHistory || (append && failure instanceof ApiError && failure.status === 422)
               ? "refresh"
@@ -7649,9 +7711,8 @@ function ProjectsPage({
       !sources[selectedProject.id]?.loading
     )
       loadSources(selectedProject.id);
-    if (!jobs[selectedProject.id]?.loaded && !jobs[selectedProject.id]?.loading)
-      loadJobs(selectedProject.id);
-  }, [selectedProject?.id]);
+    loadJobs(selectedProject.id);
+  }, [selectedProject?.id, showHistory]);
   useEffect(() => {
     const becameActive = active && !wasActiveRef.current;
     wasActiveRef.current = active;
@@ -7807,6 +7868,12 @@ function ProjectsPage({
               >
                 <PreparationPanel
                   historyOnly={transcriptionMode === "history"}
+                  historyExpanded={historyExpanded}
+                  onHistoryExpanded={(expanded) => {
+                    setHistoryExpanded(expanded);
+                    try { if (historyKey) localStorage.setItem(historyKey, expanded ? "expanded" : "collapsed"); }
+                    catch { /* Retain the session preference. */ }
+                  }}
                   currentTasksExpanded={currentTasksExpanded}
                   onCurrentTasksExpanded={changeCurrentTasksExpanded}
                   onHistoryReviewHeader={setHistoryReviewHeader}
@@ -7835,6 +7902,7 @@ function ProjectsPage({
                   onReloadSources={loadSources}
                   onReloadJobs={loadJobs}
                   onRefreshHistory={(projectId) => loadJobs(projectId, null, true)}
+                  onMoreCurrent={cursor => loadJobs(selectedProject.id, cursor, false, true)}
                   onLoadMoreJobs={(projectId, cursor) =>
                     loadJobs(projectId, cursor)
                   }

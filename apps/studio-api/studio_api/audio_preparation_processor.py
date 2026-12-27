@@ -197,7 +197,7 @@ def process_claimed_audio_preparation_job(
             job.status = AudioPreparationStatus.completed
             job.current_stage = "google_drive_upload" if job.output_destination == "google_drive" else "completed"
             job.progress_percent = 92 if job.output_destination == "google_drive" else 100
-            job.finished_at = _naive_utc(operation_now)
+            job.finished_at = _naive_utc(operation_now).replace(tzinfo=timezone.utc)
             db.flush()
             db.commit()
             if job.output_destination == "google_drive":
@@ -211,7 +211,7 @@ def process_claimed_audio_preparation_job(
             job.status = AudioPreparationStatus.completed
             job.current_stage = "completed"
             job.progress_percent = 100
-            job.finished_at = _naive_utc(operation_now)
+            job.finished_at = _naive_utc(operation_now).replace(tzinfo=timezone.utc)
             job.lease_owner_id = None
             job.lease_expires_at = None
             # Device sources retain their separately selected 3/7/30-day deadline;

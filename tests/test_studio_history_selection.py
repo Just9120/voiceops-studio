@@ -149,11 +149,106 @@ def test_selected_cleanup_requires_explicit_confirmation_and_recent_auth(review)
     assert target in visible_jobs(client)
 
 
+def test_history_is_lazy_paged_and_moves_only_successful_jobs_without_altering_outputs(review, monkeypatch):
+    client, db, _, ids = review
+    moment = utcnow()
+    monkeypatch.setattr(main, "utcnow", lambda: moment)
+    old_successes = {str(uuid4()) for _ in range(21)}
+    new_successes = {str(uuid4()) for _ in range(60)}
+    outstanding = str(uuid4())
+    with db.begin() as session:
+        for job_id in old_successes | new_successes | {outstanding}:
+            finished = moment - (timedelta(hours=24) if job_id in old_successes else timedelta(hours=23, minutes=59))
+            row = TranscriptionJob(
+                id=job_id, project_id="project", owner_user_id="owner", title="Synthetic history",
+                status=JobStatus.failed if job_id == outstanding else JobStatus.completed,
+                created_at=finished - timedelta(minutes=5), updated_at=finished, finished_at=finished,
+            )
+            session.add(row)
+    endpoint = "/api/projects/project/jobs"
+    workspace = client.get(endpoint, headers={"X-Studio-Jobs-View": "workspace"}).json()
+    assert workspace["page_size"] == 50
+    assert not old_successes.intersection(row["id"] for row in workspace["jobs"])
+    history = client.get(endpoint, params={"view": "history", "page_size": 50}).json()
+    assert history["page_size"] == 10
+    assert client.get(endpoint, params={"view": "workspace", "cursor": history["next_cursor"]}).status_code == 422
+    sizes = []
+    observed = set()
+    while True:
+        sizes.append(len(history["jobs"]))
+        assert all(row["in_history"] for row in history["jobs"])
+        observed.update(row["id"] for row in history["jobs"])
+        cursor = history["next_cursor"]
+        if not cursor:
+            break
+        history = client.get(endpoint, params={"view": "history", "cursor": cursor}).json()
+    assert sizes == [10, 10, 3]
+    assert observed == old_successes | {ids["selected"], ids["untouched"]}
+    origin = {"origin": main.settings.app_origin}
+    assert client.post(f"/api/jobs/{outstanding}/dismiss", headers=origin).status_code == 409
+    assert client.post(f"/api/jobs/{ids['pinned']}/dismiss", headers=origin).json()["in_history"] is True
+    assert client.post(endpoint + "/dismiss-completed", headers=origin).json() == {"moved_count": len(new_successes)}
+    assert client.post(endpoint + "/dismiss-completed", headers=origin).json() == {"moved_count": 0}
+    with db() as session:
+        assert all(session.get(TranscriptionJob, job_id).terminal_dismissed_at is not None for job_id in new_successes)
+        assert all(session.get(TranscriptionJob, job_id).terminal_dismissed_at is None for job_id in old_successes)
+        assert session.get(TranscriptionJob, outstanding).terminal_dismissed_at is None
+        assert session.scalar(select(TranscriptionJobOutput).where(TranscriptionJobOutput.job_id == ids["selected"])).document_id == "synthetic-doc"
+    workspace = client.get(endpoint, headers={"X-Studio-Jobs-View": "workspace"}).json()["jobs"]
+    assert outstanding in {row["id"] for row in workspace}
+    assert not new_successes.intersection(row["id"] for row in workspace)
+
+
+def test_completed_summary_uses_recorded_media_duration_instead_of_paid_stt_duration(review):
+    from studio_api.audio_timeline import AudioTimeline
+
+    client, db, _, ids = review
+    endpoint = f"/api/jobs/{ids['selected']}"
+    first = client.get(endpoint).json()
+    assert "source_duration_seconds" not in first
+    assert first["sources"][0]["server_copy"] is None
+    with db.begin() as session:
+        job = session.get(TranscriptionJob, ids["selected"])
+        job.provider_billed_duration_ms = 42_000
+        job.media_timeline_version = 2
+        job.sources[0].transcript_timeline_json = AudioTimeline.from_seconds(130, [(10, 100)]).serialize()
+    summary = client.get(endpoint).json()
+    assert summary["source_duration_seconds"] == 130
+
+
+def test_file_lifecycle_migration_adds_metadata_without_rewriting_existing_deadlines():
+    config = Config(str(Path(__file__).resolve().parents[1] / "apps/studio-api/alembic.ini"))
+    scripts = ScriptDirectory.from_config(config)
+    revision = scripts.get_revision("0049_file_result_lifecycle")
+    assert scripts.get_heads() == [revision.revision]
+    assert revision.down_revision == "0048_history_selection"
+    assert revision.module.release_safety == "additive"
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE sources (id TEXT PRIMARY KEY, expires_at TEXT, delete_after_transcripts BOOLEAN)"))
+            connection.execute(text("CREATE TABLE audio_preparation_jobs (id TEXT PRIMARY KEY)"))
+            connection.execute(text("INSERT INTO sources VALUES ('legacy','2027-01-01',true)"))
+            connection.execute(text("INSERT INTO audio_preparation_jobs VALUES ('legacy')"))
+            with Operations.context(MigrationContext.configure(connection)):
+                revision.module.upgrade()
+                assert connection.execute(text("SELECT expires_at, delete_after_transcripts, result_cleanup_policy FROM sources")).one() == ("2027-01-01", 1, None)
+                assert connection.execute(text("SELECT terminal_dismissed_at, device_saved_at, drive_saved_at FROM audio_preparation_jobs")).one() == (None, None, None)
+                connection.execute(text("UPDATE sources SET result_cleanup_policy = 'after_result' WHERE id = 'legacy'"))
+                with pytest.raises(RuntimeError, match="File lifecycle decisions require backup"):
+                    revision.module.downgrade()
+                connection.execute(text("UPDATE sources SET result_cleanup_policy = NULL WHERE id = 'legacy'"))
+                revision.module.downgrade()
+                assert connection.execute(text("SELECT expires_at, delete_after_transcripts FROM sources")).one() == ("2027-01-01", 1)
+    finally:
+        engine.dispose()
+
+
 def test_history_selection_migration_preserves_legacy_rows_and_guards_visibility_on_downgrade():
     config = Config(str(Path(__file__).resolve().parents[1] / "apps/studio-api/alembic.ini"))
     scripts = ScriptDirectory.from_config(config)
     revision = scripts.get_revision("0048_history_selection")
-    assert scripts.get_heads() == [revision.revision]
+    assert scripts.get_revision("0049_file_result_lifecycle").down_revision == revision.revision
     assert revision.down_revision == "0047_obs_import"
     engine = create_engine("sqlite+pysqlite:///:memory:")
     try:

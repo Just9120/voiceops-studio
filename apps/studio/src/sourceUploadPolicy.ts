@@ -1,4 +1,5 @@
 export type SourceUploadPolicy = {
+  result_cleanup_supported?: boolean;
   local_upload_enabled: boolean;
   max_upload_bytes: number;
   multipart_threshold_bytes: number;
@@ -51,6 +52,7 @@ export function normalizeSourceUploadPolicy(
   )
     return null;
   return {
+    ...(candidate.result_cleanup_supported === true ? { result_cleanup_supported: true } : {}),
     local_upload_enabled: candidate.local_upload_enabled,
     max_upload_bytes: Number(candidate.max_upload_bytes),
     multipart_threshold_bytes: Number(candidate.multipart_threshold_bytes),

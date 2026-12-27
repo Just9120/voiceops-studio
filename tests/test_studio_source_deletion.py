@@ -223,8 +223,76 @@ def test_audio_lease_protects_only_its_source_and_does_not_starve_other_cleanup(
     assert eligible.delete_reason == "all_transcripts_exported"
     audio.status = m.AudioPreparationStatus.completed
     db.commit()
+    assert not mark_one_fully_exported_source_for_cleanup(db, now=now)
+    assert mark_one_expired_source_for_cleanup(db, now=now)
+    assert protected.delete_reason == "retention_expired"
+
+
+def test_shared_source_requires_all_saved_results_then_reports_retry_and_verified_deletion(sqlite_db):
+    from studio_api.audio_export_receipt import AudioExportReceipt
+    from studio_api.audio_preparation_service import complete_audio_drive_export
+    from studio_api.source_deletion import (
+        claim_next_source_cleanup, finalize_source_cleanup, mark_one_fully_exported_source_for_cleanup,
+        retry_server_copy_cleanup, server_copy_payloads,
+    )
+
+    db = sqlite_db
+    m, user, project = _owner_project(db)
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    src = _local_source(db, m, project, now, expires_delta=timedelta(days=3))
+    src.result_cleanup_policy = "after_result"
+    completed, relation = _job_for_source(db, m, user, project, src, status=m.JobStatus.completed)
+    _complete_document(db, m, completed, relation, now)
+    audio = m.AudioPreparationJob(project_id=project.id, owner_user_id=user.id, title="Shared source",
+        status=m.AudioPreparationStatus.preview_queued, options_json="{}", output_destination="download")
+    db.add(audio)
+    db.flush()
+    db.add(m.AudioPreparationJobInput(job_id=audio.id, source_id=src.id, position=0, ephemeral_reference=False))
+    db.commit()
+
+    def copy():
+        return server_copy_payloads(db, [src], now=now)[src.id]
+
+    assert copy()["status"] == "deferred" and copy()["reason"] == "another_operation_uses_source"
+    assert not mark_one_fully_exported_source_for_cleanup(db, now=now)
+    audio.status = m.AudioPreparationStatus.completed
+    audio.output_filename = "prepared.wav"
+    audio.output_destination = "google_drive"
+    audio.output_drive_folder_id = "synthetic-folder"
+    audio.output_drive_folder_url = "https://drive.google.com/drive/folders/synthetic-folder"
+    audio.output_drive_folder_name = "Synthetic folder"
+    file_id = "synthetic-file-id"
+    url = f"https://drive.google.com/file/d/{file_id}/view"
+    for content_receipt in (None, AudioExportReceipt(file_id, 10, "a" * 64, None).serialize()):
+        audio.current_stage = "google_drive_upload"
+        audio.lease_owner_id = "drive-worker"
+        audio.lease_generation += 1
+        audio.lease_expires_at = now + timedelta(minutes=1)
+        db.flush()
+        complete_audio_drive_export(db, job_id=audio.id, lease_owner_id="drive-worker",
+            lease_generation=audio.lease_generation, file_id=file_id, web_view_url=url, content_receipt=content_receipt)
+        if content_receipt is None:
+            assert not mark_one_fully_exported_source_for_cleanup(db, now=now)
     assert mark_one_fully_exported_source_for_cleanup(db, now=now)
-    assert protected.delete_reason == "all_transcripts_exported"
+    assert copy()["status"] == "pending" and copy()["removed_at"] is None
+    assert src.upload_status == m.SourceUploadStatus.deleted
+    claim = claim_next_source_cleanup(db, owner_id="first-worker", now=now)
+    assert claim is not None and claim.source_id == src.id
+    assert finalize_source_cleanup(db, claim=claim, now=now, success=False, error_code="storage_delete_failed")
+    assert copy()["status"] == "failed" and copy()["retry_available"]
+    assert retry_server_copy_cleanup(db, owner_user_id="stranger", project_id=project.id, source_id=src.id, now=now) is None
+    for _ in range(2):
+        retry = retry_server_copy_cleanup(db, owner_user_id=user.id, project_id=project.id, source_id=src.id, now=now)
+        assert retry["status"] == "pending" and not retry["retry_available"]
+    assert claim_next_source_cleanup(db, owner_id="new-worker", now=now) is None
+    later = now + timedelta(minutes=10)
+    retry_claim = claim_next_source_cleanup(db, owner_id="new-worker", now=later)
+    assert retry_claim is not None and retry_claim.generation > claim.generation
+    assert finalize_source_cleanup(db, claim=retry_claim, now=later, success=True)
+    payload = copy()
+    assert payload["status"] == "removed" and payload["removed_at"] == later.isoformat()
+    assert db.query(m.TranscriptionJobOutput).filter_by(job_id=completed.id).count() == 1
+    assert audio.output_drive_file_id == file_id
 
 
 def test_download_rendering_keeps_input_until_its_active_lease_expires(sqlite_db):
@@ -763,8 +831,8 @@ def test_repeated_delete_is_idempotent_for_audit_and_diagnostics(sqlite_db, monk
     first_diagnostics = len(diagnostics)
     assert request_source_deletion(sqlite_db, owner_user_id=user.id, source_id=src.id, now=now + timedelta(minutes=1)).ok
     sqlite_db.commit()
-    assert src.deleted_at == deleted_at
-    assert src.storage_cleanup_requested_at == requested_at
+    assert src.deleted_at.replace(tzinfo=timezone.utc) == deleted_at.replace(tzinfo=timezone.utc)
+    assert src.storage_cleanup_requested_at.replace(tzinfo=timezone.utc) == requested_at.replace(tzinfo=timezone.utc)
     assert sqlite_db.query(m.AuditEvent).count() == first_audits
     assert len(diagnostics) == first_diagnostics
 

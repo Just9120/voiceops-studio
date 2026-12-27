@@ -16,7 +16,7 @@ SAFE_ENUM_VALUES={
         "unsupported_source_state",
     },
     "resolution": {"acknowledged_no_result", "linked_later_result"},
-    "deletion_reason": {"user_deleted", "retention_expired"},
+    "deletion_reason": {"user_deleted", "retention_expired", "all_transcripts_exported", "all_results_saved"},
     "cleanup_outcome": {"not_applicable", "pending", "completed", "failed"},
     "upload_protocol": {"single_put", "multipart"},
 }

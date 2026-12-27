@@ -23,12 +23,12 @@ async function setup(statuses: unknown[] = [active([1]), active([1, 2]), active(
     const url = String(input).replace(/\?view=workspace$/, "");
     if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" } });
     if (url.endsWith("/sources")) return json({ sources: uploaded ? [uploadedSource] : [] });
-    if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+    if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
     if (/\/api\/(google|yandex)\/connection$/.test(url) && (init?.method ?? "GET") === "GET") {
       return json({ configured: true, connected: url.includes("/google/connection") });
     }
     if (url.endsWith("/local-upload/initiate")) {
-      expect(JSON.parse(String(init?.body))).toMatchObject({ reference_class: "audio_processing", size_bytes: fileSize, mime_type: "audio/wav", audio_retention_days: 7 });
+      expect(JSON.parse(String(init?.body))).toMatchObject({ reference_class: "audio_processing", size_bytes: fileSize, mime_type: "audio/wav", auto_delete_after_result: true });
       return json({ source_id: "audio-source", upload: { mode: "multipart", part_size_bytes: partSize, part_count: 3, expires_in: 3600 } });
     }
     const match = url.match(/\/multipart\/parts\/(\d+)$/);

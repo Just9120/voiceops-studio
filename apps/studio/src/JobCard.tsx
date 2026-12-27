@@ -1,3 +1,6 @@
+import { ServerCopy } from "./ServerCopy";
+import { formatMediaTimestamp } from "./formatters";
+import { transcriptionLanguageModeLabel } from "./jobModel";
 import { useEffect, useRef, useState } from "react";
 
 import { JobCardActions } from "./JobCardActions";
@@ -136,6 +139,11 @@ export function JobCard({
   const body = (
     <>
       <div className="job-detail-content" hidden={speakerView}>
+        {ready && detailedJob && <p className="muted">
+          {primaryUrl ? "Документ готов" : "Обработка завершена"} · {detailedJob.output_provider === "yandex_disk" ? "Яндекс Диск" : detailedJob.output_provider === "google_drive" ? "Google Drive" : "Назначение не указано"}
+          {" · "}Файлов: {detailedJob.source_count} · {transcriptionLanguageModeLabel(detailedJob.language_mode)}
+          {detailedJob.source_duration_seconds != null && <> · {formatMediaTimestamp(detailedJob.source_duration_seconds)}</>}
+        </p>}
         {!terminal && <JobProgressPipeline jobId={job.id} state={progress} />}
         {!ready && <JobCardActions
           job={job}
@@ -157,6 +165,9 @@ export function JobCard({
           />
         )}
         {outputs?.data && <JobOutputsSection jobId={job.id} data={outputs.data} primaryUrl={ready ? primaryUrl : null} />}
+        {csrf && onCsrf && detailedJob?.sources?.map(source => source.server_copy && <ServerCopy
+          key={source.position} name={source.original_filename} state={source.server_copy} csrf={csrf} onCsrf={onCsrf}
+          path={`/jobs/${job.id}/sources/${source.position}`} />)}
         {detailedJob && (
             <JobDetailSection
               job={detailedJob}

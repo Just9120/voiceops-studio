@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import anyio
 import pytest
+from starlette.requests import ClientDisconnect
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -104,6 +105,52 @@ def send_response(response, *, fail=False):
     return b"".join(chunks)
 
 
+@pytest.mark.parametrize("mode", ["managed", "native", "partial_200", "disconnect", "cancel"])
+def test_only_full_managed_transfer_accepts_owner_save_confirmation(state, mode):
+    from studio_api.source_deletion import mark_one_fully_exported_source_for_cleanup
+
+    state.source.result_cleanup_policy = "after_result"
+    state.db.commit()
+    prepare(state)
+    render(state)
+    request_id = state.db.get(AudioPreparationJob, state.job.id, populate_existing=True).download_request_id
+    output = artifact(state) / "output"
+    response = stream_audio_download(state.manager, owner="owner", job_id=state.job.id, managed=mode != "native")
+    assert response.status_code == 200
+    if mode == "native":
+        assert "X-Studio-Download-Receipt" not in response.headers
+    else:
+        assert response.headers["X-Studio-Download-Receipt"] == request_id
+    with state.factory() as db:
+        with pytest.raises(AudioDownloadError, match="download_receipt_unavailable"):
+            state.manager.confirm_saved(db, owner="owner", job_id=state.job.id, receipt_id=request_id)
+        db.rollback()
+        with pytest.raises(AudioPreparationServiceError, match="not_found"):
+            state.manager.confirm_saved(db, owner="stranger", job_id=state.job.id, receipt_id=request_id)
+        db.rollback()
+    if mode == "cancel":
+        state.manager.cancel(state.db, owner="owner", job_id=state.job.id)
+    if mode == "partial_200":
+        output.write_bytes(b"partial")
+        assert send_response(response) == b"partial"
+    elif mode == "disconnect":
+        with pytest.raises((OSError, ClientDisconnect)):
+            send_response(response, fail=True)
+    elif mode != "cancel":
+        assert send_response(response) == b"processed-audio"
+    with state.factory() as db:
+        assert not mark_one_fully_exported_source_for_cleanup(db, now=NOW)
+        if mode != "managed":
+            with pytest.raises(AudioDownloadError, match="download_receipt_unavailable"):
+                state.manager.confirm_saved(db, owner="owner", job_id=state.job.id, receipt_id=request_id)
+            assert db.get(Source, state.source.id).deleted_at is None
+            return
+        for _ in range(2):
+            assert state.manager.confirm_saved(db, owner="owner", job_id=state.job.id, receipt_id=request_id) == {"confirmed": True}
+        assert mark_one_fully_exported_source_for_cleanup(db, now=NOW)
+        assert db.get(Source, state.source.id).delete_reason == "all_results_saved"
+
+
 def test_regenerate_in_worker_after_reload_stream_and_remove_temporary_bytes(state):
     assert audio_preparation_payload(state.job, now=NOW)["output"]["regeneration_required"]
     assert prepare(state)["state"] == "preparing"
@@ -144,7 +191,6 @@ def test_unversioned_legacy_drive_source_cannot_silently_regenerate_with_current
 
 
 def test_disconnect_before_body_starts_cleans_rendered_result(state):
-    from starlette.requests import ClientDisconnect
     prepare(state)
     render(state)
     directory = artifact(state)

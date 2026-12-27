@@ -172,7 +172,7 @@ def test_claim_preview_complete_start_and_processing_claim_are_durable(db):
     )
     assert claimed.id == job.id
     assert claimed.status is AudioPreparationStatus.analyzing
-    assert claimed.source_access_started_at == datetime(2026, 8, 24, 20, 1)
+    assert claimed.source_access_started_at == datetime(2026, 8, 24, 20, 1, tzinfo=timezone.utc)
     generation = claimed.lease_generation
     db.commit()
     preview = complete_audio_preview(
@@ -197,14 +197,14 @@ def test_claim_preview_complete_start_and_processing_claim_are_durable(db):
     )
     assert processing.status is AudioPreparationStatus.processing
     assert processing.lease_generation == generation + 1
-    assert processing.source_access_started_at == datetime(2026, 8, 24, 20, 2)
+    assert processing.source_access_started_at == datetime(2026, 8, 24, 20, 2, tzinfo=timezone.utc)
     db.commit()
     # Reclaim of the same interrupted work retains admission; a new phase above
     # got a new timestamp and cannot borrow its idle preview's old authority.
     recovered = claim_next_audio_preparation_job(db, lease_owner_id="worker-3",
         now=datetime(2026, 8, 24, 20, 13), lease_ttl=timedelta(minutes=10))
     assert recovered.id == processing.id and recovered.lease_generation == generation + 2
-    assert recovered.source_access_started_at == datetime(2026, 8, 24, 20, 2)
+    assert recovered.source_access_started_at.replace(tzinfo=timezone.utc) == datetime(2026, 8, 24, 20, 2, tzinfo=timezone.utc)
 
 
 def test_trim_edit_is_owner_scoped_preview_only_and_preserves_source(db):
@@ -301,7 +301,7 @@ def test_active_lease_can_be_renewed_only_by_exact_owner_and_generation(db):
     generation = claimed.lease_generation
     db.commit()
     renewed = renew_audio_preparation_lease(db, job_id=job.id, lease_owner_id="worker", lease_generation=generation, now=datetime(2026, 8, 24, 20, 5), lease_ttl=timedelta(minutes=10))
-    assert renewed.lease_expires_at == datetime(2026, 8, 24, 20, 15)
+    assert renewed.lease_expires_at == datetime(2026, 8, 24, 20, 15, tzinfo=timezone.utc)
     with pytest.raises(AudioPreparationServiceError) as caught:
         renew_audio_preparation_lease(db, job_id=job.id, lease_owner_id="other", lease_generation=generation, now=datetime(2026, 8, 24, 20, 6), lease_ttl=timedelta(minutes=10))
     assert caught.value.reason is AudioPreparationServiceReason.lease_unavailable

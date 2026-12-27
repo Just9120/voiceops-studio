@@ -160,7 +160,7 @@ def test_database_role_manifest_lets_real_migrator_extend_existing_enum(tmp_path
                 conn.execute(text("ALTER ROLE studio_migrator NOLOGIN"))
 
         with temp_engine.connect() as conn:
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0048_history_selection"
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0049_file_result_lifecycle"
             assert conn.execute(
                 text(
                     "SELECT count(*) FROM pg_enum e "
@@ -604,7 +604,7 @@ def test_alembic_upgrade_and_readiness_current():
     c = TestClient(app)
     r = c.get("/api/healthz")
     assert r.status_code == 200
-    assert r.json() == {"ok": True, "database": "reachable", "migrations": "current", "schema_revision": "0048_history_selection", "redis": "reachable"}
+    assert r.json() == {"ok": True, "database": "reachable", "migrations": "current", "schema_revision": "0049_file_result_lifecycle", "redis": "reachable"}
     assert c.get("/api/readyz").json() == r.json()
     assert c.get("/api/livez").json() == {"ok": True, "status": "alive"}
 
@@ -1427,6 +1427,7 @@ def test_source_upload_policy_is_authenticated_safe_and_not_cached(monkeypatch):
     assert response.headers["pragma"] == "no-cache"
     assert response.json() == {
         "local_upload_enabled": True,
+        "result_cleanup_supported": True,
         "max_upload_bytes": 123456,
         "multipart_threshold_bytes": 16 * 1024 * 1024,
         "multipart_part_size_bytes": 8 * 1024 * 1024,
@@ -2450,6 +2451,7 @@ def test_audio_preparation_history_pages_by_finish_date_and_preserves_workspace(
     password = admin(email)
     client = TestClient(app)
     csrf = login(client, password, email)
+    headers = {"origin": "https://studio.test", "x-csrf-token": csrf}
     workspace = client.post(
         "/api/transcriptions/workspace", headers={"origin": "https://studio.test", "x-csrf-token": csrf}
     ).json()["project"]
@@ -2472,17 +2474,20 @@ def test_audio_preparation_history_pages_by_finish_date_and_preserves_workspace(
 
         working = job("Old active", AudioPreparationStatus.processing, None, days_ago=32)
         latest = job("Latest ready", AudioPreparationStatus.completed, now, output_filename="ready.wav")
+        before_24h = job("Before 24h", AudioPreparationStatus.completed, now - timedelta(hours=24) + timedelta(seconds=1), output_filename="ready.wav")
+        at_24h = job("At 24h", AudioPreparationStatus.completed, now - timedelta(hours=24), output_filename="ready.wav")
         recoverable = job(
             "Old missing source", AudioPreparationStatus.failed, cutoff - timedelta(days=1),
             days_ago=32, error_code="source_unavailable",
         )
-        too_old = job("Expires before cutoff", AudioPreparationStatus.cancelled, cutoff - timedelta(seconds=1), days_ago=32)
-        boundary = job("At cutoff", AudioPreparationStatus.cancelled, cutoff, days_ago=32)
-        same_finish = [job(f"History {index}", AudioPreparationStatus.completed, finished_at) for index in range(51)]
+        too_old = job("Expires before cutoff", AudioPreparationStatus.completed, cutoff - timedelta(seconds=1), days_ago=32, output_filename="ready.wav")
+        boundary = job("At cutoff", AudioPreparationStatus.completed, cutoff, days_ago=32, output_filename="ready.wav")
+        same_finish = [job(f"History {index}", AudioPreparationStatus.completed, finished_at, output_filename="ready.wav") for index in range(51)]
         db.flush()
         latest_id = latest.id
-        workspace_ids = {working.id, latest_id, recoverable.id}
-        expected_ids = [latest_id, *sorted((row.id for row in same_finish), reverse=True), boundary.id]
+        workspace_ids = {working.id, latest_id, recoverable.id, before_24h.id}
+        expected_ids = [at_24h.id, *sorted((row.id for row in same_finish), reverse=True), boundary.id]
+        unresolved_id, bulk_id = recoverable.id, before_24h.id
         too_old_id = too_old.id
         db.commit()
 
@@ -2497,7 +2502,7 @@ def test_audio_preparation_history_pages_by_finish_date_and_preserves_workspace(
     assert first.status_code == 200
     page = first.json()
     read_ids = [row["id"] for row in page["jobs"]]
-    assert len(read_ids) == 20
+    assert len(read_ids) == 10
     first_cursor = page["next_cursor"]
     sizes = [len(read_ids)]
     while page["next_cursor"]:
@@ -2507,9 +2512,19 @@ def test_audio_preparation_history_pages_by_finish_date_and_preserves_workspace(
         sizes.append(len(page["jobs"]))
         read_ids.extend(row["id"] for row in page["jobs"])
         assert len(read_ids) <= len(expected_ids)
-    assert sizes == [20, 20, 13]
+    assert sizes == [10, 10, 10, 10, 10, 3]
     assert read_ids == expected_ids
     assert client.get(endpoint, params={"view": "history", "cursor": "invalid"}).status_code == 422
+
+    assert client.post(f"/api/audio-preparations/{unresolved_id}/dismiss", headers=headers).status_code == 409
+    for _ in range(2):
+        moved = client.post(f"/api/audio-preparations/{latest_id}/dismiss", headers=headers)
+        assert moved.status_code == 200 and moved.json()["in_history"] is True
+    assert client.post(endpoint + "/dismiss-completed", headers=headers).json() == {"moved_count": 1}
+    assert client.post(endpoint + "/dismiss-completed", headers=headers).json() == {"moved_count": 0}
+    after = client.get(endpoint, params={"view": "history"}).json()["jobs"]
+    assert [row["id"] for row in after[:2]] == [latest_id, bulk_id]
+    assert {row["id"] for row in client.get(endpoint, params={"view": "workspace"}).json()["jobs"]} == workspace_ids - {latest_id, bulk_id}
 
     other_email = "audio-history-other@example.com"
     other_password = admin(other_email)
@@ -3543,6 +3558,7 @@ def test_large_local_upload_uses_owner_scoped_multipart_authority(monkeypatch):
             "mime_type": "video/mp4",
             "size_bytes": total_size,
             "reference_class": "transcription",
+            "auto_delete_after_result": True,
         },
         headers=headers,
     )
@@ -3562,6 +3578,8 @@ def test_large_local_upload_uses_owner_scoped_multipart_authority(monkeypatch):
     db = SessionLocal()
     try:
         source = db.get(Source, source_id)
+        assert source.result_cleanup_policy == "after_result"
+        assert not source.delete_after_transcripts
         assert source.upload_protocol == "multipart"
         assert source.multipart_upload_id == "multipart-session"
         assert source.multipart_part_count == 2
@@ -3608,6 +3626,7 @@ def test_large_local_upload_uses_owner_scoped_multipart_authority(monkeypatch):
         source = db.get(Source, source_id)
         assert source.multipart_completed_at is not None
         assert source.uploaded_at is not None
+        assert source.expires_at - source.uploaded_at == timedelta(days=3)
     finally:
         db.close()
 
@@ -3970,6 +3989,53 @@ def test_audio_upload_has_separate_selected_retention_after_completion(monkeypat
     assert datetime.fromisoformat(body["expires_at"]) - datetime.fromisoformat(body["uploaded_at"]) == timedelta(days=days or 7)
     replay = c.post(f"/api/sources/{sid}/local-upload/complete", headers=headers)
     assert replay.json() == body
+
+
+@pytest.mark.parametrize("reference_class", ["transcription", "audio_processing"])
+@pytest.mark.parametrize("days", [None, 3, 7, 30])
+def test_device_upload_snapshots_result_cleanup_or_fixed_retention(monkeypatch, reference_class, days):
+    enable_fake_storage(monkeypatch)
+    client, headers, project_id = create_logged_in_project("device-result-policy@example.com")
+    assert client.patch("/api/account/preferences", json={"source_retention_ttl_seconds": 2592000}, headers=headers).status_code == 200
+    endpoint = f"/api/projects/{project_id}/sources/local-upload/initiate"
+    payload = {
+        "original_filename": "ready.mp3", "mime_type": "audio/mpeg", "size_bytes": 10,
+        "reference_class": reference_class, "auto_delete_after_result": days is None,
+    }
+    if days is not None:
+        payload["retention_days"] = days
+    initiated = client.post(endpoint, json=payload, headers=headers)
+    assert initiated.status_code == 200, initiated.text
+    source_id = initiated.json()["source_id"]
+    completed = client.post(f"/api/sources/{source_id}/local-upload/complete", headers=headers)
+    assert completed.status_code == 200, completed.text
+    result = completed.json()
+    assert datetime.fromisoformat(result["expires_at"]) - datetime.fromisoformat(result["uploaded_at"]) == timedelta(days=days or 3)
+    with SessionLocal() as db:
+        row = db.get(Source, source_id)
+        assert row.result_cleanup_policy == ("after_result" if days is None else "fixed")
+        assert row.audio_retention_days == days
+        assert not row.delete_after_transcripts
+
+
+@pytest.mark.parametrize("unsupported", [
+    {"auto_delete_after_result": True, "retention_days": 3},
+    {"auto_delete_after_result": False},
+    {"auto_delete_after_result": False, "retention_days": "7"},
+    {"auto_delete_after_result": False, "retention_days": 7, "audio_retention_days": 3},
+    {"auto_delete_after_result": True, "delete_after_transcripts": True},
+])
+def test_device_upload_rejects_ambiguous_retention_before_allocating_storage(monkeypatch, unsupported):
+    fake = enable_fake_storage(monkeypatch)
+    client, headers, project_id = create_logged_in_project("invalid-device-result-policy@example.com")
+    rejected = client.post(f"/api/projects/{project_id}/sources/local-upload/initiate", json={
+        "original_filename": "test.mp3", "mime_type": "audio/mpeg", "size_bytes": 10,
+        "reference_class": "audio_processing", **unsupported,
+    }, headers=headers)
+    assert rejected.status_code == 422
+    assert not fake.head_calls
+    with SessionLocal() as db:
+        assert db.query(Source).filter_by(project_id=project_id).count() == 0
 
 
 @pytest.mark.parametrize("reference_class,days", [("transcription", 7), ("audio_processing", 1), ("audio_processing", True)])
@@ -4910,7 +4976,7 @@ def test_job_lease_migration_real_0005_shape_upgrades_to_head():
             assert {"lease_owner_id", "lease_generation", "claimed_at", "lease_expires_at", "attempt_count", "cancel_requested_at"}.issubset(cols)
             indexes = [idx["name"] for idx in inspector.get_indexes("transcription_jobs")]
             assert indexes.count("ix_transcription_jobs_status_lease_expires_created") == 1
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0048_history_selection"
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0049_file_result_lifecycle"
 
 
 
@@ -4974,7 +5040,7 @@ def test_job_output_migration_clean_chain_constraints_and_0007_roundtrip():
         run_alembic("head", env=env)
         with temp_engine.begin() as conn:
             assert "transcription_job_outputs" in inspect(conn).get_table_names()
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0048_history_selection"
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0049_file_result_lifecycle"
 
 
 
@@ -9301,7 +9367,7 @@ def test_job_destination_migration_0008_0009_upgrade_downgrade_backfill(tmp_path
         with temp_engine.begin() as conn:
             assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0009_job_output_destinations"
         cfg = Config(str(ALEMBIC))
-        assert ScriptDirectory.from_config(cfg).get_current_head() == "0048_history_selection"
+        assert ScriptDirectory.from_config(cfg).get_current_head() == "0049_file_result_lifecycle"
     finally:
         temp_engine.dispose()
         cleanup_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
