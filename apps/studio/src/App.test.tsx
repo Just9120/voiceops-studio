@@ -10093,6 +10093,40 @@ describe("Studio PWA", () => {
     expect(document.body.textContent).not.toContain("raw dismissal failure");
   });
 
+  it("abandons failed document recovery only after confirmation", async () => {
+    installFocusedOutputFixture({ jobStatus: "failed" });
+    const baseFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+    const defaultFetch = baseFetch.getMockImplementation()!;
+    let cancelled = false;
+    baseFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/jobs/job-focused/cancel" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({ recovery_attempt_count: 1 });
+        cancelled = true;
+        const detail = await (await defaultFetch("/api/jobs/job-focused")).json();
+        return json({ ...detail, status: "cancelled", cancelled_at: "2026-07-03T02:00:00Z" });
+      }
+      if (url === "/api/jobs/job-focused" && !init?.method && !cancelled) {
+        const detail = await (await defaultFetch(url, init)).json();
+        return json({ ...detail, recovery_cancel_available: true });
+      }
+      return defaultFetch(url, init);
+    });
+
+    await openFocusedJobsList();
+    const actionName = "Отказаться от восстановления";
+    await userEvent.click(await screen.findByRole("button", { name: actionName }));
+    expect(screen.getByText(/Studio удалит временный текст этой задачи/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Назад", exact: true }));
+    expect(cancelled).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: actionName }));
+    await userEvent.click(screen.getByRole("button", { name: actionName }));
+    expect(
+      await screen.findByText("Запрос отмены отправлен. Уже созданные результаты останутся доступны."),
+    ).toBeInTheDocument();
+    expect(cancelled).toBe(true);
+    expect(baseFetch.mock.calls.filter(([url, init]) => String(url).endsWith("/retry") && init?.method === "POST")).toEqual([]);
+  });
+
   it("deduplicates in-flight cancellation and unlocks after failure", async () => {
     installFocusedOutputFixture({ jobStatus: "queued" });
     const baseFetch = fetch as unknown as ReturnType<typeof vi.fn>;

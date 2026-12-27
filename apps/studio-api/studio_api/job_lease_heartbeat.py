@@ -73,7 +73,7 @@ class LeaseHeartbeat:
         self.lease_ttl = lease_ttl
         self.heartbeat_interval = heartbeat_interval
         self.stage = stage
-        self.clock = clock or (lambda: utcnow().replace(tzinfo=None))
+        self.clock = clock or utcnow
         self.lease_renewer = lease_renewer or _default_lease_renewer
         self._stop_event = event_factory()
         self._thread_factory = thread_factory

@@ -434,6 +434,7 @@ function parseJob(
   const batch = parseOptionalBatchReference(candidate.batch);
   const languageMode = candidate.language_mode;
   const diarizationEnabled = candidate.diarization_enabled;
+  const recoveryCancelAvailable = candidate.recovery_cancel_available;
   const terminalDismissedAt = candidate.terminal_dismissed_at;
   const historyAttentionRequired = candidate.history_attention_required;
   const historyAttentionResolvedAt = candidate.history_attention_resolved_at;
@@ -495,6 +496,8 @@ function parseJob(
     !isIsoDate(candidate.updated_at) ||
     !isNullableIsoDate(candidate.cancelled_at) ||
     !isNullableIsoDate(candidate.cancel_requested_at) ||
+    (recoveryCancelAvailable !== undefined && typeof recoveryCancelAvailable !== "boolean") ||
+    (recoveryCancelAvailable === true && candidate.status !== "failed") ||
     !isNonNegativeInteger(candidate.attempt_count) ||
     !isNullableIsoDate(candidate.started_at) ||
     !isNullableIsoDate(candidate.finished_at)
@@ -540,6 +543,7 @@ function parseJob(
     updated_at: candidate.updated_at,
     cancelled_at: candidate.cancelled_at,
     cancel_requested_at: candidate.cancel_requested_at,
+    ...(recoveryCancelAvailable !== undefined ? { recovery_cancel_available: recoveryCancelAvailable } : {}),
     attempt_count: candidate.attempt_count,
     started_at: candidate.started_at,
     finished_at: candidate.finished_at,

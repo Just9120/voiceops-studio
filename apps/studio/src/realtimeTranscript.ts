@@ -76,6 +76,9 @@ export function timedExportUnavailable(input: LiveExportInput): string | null {
   if (input.metadata.some((item, index) => index > 0 && item!.start_seconds! < input.metadata![index - 1]!.start_seconds!)) {
     return "Порядок таймкодов не подтверждён. Доступны TXT, Markdown и DOCX.";
   }
+  if (input.metadata.some((item) => timestampMilliseconds(item!.end_seconds!) <= timestampMilliseconds(item!.start_seconds!))) {
+    return "Длительность одного из фрагментов теряется при округлении до миллисекунд. Доступны TXT, Markdown и DOCX.";
+  }
   return null;
 }
 
@@ -137,8 +140,12 @@ function docx(input: LiveExportInput, header: string[]) {
   }, { level: 1 });
 }
 
+function timestampMilliseconds(seconds: number) {
+  return Math.round(seconds * 1000);
+}
+
 function timestamp(seconds: number, separator: "," | ".") {
-  const total = Math.round(seconds * 1000);
+  const total = timestampMilliseconds(seconds);
   return `${String(Math.floor(total / 3600000)).padStart(2, "0")}:${String(Math.floor(total / 60000) % 60).padStart(2, "0")}:${String(Math.floor(total / 1000) % 60).padStart(2, "0")}${separator}${String(total % 1000).padStart(3, "0")}`;
 }
 

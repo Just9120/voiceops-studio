@@ -371,7 +371,12 @@ def compute_expired_recovery_readiness(db, job, *, now: datetime):
     return _evaluate(db, job, mode="recovery", now=now)
 
 def queue_retry(db, *, owner_user_id, job_id, now):
-    job=db.execute(select(TranscriptionJob).where(TranscriptionJob.id==job_id, TranscriptionJob.owner_user_id==owner_user_id).with_for_update()).scalar_one_or_none()
+    job = db.execute(
+        select(TranscriptionJob)
+        .where(TranscriptionJob.id == job_id, TranscriptionJob.owner_user_id == owner_user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if not job: return None
     ready=compute_explicit_retry_readiness(db, job, now=now)
     if job.status==JobStatus.queued:

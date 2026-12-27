@@ -207,10 +207,13 @@ def checkpoint_resume_count(
     if total_parts is None or total_parts < 1 or completed_parts <= 0 or completed_parts > total_parts:
         return 0
     rows = db.execute(
-        select(TranscriptionProviderPartCheckpoint)
+        select(
+            TranscriptionProviderPartCheckpoint.part_index,
+            TranscriptionProviderPartCheckpoint.total_parts,
+        )
         .where(TranscriptionProviderPartCheckpoint.job_source_id == job_source_id)
         .order_by(TranscriptionProviderPartCheckpoint.part_index)
-    ).scalars().all()
+    ).all()
     if len(rows) != completed_parts:
         return 0
     if [row.part_index for row in rows] != list(range(completed_parts)):

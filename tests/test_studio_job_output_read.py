@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps/studio-api"))
 
 from studio_api.job_output_read import OUTPUT_ENTRY_KEYS, browser_job_output_payload, normalize_google_web_view_url
@@ -23,6 +25,60 @@ def test_approved_docs_google_https_url():
 
 def test_approved_drive_google_https_url():
     assert normalize_google_web_view_url("https://drive.google.com/file/d/abc/view") == "https://drive.google.com/file/d/abc/view"
+
+
+@pytest.mark.parametrize(("value", "allowed"), [
+    (None, True),
+    ("   ", True),
+    (" https://drive.google.com/drive/folders/synthetic  ", True),
+    ("https://docs.google.com/document/d/synthetic/edit", True),
+    ("https://drive.google.com/" + "a" * (2000 - len("https://drive.google.com/")), True),
+    ("https://drive.google.com/" + "a" * (2001 - len("https://drive.google.com/")), False),
+    ("https://drive.google.com.example.test/synthetic", False),
+    ("http://drive.google.com/synthetic", False),
+])
+def test_drive_import_folder_selection_and_saved_link_share_url_rules(value, allowed):
+    from fastapi import HTTPException
+    from studio_api.google_drive import GOOGLE_FOLDER_MIME_TYPE
+    from studio_api.job_output_folder_selection import verify_output_folder_selection
+    from studio_api.main import _new_google_drive_source, safe_job_output_folder_payload
+    from studio_api.models import TranscriptionJob
+
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    source_meta = SimpleNamespace(
+        id="synthetic-audio", name="audio.wav", size_bytes=10,
+        web_view_link=value, created_time=now.isoformat(),
+    )
+    folder_meta = SimpleNamespace(
+        id="synthetic-folder", mime_type=GOOGLE_FOLDER_MIME_TYPE,
+        name="Results", trashed=False, can_add_children=True, web_view_link=value,
+    )
+    job = TranscriptionJob(
+        output_drive_folder_id="synthetic-folder", output_drive_folder_url=value,
+        output_provider="google_drive", output_drive_folder_name="Results",
+    )
+
+    def import_source():
+        return _new_google_drive_source("synthetic-project", source_meta, "audio/wav", now)
+
+    def choose_folder():
+        return verify_output_folder_selection(
+            "synthetic-token", folder_meta.id, metadata_fetcher=lambda *_args: folder_meta,
+        )
+
+    if allowed:
+        expected = (value or "").strip() or None
+        assert import_source().drive_file_url == expected
+        selected = choose_folder()
+        job.apply_output_folder_snapshot(folder_id=selected.id, folder_url=selected.web_view_url, folder_name=selected.name)
+        assert safe_job_output_folder_payload(job) == {"name": "Results", "web_view_url": expected}
+    else:
+        for operation in (import_source, choose_folder):
+            with pytest.raises(HTTPException) as error:
+                operation()
+            assert error.value.status_code == 422
+            assert error.value.detail == "Некорректная ссылка Google Drive"
+        assert safe_job_output_folder_payload(job) == {"name": "Results", "web_view_url": None}
 
 
 def test_host_and_scheme_normalization():

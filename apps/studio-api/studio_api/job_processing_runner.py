@@ -45,7 +45,7 @@ def claim_next_and_orchestrate_processing_job(
     Idle state is represented by ``None`` and ends the selection transaction.
     """
 
-    clock = clock or (lambda: utcnow().replace(tzinfo=None))
+    clock = clock or utcnow
     now = clock()
     try:
         handle = next_lease_acquirer(
@@ -90,7 +90,7 @@ def claim_and_orchestrate_processing_job(
 ) -> JobProcessingOrchestrationResult:
     """Claim one explicit queued job, commit the lease, then run the orchestrator once."""
 
-    clock = clock or (lambda: utcnow().replace(tzinfo=None))
+    clock = clock or utcnow
     now = clock()
     try:
         handle = lease_acquirer(

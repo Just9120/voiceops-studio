@@ -314,6 +314,117 @@ def test_authorized_cancellation_retires_only_text_and_keeps_operation_metadata(
     assert job.status == m.JobStatus.cancelled
 
 
+def test_owner_can_abandon_failed_docx_export_after_25_hours(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import func
+    from studio_api import main
+    from studio_api.job_processing_orchestrator import (
+        JobProcessingOrchestrationError, orchestrate_processing_job,
+    )
+    from studio_api.job_retry_recovery import queue_retry
+    from studio_api.yandex_transcription import YandexTranscriptionTransport
+
+    owner, project, _, job, _, folder, operation, settings = cached_yandex(db)
+    confirmed_source = m.Source(
+        project_id=project.id, source_type=m.SourceType.local_upload,
+        original_filename="confirmed.flac", mime_type="audio/flac", size_bytes=1,
+    )
+    db.add(confirmed_source)
+    db.flush()
+    confirmed_relation = m.TranscriptionJobSource(
+        job_id=job.id, source_id=confirmed_source.id, position=1,
+    )
+    db.add(confirmed_relation)
+    db.flush()
+    confirmed = m.TranscriptionJobOutput(
+        job_id=job.id, job_source_id=confirmed_relation.id, document_id="already-written",
+        web_view_url="https://disk.yandex.ru/client/disk/Docs/confirmed.docx",
+        output_drive_folder_id="folder-handle", output_kind=DOCX_OUTPUT_KIND,
+        transcript_standard="transcript_doc", document_character_count=10,
+        document_created_at=NOW, persisted_at=NOW, lease_generation=1,
+    )
+    other = m.User(email="other-docx-owner@example.test")
+    db.add_all([confirmed, other])
+    db.commit()
+
+    monkeypatch.setattr(YandexTranscriptionTransport, "_request", lambda *a, **kw: pytest.fail("no STT transport"))
+    disk = Disk(db, job, error="permission_denied")
+
+    def output(db, **kwargs):
+        return create_processing_job_yandex_docx(
+            db, **kwargs, resource_verifier=lambda *a, **kw: folder,
+            token_resolver=lambda *a, **kw: "synthetic", client_factory=lambda token: disk,
+        )
+
+    with pytest.raises(JobProcessingOrchestrationError, match="output_reconciliation_required"):
+        orchestrate_processing_job(
+            db, job_id=job.id, lease_owner_id="worker", lease_generation=1,
+            settings=settings, clock=lambda: NOW, lease_ttl=timedelta(hours=1),
+            google_docs_opener=output,
+        )
+    assert job.status == m.JobStatus.failed
+    assert disk.uploads == 1
+    assert operation.result_ciphertext is not None
+    now = NOW + timedelta(hours=25)
+    current_owner = owner
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_db, lambda: db)
+    monkeypatch.setitem(main.app.dependency_overrides, main.current_session, lambda: (None, current_owner))
+    monkeypatch.setitem(main.app.dependency_overrides, main.require_csrf, lambda: (None, current_owner))
+    monkeypatch.setattr(main.limiter, "check", lambda *a, **kw: None)
+    monkeypatch.setattr(main, "utcnow", lambda: now)
+    monkeypatch.setattr(main, "write_diagnostic_event", lambda *a, **kw: None)
+    detail_url = f"/api/jobs/{job.id}"
+    cancel_url = detail_url + "/cancel"
+    payload = {"recovery_attempt_count": job.attempt_count}
+    with TestClient(main.app) as client:
+        current_owner = other
+        assert client.get(detail_url).status_code == 404
+        assert client.post(cancel_url, json=payload).status_code == 404
+        current_owner = owner
+        detail = client.get(detail_url)
+        assert detail.status_code == 200 and detail.json()["recovery_cancel_available"] is True
+        assert client.post(cancel_url, json={"recovery_attempt_count": job.attempt_count - 1}).status_code == 409
+        assert job.status == m.JobStatus.failed and operation.result_ciphertext is not None
+        for _ in range(2):
+            response = client.post(cancel_url, json=payload)
+            assert response.status_code == 200, response.text
+            assert response.json()["status"] == "cancelled"
+        assert "recovery_cancel_available" not in client.get(detail_url).json()
+    assert db.scalar(select(func.count(m.AuditEvent.id)).where(m.AuditEvent.event_type == "job.cancelled")) == 1
+    assert operation.result_ciphertext is operation.result_nonce is operation.result_key_id is operation.result_hmac is None
+    assert operation.operation_id == "synthetic-operation"
+    assert disk.uploads == 1
+    assert db.scalar(select(m.TranscriptionJobOutput)).document_id == "already-written"
+    assert queue_retry(db, owner_user_id=owner.id, job_id=job.id, now=now).readiness.reason.value == "cancelled"
+
+
+@pytest.mark.parametrize("cancel_first", [False, True])
+def test_abandonment_and_retry_read_current_job_after_lock_instead_of_stale_failed(db, cancel_first):
+    from studio_api.job_processing_lifecycle import request_job_cancellation
+    from studio_api.job_retry_recovery import queue_retry
+
+    owner, _, _, job, _, _, operation, _ = cached_yandex(db)
+    job.status = m.JobStatus.failed
+    job.lease_expires_at = NOW - timedelta(seconds=1)
+    db.commit()
+    with sessionmaker(bind=db.get_bind(), expire_on_commit=False)() as contender:
+        stale = contender.get(m.TranscriptionJob, job.id)
+        assert stale.status == m.JobStatus.failed
+        if cancel_first:
+            assert request_job_cancellation(db, job_id=job.id, now=NOW, recovery_attempt_count=job.attempt_count)[1]
+            db.commit()
+            retry = queue_retry(contender, owner_user_id=owner.id, job_id=job.id, now=NOW)
+            assert not retry.transitioned and retry.job.status == m.JobStatus.cancelled
+        else:
+            assert queue_retry(db, owner_user_id=owner.id, job_id=job.id, now=NOW).transitioned
+            db.commit()
+            status, changed, _ = request_job_cancellation(
+                contender, job_id=job.id, now=NOW, recovery_attempt_count=stale.attempt_count,
+            )
+            assert not changed and status.status == m.JobStatus.queued
+            assert operation.result_ciphertext is not None
+
+
 def test_failed_export_cannot_discard_text_or_turn_missing_document_into_success(db):
     from studio_api.job_cached_transcript import retire_cached_yandex_result
     _, _, _, job, relation, _, operation, _ = cached_yandex(db)

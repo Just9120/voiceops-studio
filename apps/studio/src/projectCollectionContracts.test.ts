@@ -458,6 +458,13 @@ describe("project collection contracts", () => {
     ).toBeNull();
   });
 
+  it("accepts recovery abandonment only for a failed job and a boolean flag", () => {
+    const detail = { ...job, status: "failed", recovery_cancel_available: true, source_count: 0, sources: [] };
+    expect(parseJobDetailResponse(detail, "project-safe", "job-safe")?.recovery_cancel_available).toBe(true);
+    expect(parseJobDetailResponse({ ...detail, status: "completed" }, "project-safe", "job-safe")).toBeNull();
+    expect(parseJobDetailResponse({ ...detail, recovery_cancel_available: "true" }, "project-safe", "job-safe")).toBeNull();
+  });
+
   it("validates and sanitizes the ordered job detail projection", () => {
     const parsed = parseJobDetailResponse(
       {

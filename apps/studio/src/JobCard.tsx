@@ -9,7 +9,7 @@ import type {
   JobOutputsState,
   TranscriptionJob,
 } from "./jobModel";
-import { jobTitle, isApprovedOutputUrl } from "./jobModel";
+import { cancellableRecovery, jobTitle, isApprovedOutputUrl } from "./jobModel";
 import { ActionMenu } from "./ActionMenu";
 import { ResourceExternalLink } from "./resourceLinks";
 import type {
@@ -141,6 +141,7 @@ export function JobCard({
           job={job}
           onOpen={onOpen}
           onCancel={onCancel}
+          canAbandonRecovery={cancellableRecovery(job, detailedJob)}
           cancelPending={cancelPending}
         />}
         {detail?.loading && <p role="status">Загрузка деталей задачи…</p>}

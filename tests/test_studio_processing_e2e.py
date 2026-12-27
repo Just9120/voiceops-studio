@@ -43,7 +43,7 @@ _write_fixture_secret_if_missing(
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.exc import OperationalError
 
 import studio_api.main as studio_main
@@ -51,6 +51,11 @@ from studio_api.db import SessionLocal, engine
 from studio_api.elevenlabs_transcription import normalize_elevenlabs_transcript_response
 from studio_api.google_docs_output import GOOGLE_DOC_MIME_TYPE, GoogleDocsCreateResult
 from studio_api.google_drive import GOOGLE_FOLDER_MIME_TYPE
+from studio_api.job_claim_lease import (
+    acquire_next_ready_job_lease,
+    is_lease_active,
+    renew_job_lease,
+)
 from studio_api.job_elevenlabs_transcription import transcribe_processing_job_source_with_elevenlabs
 from studio_api.job_google_docs_output import create_processing_job_google_doc_from_transcript
 from studio_api.job_output_destination import DriveFolderAuthorizationMetadata
@@ -216,7 +221,19 @@ def _login(client: TestClient, password: str) -> str:
     return response.json()["csrf_token"]
 
 
-def test_api_created_job_completes_through_worker_and_public_output_api(monkeypatch):
+@pytest.fixture(params=["UTC", "Europe/Moscow"])
+def processing_timezone(request):
+    def set_timezone(_session, _transaction, connection):
+        connection.execute(text("SELECT set_config('TimeZone', :zone, true)"), {"zone": request.param})
+
+    event.listen(SessionLocal.class_, "after_begin", set_timezone)
+    try:
+        yield request.param
+    finally:
+        event.remove(SessionLocal.class_, "after_begin", set_timezone)
+
+
+def test_api_created_job_completes_through_worker_and_public_output_api(monkeypatch, processing_timezone):
     password = secrets.token_urlsafe(24)
     provider_secret = secrets.token_urlsafe(32)
     google_access_token = secrets.token_urlsafe(32)
@@ -404,6 +421,44 @@ def test_api_created_job_completes_through_worker_and_public_output_api(monkeypa
         job_id = create_response.json()["jobs"][0]["id"]
 
         with SessionLocal() as worker_db:
+            assert worker_db.execute(text("SHOW TimeZone")).scalar_one() == processing_timezone
+            # A stopped worker acquired, renewed and then lost its lease before
+            # contacting any provider. Reclaiming it must fence the old owner.
+            ttl = timedelta(minutes=10)
+            first_claimed_at = utcnow() - timedelta(minutes=20)
+            first_lease = acquire_next_ready_job_lease(
+                worker_db,
+                lease_owner_id="stopped-e2e-worker",
+                now=first_claimed_at.replace(tzinfo=None),
+                lease_ttl=ttl,
+            )
+            assert first_lease is not None
+            assert first_lease.job_id == job_id
+            worker_db.commit()
+            first_job = worker_db.get(TranscriptionJob, job_id)
+            assert first_job.claimed_at == first_claimed_at
+            assert first_job.lease_expires_at == first_claimed_at + ttl
+            renewed_at = first_claimed_at + timedelta(minutes=9)
+            renewed = renew_job_lease(
+                worker_db,
+                job_id=job_id,
+                lease_owner_id=first_lease.lease_owner_id,
+                lease_generation=first_lease.lease_generation,
+                now=renewed_at.replace(tzinfo=None),
+                lease_ttl=ttl,
+            )
+            assert renewed.lease_expires_at == renewed_at + ttl
+            worker_db.commit()
+            first_job = worker_db.get(TranscriptionJob, job_id)
+            still_active_at = renewed_at + timedelta(minutes=9)
+            assert first_job.lease_expires_at == renewed_at + ttl
+            assert is_lease_active(first_job, still_active_at)
+            assert not is_lease_active(first_job, renewed_at + ttl)
+            assert acquire_next_ready_job_lease(
+                worker_db, lease_owner_id="early-e2e-worker", now=still_active_at, lease_ttl=ttl,
+            ) is None
+            worker_db.rollback()
+
             result = claim_next_and_orchestrate_processing_job(
                 worker_db,
                 lease_owner_id=f"e2e-worker-{uuid.uuid4().hex}",
@@ -443,7 +498,11 @@ def test_api_created_job_completes_through_worker_and_public_output_api(monkeypa
         } & set(output_payload["outputs"][0])
 
     with SessionLocal() as db:
-        assert db.get(TranscriptionJob, job_id).status == JobStatus.completed
+        completed_job = db.get(TranscriptionJob, job_id)
+        assert completed_job.status == JobStatus.completed
+        assert completed_job.lease_generation == first_lease.lease_generation + 1
+        assert completed_job.lease_owner_id is None
+        assert completed_job.lease_expires_at is None
         assert db.query(TranscriptionJobOutput).filter_by(job_id=job_id).count() == 1
         attempts = db.query(TranscriptionJobSourceAttempt).filter_by(job_id=job_id).all()
         assert len(attempts) == 1

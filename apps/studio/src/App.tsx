@@ -132,6 +132,7 @@ import { StorageLifecyclePanel } from "./StorageLifecyclePanel";
 import { SttDictionariesPanel } from "./SttDictionariesPanel";
 import { appendUniqueItems } from "./collectionPageModel";
 import {
+  cancellableRecovery,
   isApprovedOutputUrl,
   type JobDetailState,
   type JobOutputsResponse,
@@ -1607,7 +1608,7 @@ function jobMutationKey(kind: JobMutationKind, jobId: string) {
   return `${kind}:${jobId}`;
 }
 type HistoryReviewHeader = { projectId: string; title: string; description: string };
-type BatchReviewHeader = HistoryReviewHeader & { longMediaFromHistory?: boolean; focusRequest?: symbol };
+type BatchReviewHeader = HistoryReviewHeader & { fromHistory?: boolean; focusRequest?: symbol };
 type LongMediaReview = {
   jobId: string;
   quote: LongMediaPreflight;
@@ -1834,7 +1835,13 @@ function PreparationPanel({
   const [reconciliations, setReconciliations] = useState<Record<string, OutputReconciliationState>>({});
   const [retries, setRetries] = useState<Record<string, JobRetryState>>({});
   const [longMediaReview, setLongMediaReview] = useState<LongMediaReview | null>(null);
-  const [cancelReview, setCancelReview] = useState<{ jobId: string; trigger: HTMLElement | null; focusRequest: symbol } | null>(null);
+  const [cancelReview, setCancelReview] = useState<{
+    jobId: string;
+    historyOnly: boolean;
+    recoveryAttemptCount?: number;
+    trigger: HTMLElement | null;
+    focusRequest: symbol;
+  } | null>(null);
   const decisionReturnFocus = useRef<HTMLElement | null>(null);
   const [progress, setProgress] = useState<Record<string, JobProgressState>>({});
   const [historyClearOpen, setHistoryClearOpen] = useState(false);
@@ -2403,14 +2410,18 @@ function PreparationPanel({
   const activePreflight = checkedPlan?.data ?? null;
   const reviewingBatch = !historyOnly && activePreflight !== null;
   const activeLongMedia = longMediaReview?.historyOnly === historyOnly ? longMediaReview : null;
-  const activeCancelReview = historyOnly ? null : cancelReview;
+  const activeCancelReview = cancelReview?.historyOnly === historyOnly ? cancelReview : null;
   const showingDecision = Boolean(activeLongMedia || activeCancelReview);
   const cancelReviewJob = activeCancelReview ?
     jobs.items.find(job => job.id === activeCancelReview.jobId) ?? batchJobs.find(job => job.id === activeCancelReview.jobId)
     : null;
   const cancelReviewPending = Boolean(activeCancelReview && pendingJobMutations.has(jobMutationKey("cancel", activeCancelReview.jobId)));
-  const canConfirmCancel = cancelReviewJob?.status === "queued" ||
-    (cancelReviewJob?.status === "processing" && !cancelReviewJob.cancel_requested_at);
+  const recoveryAttemptCount = activeCancelReview?.recoveryAttemptCount;
+  const canConfirmCancel = recoveryAttemptCount !== undefined
+    ? cancelReviewJob?.attempt_count === recoveryAttemptCount &&
+      cancellableRecovery(cancelReviewJob, detail[cancelReviewJob.id]?.job)
+    : cancelReviewJob?.status === "queued" ||
+      (cancelReviewJob?.status === "processing" && !cancelReviewJob.cancel_requested_at);
   const longMediaRetry = activeLongMedia ? retries[activeLongMedia.jobId] : undefined;
   const longMediaPending = Boolean(activeLongMedia && (
     longMediaRetry?.posting || pendingJobMutations.has(jobMutationKey("retry", activeLongMedia.jobId))
@@ -2453,14 +2464,15 @@ function PreparationPanel({
   useEffect(() => {
     onBatchReviewHeader(activeCancelReview ? {
       projectId: project.id,
-      title: "Отменить расшифровку?",
-      description: "Текущий этап остановится в безопасной точке.",
+      title: recoveryAttemptCount === undefined ? "Отменить расшифровку?" : "Отказаться от восстановления?",
+      description: recoveryAttemptCount === undefined ? "Текущий этап остановится в безопасной точке." : "Выгрузка документа больше не будет ожидать восстановления.",
+      fromHistory: historyOnly,
       focusRequest: activeCancelReview.focusRequest,
     } : activeLongMedia ? {
       projectId: project.id,
       title: "Подтвердите обработку длинной записи",
       description: "Проверьте длительность, провайдера и ожидаемый расход перед запуском.",
-      longMediaFromHistory: historyOnly,
+      fromHistory: historyOnly,
       focusRequest: activeLongMedia.focusRequest,
     } : reviewingBatch ? {
       projectId: project.id, title: batchReviewTitle, description: batchReviewDescription,
@@ -2469,7 +2481,7 @@ function PreparationPanel({
       returnToBatchEditor.current = false;
       if (!historyOnly) batchEditorHeading.current?.focus();
     }
-  }, [activeCancelReview, activeLongMedia, batchReviewDescription, batchReviewTitle, historyOnly, onBatchReviewHeader, project.id, reviewingBatch]);
+  }, [activeCancelReview, activeLongMedia, batchReviewDescription, batchReviewTitle, historyOnly, onBatchReviewHeader, project.id, recoveryAttemptCount, reviewingBatch]);
   useEffect(() => {
     if (showingDecision) return;
     const trigger = decisionReturnFocus.current;
@@ -4539,9 +4551,15 @@ function PreparationPanel({
     }
   }
 
-  function requestCancellation(jobId: string) {
+  function requestCancellation(job: TranscriptionJob) {
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setCancelReview({ jobId, trigger, focusRequest: Symbol() });
+    setCancelReview({
+      jobId: job.id,
+      historyOnly,
+      recoveryAttemptCount: job.status === "failed" ? job.attempt_count : undefined,
+      trigger,
+      focusRequest: Symbol(),
+    });
   }
 
   function closeCancelReview() {
@@ -4549,9 +4567,12 @@ function PreparationPanel({
     setCancelReview(null);
   }
 
-  async function cancelJob(jobId: string) {
+  async function cancelJob(jobId: string, recoveryAttemptCount?: number) {
     if (!beginJobMutation("cancel", jobId)) return;
     let notice: JobMutationNotice | undefined;
+    const confirmedCancellation = (job: TranscriptionJob) => recoveryAttemptCount === undefined
+      ? cancellationIsConfirmed(job)
+      : job.status === "cancelled";
     setMessage("");
     try {
       const request = await runBoundedRequest(async (signal) => {
@@ -4559,10 +4580,14 @@ function PreparationPanel({
           `/jobs/${jobId}/cancel`,
           csrf,
           onCsrf,
-          { method: "POST", signal },
+          {
+            method: "POST",
+            signal,
+            body: recoveryAttemptCount === undefined ? undefined : JSON.stringify({ recovery_attempt_count: recoveryAttemptCount }),
+          },
         );
         const parsed = parseJobDetailResponse(candidate, project.id, jobId);
-        if (!parsed || !cancellationIsConfirmed(parsed)) {
+        if (!parsed || !confirmedCancellation(parsed)) {
           throw new Error("invalid_job_cancel_response");
         }
         return parsed;
@@ -4572,7 +4597,7 @@ function PreparationPanel({
           (signal) => requestJobDetail(jobId, project.id, signal),
         );
         const confirmed =
-          observed !== null && cancellationIsConfirmed(observed);
+          observed !== null && confirmedCancellation(observed);
         if (observed) {
           setDetail((current) => ({
             ...current,
@@ -4606,6 +4631,10 @@ function PreparationPanel({
       };
       onReloadJobs(project.id);
     } catch {
+      if (recoveryAttemptCount !== undefined) {
+        onReloadJobs(project.id);
+        void loadDetail(jobId);
+      }
       notice = {
         projectId: project.id,
         kind: "cancel",
@@ -5068,7 +5097,7 @@ function PreparationPanel({
               : undefined
         }
         onOpen={loadDetail}
-        onCancel={requestCancellation}
+        onCancel={() => requestCancellation(job)}
         cancelPending={pendingJobMutations.has(
           jobMutationKey("cancel", job.id),
         )}
@@ -5158,21 +5187,21 @@ function PreparationPanel({
           <div className="card batch-decision-card">
             <h2 id="cancel-job-review-title">Что произойдёт</h2>
             <aside className="batch-decision-warning">
-              <strong>Задание будет отменено</strong>
-              <p>Studio удалит временный текст этой задачи. Готовые документы в облаке останутся. Обработка может остановиться с задержкой.</p>
+              <strong>{recoveryAttemptCount === undefined ? "Задание будет отменено" : "Восстановление будет отменено"}</strong>
+              <p>Studio удалит временный текст этой задачи. Готовые документы в облаке останутся.{recoveryAttemptCount === undefined ? " Обработка может остановиться с задержкой." : ""}</p>
             </aside>
-            {!canConfirmCancel && !cancelReviewPending && <p className="notice" role="status">Задание уже изменило состояние. Вернитесь к очереди.</p>}
+            {!canConfirmCancel && !cancelReviewPending && <p className="notice" role="status">Задание уже изменило состояние. Вернитесь к списку задач.</p>}
           </div>
           <footer className="composer-footer batch-decision-actions">
             <button type="button" className="secondary" disabled={cancelReviewPending} onClick={closeCancelReview}>
-              {canConfirmCancel ? "Продолжить обработку" : "Назад к очереди"}
+              {canConfirmCancel && recoveryAttemptCount === undefined ? "Продолжить обработку" : "Назад"}
             </button>
             <button type="button" className="danger" disabled={!canConfirmCancel || cancelReviewPending} aria-busy={cancelReviewPending}
               onClick={async () => {
                 if (!canConfirmCancel || cancelReviewPending) return;
-                await cancelJob(activeCancelReview.jobId);
+                await cancelJob(activeCancelReview.jobId, recoveryAttemptCount);
                 closeCancelReview();
-              }}>{cancelReviewPending ? "Отменяем…" : "Отменить задание"}</button>
+              }}>{cancelReviewPending ? "Отменяем…" : recoveryAttemptCount === undefined ? "Отменить задание" : "Отказаться от восстановления"}</button>
           </footer>
         </section>
       )}
@@ -7666,7 +7695,7 @@ function ProjectsPage({
     ? historyReviewHeader : null;
   const currentMaintenanceScreen = transcriptionMode === "maintenance" ? maintenanceScreenHeader : null;
   const currentBatchReview = batchReviewHeader?.projectId === selectedProject?.id && (
-    transcriptionMode === "batch" || (transcriptionMode === "history" && batchReviewHeader?.longMediaFromHistory)
+    transcriptionMode === "batch" || (transcriptionMode === "history" && batchReviewHeader?.fromHistory)
   ) ? batchReviewHeader : null;
   const currentLiveScreen = transcriptionMode === "live" && liveScreenHeader?.projectId === selectedProject?.id ? liveScreenHeader : null;
   const maintenanceTitle = currentMaintenanceScreen?.title;

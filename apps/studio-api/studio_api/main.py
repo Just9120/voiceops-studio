@@ -39,7 +39,7 @@ from .google_connection_access import GoogleConnectionAccessError, GoogleConnect
 from .google_scopes import has_maintenance_server_scope_boundary, has_picker_browser_scope_boundary
 from .job_lifecycle import safe_failure_metadata_value
 from .job_attention import confirmed_later_results_query, recent_attention_candidates
-from .job_processing_lifecycle import request_job_cancellation
+from .job_processing_lifecycle import failed_recovery_can_be_cancelled, request_job_cancellation
 from .diagnostics import REGISTRY, cleanup_expired_diagnostics, cursor_context, decode_cursor_payload, encode_cursor, new_correlation_id, new_request_id, sanitize_build_id, sanitize_inbound_correlation, valid_correlation_id, valid_uuid, write_diagnostic_event
 from .trace_context import reset_current_trace_id, sanitize_inbound_trace, set_current_trace_id, valid_trace_id
 from .operational_alerts import acknowledge_incident, incident_payload
@@ -101,7 +101,7 @@ from .job_notifications import (
 )
 from .google_docs_output import OUTPUT_RECONCILIATION_APP_PROPERTY, GoogleDocsTranscriptTransport
 from .google_drive import GoogleDriveReconciliationError, list_reconciliation_candidates
-from .job_output_folder_selection import VerifiedOutputFolderSelection, verify_output_folder_selection
+from .job_output_folder_selection import VerifiedOutputFolderSelection, normalize_drive_url, verify_output_folder_selection
 from .media_clip import MediaClipRangeError, normalize_media_clip_range, validate_known_clip_duration
 from .batch_preflight import build_batch_preflight_payload
 from .source_deletion import (
@@ -670,6 +670,10 @@ class TranscriptionJobOptionsIn(BaseModel):
         if any(not item or len(item)>36 for item in cleaned) or len(cleaned)!=len(set(cleaned)):
             raise ValueError("Некорректный список словарей")
         return cleaned
+
+class JobCancellationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recovery_attempt_count: int | None = Field(default=None, ge=0, strict=True)
 
 class JobRetryIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -1325,14 +1329,6 @@ def clean_drive_id(value: str|None, label="ID Google Drive") -> str|None:
     if len(value)>256 or not all(ch.isalnum() or ch in "_-" for ch in value): raise HTTPException(422, f"Некорректный {label}")
     return value
 
-def clean_drive_url(value: str|None) -> str|None:
-    if value is None: return None
-    value=value.strip()
-    if not value: return None
-    if len(value)>2000 or not (value.startswith("https://drive.google.com/") or value.startswith("https://docs.google.com/")):
-        raise HTTPException(422, "Некорректная ссылка Google Drive")
-    return value
-
 def clean_optional_name(value: str|None) -> str|None:
     if value is None: return None
     value=value.strip()
@@ -1378,7 +1374,7 @@ def safe_job_output_folder_payload(job: TranscriptionJob):
             from .transcript_docx import DOCX_OUTPUT_KIND
             url=normalize_output_web_view_url(job.output_drive_folder_url,DOCX_OUTPUT_KIND)
         else:
-            url=clean_drive_url(job.output_drive_folder_url)
+            url=normalize_drive_url(job.output_drive_folder_url)
     except HTTPException:
         url=None
     fallback="Папка Яндекс Диска" if getattr(job,"output_provider","google_drive") == "yandex_disk" else "Папка Google Drive"
@@ -1763,7 +1759,7 @@ def _new_google_drive_source(project_id: str, meta, mime: str, uploaded_at: date
     source_created_at=parse_authoritative_source_created_at(meta.created_time)
     if source_created_at is None:
         raise HTTPException(502, "Google Drive creation time is unavailable")
-    return Source(project_id=project_id, source_type=SourceType.google_drive, original_filename=normalize_source_display_filename(meta.name or f"Google Drive source {meta.id}"), mime_type=mime, size_bytes=meta.size_bytes, drive_file_id=clean_drive_id(meta.id, "ID файла Google Drive"), drive_file_url=clean_drive_url(meta.web_view_link), drive_revision_id=getattr(meta, "head_revision_id", None), drive_md5_checksum=getattr(meta, "md5_checksum", None), drive_sha256_checksum=getattr(meta, "sha256_checksum", None), upload_status=SourceUploadStatus.uploaded, uploaded_at=uploaded_at, source_created_at=source_created_at, source_created_at_provenance="google_drive_created_time", storage_cleanup_status=SourceStorageCleanupStatus.not_applicable)
+    return Source(project_id=project_id, source_type=SourceType.google_drive, original_filename=normalize_source_display_filename(meta.name or f"Google Drive source {meta.id}"), mime_type=mime, size_bytes=meta.size_bytes, drive_file_id=clean_drive_id(meta.id, "ID файла Google Drive"), drive_file_url=normalize_drive_url(meta.web_view_link), drive_revision_id=getattr(meta, "head_revision_id", None), drive_md5_checksum=getattr(meta, "md5_checksum", None), drive_sha256_checksum=getattr(meta, "sha256_checksum", None), upload_status=SourceUploadStatus.uploaded, uploaded_at=uploaded_at, source_created_at=source_created_at, source_created_at_provenance="google_drive_created_time", storage_cleanup_status=SourceStorageCleanupStatus.not_applicable)
 
 def _inspect_google_drive_source_folder(db: Session, user: User, folder_id: str):
     from .google_drive_folder_intake import (
@@ -3959,7 +3955,10 @@ def create_transcription_job(project_id: str, data: TranscriptionJobCreateIn, re
 @app.get("/api/jobs/{job_id}")
 def get_transcription_job(job_id: str, pair=Depends(current_session), db: Session=Depends(get_db)):
     _,user=pair; job=owned_job_or_404(db,user,job_id)
-    return job_payload(job, include_sources=True)
+    payload = job_payload(job, include_sources=True)
+    if failed_recovery_can_be_cancelled(db, job, utcnow()):
+        payload["recovery_cancel_available"] = True
+    return payload
 
 @app.post("/api/jobs/{job_id}/dismiss")
 def dismiss_terminal_job(job_id: str, pair=Depends(require_csrf), db: Session=Depends(get_db)):
@@ -4264,9 +4263,18 @@ def check_output_reconciliation(job_id: str, request: Request, pair=Depends(requ
     return {"job_id":job.id,"checked":result.checked,"resolved":result.resolved,"unresolved":result.unresolved,"conflicts":result.conflicts,"unavailable":result.unavailable}
 
 @app.post("/api/jobs/{job_id}/cancel")
-def cancel_transcription_job(job_id: str, request: Request, pair=Depends(require_csrf), db: Session=Depends(get_db)):
+def cancel_transcription_job(
+    job_id: str, request: Request, data: JobCancellationIn | None = None,
+    pair=Depends(require_csrf), db: Session=Depends(get_db),
+):
     _,user=pair; limiter.check("job:cancel:"+user.id, 120, 3600); job=owned_job_or_404(db,user,job_id)
-    _, changed, event_type = request_job_cancellation(db, job_id=job.id, now=utcnow(), retire_part_checkpoints=False)
+    recovery_attempt_count = data.recovery_attempt_count if data else None
+    result, changed, event_type = request_job_cancellation(
+        db, job_id=job.id, now=utcnow(), retire_part_checkpoints=False,
+        recovery_attempt_count=recovery_attempt_count,
+    )
+    if recovery_attempt_count is not None and result.status != JobStatus.cancelled:
+        raise HTTPException(409, "Состояние восстановления изменилось")
     if changed and event_type:
         audit(db,event_type,actor_user_id=user.id,subject_user_id=user.id,project_id=job.project_id,job_id=job.id)
         db.commit(); db.refresh(job); event_code="JOB_CANCELLED" if job.status==JobStatus.cancelled else "JOB_CANCEL_REQUESTED"; write_diagnostic_event(owner_user_id=user.id, component="api", event_code=event_code, project_id=job.project_id, job_id=job.id, request_id=getattr(request.state,"request_id",None), correlation_id=getattr(request.state,"correlation_id",None), metadata={"final_job_status": job.status.value})
