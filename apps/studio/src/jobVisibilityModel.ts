@@ -44,7 +44,7 @@ export function groupVisibleJobs(
     else if (
       TERMINAL_JOB_STATUSES.has(job.status) &&
       (job.history_attention_required === true ||
-        job.terminal_dismissed_at === null)
+        (job.terminal_dismissed_at === null && job.in_history !== true))
     )
       pinnedTerminal.push(job);
     else if (TERMINAL_JOB_STATUSES.has(job.status)) recent.push(job);

@@ -72,6 +72,9 @@ describe("AudioPreparationPage", () => {
     }));
     const props = { csrf: "csrf", onCsrf: vi.fn(), userId: "audio-owner" };
     const view = render(<AudioPreparationPage {...props} />);
+    const current = await screen.findByRole("button", { name: /Показать задачи/ });
+    expect(current).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(current);
     await screen.findByRole("heading", { name: /Последний файл/ });
     expect(screen.getByRole("heading", { name: /Текущая задача/ })).toBeInTheDocument();
     expect(firstRequests).toBe(0);
@@ -102,7 +105,7 @@ describe("AudioPreparationPage", () => {
       const url=String(input).replace(/\?view=workspace$/, "");
       if(url.endsWith("/workspace")) return json({project:{id:"project-id",title:"Studio"}});
       if(url.endsWith("/sources")) return json({sources:[]});
-      if(url.endsWith("/audio-preparations") && (init?.method ?? "GET") === "GET") return json({jobs:[]});
+      if(url.endsWith("/audio-preparations") && (init?.method ?? "GET") === "GET") return json({jobs:[], result_cleanup_supported:true});
       throw new Error("Unexpected request");
     });
     vi.stubGlobal("fetch",fetchMock);
@@ -452,7 +455,7 @@ describe("AudioPreparationPage", () => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       if (url.endsWith("/google/picker/session")) return json({ scope_ready: true });
       if (url.endsWith("/sources/google-picker")) return json({ ok: true });
       throw new Error("Unexpected request");
@@ -516,7 +519,7 @@ describe("AudioPreparationPage", () => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/workspace")) return json({ project: { id: "project-id", title: "Studio" } });
       if (url.endsWith("/sources")) return json({ sources: [] });
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       if (url.endsWith("/picker/session")) return json({ access_token: "synthetic", scope_ready: true });
       throw new Error(url);
     }));
@@ -560,7 +563,7 @@ describe("AudioPreparationPage", () => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/api/projects/project-id/sources")) return json({ sources: [{ id: "source-id", project_id: "project-id", source_type: "local_upload", original_filename: "meeting.wav", mime_type: "audio/wav", size_bytes: 100, drive_file_url: null, upload_status: "uploaded", uploaded_at: "2026-08-24T20:00:00Z", source_created_at: "2026-08-24T19:00:00Z", source_created_at_provenance: "embedded_media_metadata", expires_at: "2027-08-25T20:00:00Z", deleted_at: null, delete_reason: null, created_at: "2026-08-24T20:00:00Z", updated_at: "2026-08-24T20:00:00Z" }] });
-      if (url.endsWith("/api/projects/project-id/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/api/projects/project-id/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       throw new Error(`unexpected request: ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -596,7 +599,7 @@ describe("AudioPreparationPage", () => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
-      return json({ jobs: [] });
+      return json({ jobs: [], result_cleanup_supported: true });
     }));
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
     const user = userEvent.setup();
@@ -636,7 +639,7 @@ describe("AudioPreparationPage", () => {
         calls.push(body);
         return json(previewJob("queued", body.title, body.source_ids));
       }
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       throw new Error(url);
     }));
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
@@ -702,7 +705,7 @@ describe("AudioPreparationPage", () => {
         created.push(body);
         return json(previewJob(`job-${created.length}`, String(body.title), body.source_ids as string[]));
       }
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       throw new Error(`unexpected request: ${url}`);
     }));
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
@@ -732,7 +735,7 @@ describe("AudioPreparationPage", () => {
         created = JSON.parse(String(init.body));
         return json(previewJob("concat-job", "Обработанное аудио", (created as Record<string, unknown>).source_ids as string[]));
       }
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       throw new Error(`unexpected request: ${url}`);
     }));
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
@@ -760,7 +763,7 @@ describe("AudioPreparationPage", () => {
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [row] });
       if (url.endsWith("/audio-preparations") && init?.method === "POST") return new Response(JSON.stringify({ detail: { reason: "input_too_large" } }), { status: 422, headers: { "content-type": "application/json" } });
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       throw new Error(`unexpected request: ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -777,7 +780,7 @@ describe("AudioPreparationPage", () => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       throw new Error(`unexpected request: ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -806,7 +809,7 @@ describe("AudioPreparationPage", () => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       throw new Error(`unexpected request: ${url}`);
     }));
     render(<AudioPreparationPage csrf="csrf" onCsrf={vi.fn()} />);
@@ -827,7 +830,7 @@ describe("AudioPreparationPage", () => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       if (url.endsWith("/local-upload/initiate")) return new Response(JSON.stringify({ detail: "Хранилище временно недоступно" }), { status: 503, headers: { "content-type": "application/json" } });
       throw new Error(`unexpected request: ${url}`);
     });
@@ -841,6 +844,9 @@ describe("AudioPreparationPage", () => {
     await userEvent.upload(localFiles, file);
     await userEvent.click(screen.getByRole("button", { name: /^Обработать в Studio/ }));
     const initiations = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/local-upload/initiate"));
+    const auto = screen.getByRole("checkbox", { name: /Удалять после подтверждённого/ });
+    expect(auto).toBeChecked();
+    await userEvent.click(auto);
     const retention = screen.getByRole("combobox", { name: "Хранить исходники аудио" });
     expect(retention).toHaveValue("7");
     expect(within(retention).getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["3", "7", "30"]);
@@ -850,7 +856,7 @@ describe("AudioPreparationPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/Не удалось загрузить файлы: safe.wav:/);
     expect(initiations()).toHaveLength(1);
     expect(JSON.parse(String(initiations()[0][1]?.body))).toMatchObject({
-      original_filename: file.name, reference_class: "audio_processing", audio_retention_days: days,
+      original_filename: file.name, reference_class: "audio_processing", retention_days: days, auto_delete_after_result: false,
     });
     await userEvent.click(device);
     await userEvent.upload(localFiles, file);
@@ -864,7 +870,7 @@ describe("AudioPreparationPage", () => {
       const url = String(input).replace(/\?view=workspace$/, "");
       if (url.endsWith("/api/transcriptions/workspace")) return json({ project: { id: "project-id", title: "Транскрибации" }, created: false });
       if (url.endsWith("/sources")) return json({ sources: [] });
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       throw new Error(`unexpected request: ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -893,6 +899,7 @@ describe("AudioPreparationPage", () => {
     expect(screen.getByText("Где обработать файлы?")).toHaveFocus();
     expect(screen.getByRole("button", { name: /^Обработать на устройстве/ })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: /^Обработать в Studio/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /Удалять после подтверждённого/ }));
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Хранить исходники аудио" }), "30");
     await userEvent.click(screen.getByRole("button", { name: "Назад", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "Отмена", exact: true }));
@@ -949,7 +956,7 @@ describe("audio UX regression", () => {
         const body = JSON.parse(String(init.body)); requests.push(body);
         return json(previewJob("job", "Лекция", ["s"]));
       }
-      if (url.endsWith("/audio-preparations")) return json({ jobs: [] });
+      if (url.endsWith("/audio-preparations")) return json({ jobs: [], result_cleanup_supported: true });
       throw new Error(url);
     }));
     const user = userEvent.setup();

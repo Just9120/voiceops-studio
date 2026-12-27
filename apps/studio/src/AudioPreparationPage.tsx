@@ -1,3 +1,4 @@
+import { RetentionControl, retentionPolicy, ServerCopy, type CopyState } from "./ServerCopy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { lockDocumentScroll } from "./documentScrollLock";
@@ -46,7 +47,8 @@ type AudioJob = {
   title: string;
   options?: AudioTrim;
   input_count: number;
-  inputs: { position: number; filename: string; source_type: string; ephemeral_reference: boolean }[];
+  in_history?: boolean;
+  inputs: { server_copy?: CopyState | null; position: number; filename: string; source_type: string; ephemeral_reference: boolean }[];
   preview: { input_duration_seconds: number; estimated_output_duration_seconds: number; copy_compatible: boolean; visual?: unknown } | null;
   progress: { percent: number; stage: string; work?: WorkProgress | null };
   output: { download_ready: boolean; export_ready?: boolean; source_id: string | null; regeneration_required?: boolean; filename?: string | null; mime_type?: string | null; google_drive_url: string | null; duration_seconds: number | null } | null;
@@ -237,6 +239,16 @@ function localErrorLabel(reason: unknown) {
 }
 
 export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Props) {
+  const currentKey = userId ? `voiceops.studio.audio-current.v1:${userId}` : null;
+  const [expanded, setExpanded] = useState(() => {
+    try { return !!currentKey && localStorage.getItem(currentKey) === "expanded"; }
+    catch { return false; }
+  });
+  function toggleCurrent() {
+    setExpanded(!expanded);
+    try { if (currentKey) localStorage.setItem(currentKey, expanded ? "collapsed" : "expanded"); }
+    catch { /* Keep the session preference. */ }
+  }
   const historyKey = userId ? `voiceops.studio.audio-history.v1:${userId}` : null;
   const [historyExpanded, setHistoryExpanded] = useState(() => {
     try { return historyKey !== null && localStorage.getItem(historyKey) === "expanded"; }
@@ -250,6 +262,9 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const [deviceSelection, setDeviceSelection] = useState<{ files: File[]; step: "choose" | "studio" } | null>(null);
   const deviceSourceStep = deviceSelection?.step ?? null;
   const [savedSourceDraft, setSavedSourceDraft] = useState<string[] | null>(null);
+  const failedSelection = useRef<string | null>(null);
+  const selectionKey = (files: File[]) => JSON.stringify(files.map(file => [file.name, file.lastModified, file.size, file.type]));
+  const [autoDelete, setAutoDelete] = useState(true);
   const [audioRetentionDays, setAudioRetentionDays] = useState(7);
   const [processingPath, setProcessingPath] = useState<ProcessingPath>("studio");
   const [localFiles, setLocalFiles] = useState<File[]>([]);
@@ -269,6 +284,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const [saveToDrive, setSaveToDrive] = useState(false);
   const [driveFolder, setDriveFolder] = useState<{ id: string; name: string; path?: string } | null>(null);
   const [jobs, setJobs] = useState<AudioJob[]>([]);
+  const [supportsCleanup, setSupportsCleanup] = useState(false);
   const [workspaceView, setWorkspaceView] = useState(false);
   const [history, setHistory] = useState(emptyAudioHistory);
   const historyRequest = useRef<AbortController | null>(null);
@@ -314,7 +330,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const openSourcesButton = useRef<HTMLButtonElement>(null);
   const deviceSourceHeading = useRef<HTMLParagraphElement>(null);
-  const audioRetentionSelect = useRef<HTMLSelectElement>(null);
+  const audioRetentionSelect = useRef<HTMLInputElement>(null);
   const resultsSection = useRef<HTMLElement>(null);
   const nextStepFocus = useRef<"heading" | "open-sources" | "results" | "job-result" | null>(null);
   const errorAlert = useRef<HTMLDivElement>(null);
@@ -322,7 +338,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const [draftRestored, setDraftRestored] = useState(false);
   useFormDraft(project ? `audio:${project.id}` : null,
     { title, namingStyle, preset, format, mono, silenceEnabled, threshold, minimum, keep,
-      sourceMode, operationMode, audioRetentionDays, selected, saveToDrive,
+      sourceMode, operationMode, autoDelete, audioRetentionDays, selected, saveToDrive,
       driveFolder, localFileCount: localFiles.length },
     (value) => {
       if (!value || typeof value !== "object") return;
@@ -337,6 +353,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
       if (["title", "date", "dateTime"].includes(String(draft.namingStyle))) setNamingStyle(draft.namingStyle as AudioNamingStyle);
       if (sourceModes.includes(draft.sourceMode as SourceMode)) setSourceMode(draft.sourceMode as SourceMode);
       if (["separate", "concat"].includes(String(draft.operationMode))) setOperationMode(draft.operationMode as OperationMode);
+      if (typeof draft.autoDelete === "boolean") setAutoDelete(draft.autoDelete);
       if ([3, 7, 30].includes(Number(draft.audioRetentionDays))) setAudioRetentionDays(Number(draft.audioRetentionDays));
       if (typeof draft.silenceEnabled === "boolean") setSilenceEnabled(draft.silenceEnabled);
       if (typeof draft.saveToDrive === "boolean") setSaveToDrive(draft.saveToDrive);
@@ -506,12 +523,13 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
         if (!active) return;
         setProject(workspace);
         await reloadSources(workspace.id);
-        const collection = await api<{ jobs?: unknown[]; view?: string }>(
+        const collection = await api<{ jobs?: unknown[]; view?: string; result_cleanup_supported?: boolean }>(
           `/projects/${workspace.id}/audio-preparations?view=workspace`, { cache: "no-store" },
         );
         if (active) {
           setJobs(Array.isArray(collection?.jobs) ? collection.jobs.map(parseJob) : []);
           setWorkspaceView(collection?.view === "workspace");
+          setSupportsCleanup(collection?.result_cleanup_supported === true);
         }
       })
       .catch((reason) => active && setError(reason instanceof Error ? reason.message : "Не удалось открыть обработку аудио."))
@@ -907,7 +925,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
         const mime = file.type || "application/octet-stream";
         const initiated = await mutate<unknown>(
           `/projects/${project.id}/sources/local-upload/initiate`,
-          { method: "POST", body: JSON.stringify({ original_filename: file.name, mime_type: mime, size_bytes: file.size, reference_class: "audio_processing", audio_retention_days: audioRetentionDays }) },
+          { method: "POST", body: JSON.stringify({ original_filename: file.name, mime_type: mime, size_bytes: file.size, reference_class: "audio_processing", ...(supportsCleanup ? retentionPolicy(autoDelete, audioRetentionDays) : { audio_retention_days: audioRetentionDays }) }) },
         );
         if (!isSafeDirectUploadCapability(initiated, mime)) throw new Error(`${file.name}: Studio не смогла подготовить загрузку. Повторите попытку.`);
         const reportProgress = (progress: DirectUploadProgress) => setUploadProgress({
@@ -953,6 +971,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
       setSelected((current) => [...current, ...uploaded.filter((id) => !current.includes(id))]);
       setEphemeral((current) => new Set([...current, ...uploaded]));
       if (failures.length > 0) {
+        if (!uploaded.length) failedSelection.current = selectionKey(files);
         setError(uploaded.length > 0
           ? `Загрузка завершена частично: ${failures.join(" ")}`
           : `Не удалось загрузить файлы: ${failures.join(" ")}`);
@@ -1049,6 +1068,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
         });
         const job = parseJob(value);
         const position = createdCount++;
+        if (workspaceView && !expanded) toggleCurrent();
         setJobs((current) => {
           const previous = current.filter((item) => item.id !== job.id);
           return [...previous.slice(0, position), job, ...previous.slice(position)];
@@ -1177,6 +1197,19 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
     finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    if (!jobView || jobView.kind === "progress") return;
+    const controller = new AbortController();
+    const id = jobView.jobId;
+    void api(`/audio-preparations/${id}`, { cache: "no-store", signal: controller.signal }).then(value => {
+      const fresh = parseJob(value);
+      if (fresh.id === id && !controller.signal.aborted) {
+        setJobs(current => current.map(job => job.id === id ? { ...job, inputs: fresh.inputs } : job));
+      }
+    }).catch(() => { /* Retain the existing card on transient failure. */ });
+    return () => controller.abort();
+  }, [jobView]);
+
   function openJobView(jobId: string, kind: AudioJobView["kind"]) {
     nextStepFocus.current = "heading";
     setJobView({ jobId, kind });
@@ -1228,6 +1261,8 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
             <p><strong>{versionUnavailable ? "Сохранённая версия недоступна" : "Запись не удалось открыть"}</strong></p>
             <p>Выберите доступный исходник, чтобы создать новую обработку.</p>
           </div>
+          {recoveryJob.inputs.map(input => input.server_copy && <ServerCopy key={input.position} name={input.filename}
+            state={input.server_copy} csrf={csrf} onCsrf={onCsrf} path={`/audio-preparations/${recoveryJob.id}/inputs/${input.position}`} />)}
           {savedRange && <dl className="audio-source-recovery-range">
             <dt>Сохранённые границы</dt>
             <dd>{savedRange}</dd>
@@ -1256,15 +1291,17 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   const readyRange = audioTrimRange(readyJob?.options);
   const readyDriveUrl = readyJob?.output?.google_drive_url;
   const readyHasDriveCopy = Boolean(readyDriveUrl && isSafeDisplayUrl(readyDriveUrl));
-  const lastResult = workspaceView ? jobs
-    .filter((job) => !historyInspection.current.has(job.id) && job.status === "completed" && job.output)
-    .reduce<AudioJob | undefined>((latest, job) =>
-      !latest || (job.finished_at ?? "") > (latest.finished_at ?? "") ? job : latest, undefined) : undefined;
-  const workJobs = workspaceView ? jobs.filter((job) => !historyInspection.current.has(job.id) && (
-    !terminal.has(job.status) || needsSourceRecovery(job) || driveExportActive(job) ||
-    job.progress.stage === "google_drive_export_failed" || job.download_active || activeDownloads.has(job.id) ||
-    job.id === lastResult?.id
-  )) : jobs;
+  const workJobs = workspaceView ? jobs.filter(job => !historyInspection.current.has(job.id) && !job.in_history) : jobs;
+  async function moveAudio(id?: string) {
+    if (busy || !projectId) return;
+    setBusy(true);
+    try {
+      await mutate(id ? `/audio-preparations/${id}/dismiss` : `/projects/${projectId}/audio-preparations/dismiss-completed`, { method: "POST" });
+      const page = await api<{ jobs: unknown[] }>(`/projects/${projectId}/audio-preparations?view=workspace`, { cache: "no-store" });
+      setJobs(page.jobs.map(parseJob));
+    } catch { setError("Не удалось подтвердить перенос. Обновите список задач."); }
+    finally { setBusy(false); }
+  }
   const displayedJobs = readyJob ? [readyJob] : workJobs;
   const showFocusedJob = Boolean(progressJob || recoveryJob);
   const progressHasDetails = progressJob && ["completed", "failed", "preview_ready"].includes(progressJob.status);
@@ -1390,6 +1427,11 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
               event.currentTarget.value = "";
               if (files.length === 0) return;
               setError("");
+              if (failedSelection.current !== selectionKey(files)) {
+                setAutoDelete(true);
+                setAudioRetentionDays(7);
+              }
+              failedSelection.current = null;
               setDeviceSelection({ files, step: "choose" });
             }} />
           <div id="audio-device-sources" hidden={!deviceSelection}>
@@ -1413,11 +1455,8 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
                 </div>
                 <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={closeDeviceSources}>Отмена</button></div>
               </> : <>
-                <label>Хранить исходники аудио<select ref={audioRetentionSelect} value={audioRetentionDays} disabled={busy}
-                  onChange={(event) => setAudioRetentionDays(Number(event.target.value))}>
-                  <option value="3">3 дня</option><option value="7">7 дней</option><option value="30">30 дней</option>
-                </select></label>
-                <p className="muted">Срок начинается после завершения загрузки. Исходник на устройстве сохранится.</p>
+                <RetentionControl audio legacy={!supportsCleanup} auto={supportsCleanup && autoDelete} setAuto={setAutoDelete} days={audioRetentionDays}
+                  setDays={setAudioRetentionDays} disabled={busy} focusRef={audioRetentionSelect} />
                 <div className="actions">
                   <button type="button" className="secondary" disabled={busy}
                     onClick={() => setDeviceSelection({ ...deviceSelection, step: "choose" })}>Назад</button>
@@ -1521,9 +1560,14 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
 
       </section>
       {localResults.length > 0 && <section className="card audio-preparation-card" hidden={selectingInput || !!readyJob} aria-live="polite"><h2>Локальные результаты</h2>{localResults.map((result, index) => <article className="audio-job-result" key={result.url}><h3>{localResults.length > 1 ? `Результат ${index + 1}: ${result.filename}` : result.filename}</h3><p>Исходно: {duration(result.inputDurationSeconds)} · результат: {duration(result.outputDurationSeconds)}</p><AudioTrimEditor local duration={result.inputDurationSeconds} visual={result.visual} options={result.trim ?? { output_format: "wav" }} disabled={busy} onDirtyChange={(dirty) => setDirtyTrims((current) => { const next = new Set(current); if (dirty) next.add(result.url); else next.delete(result.url); return next; })} onSave={(value) => trimLocalResult(result, value)} /><audio controls preload="none" aria-label={`Прослушать ${result.filename}`} src={result.url} /><div className="actions"><a className="button-like primary" href={dirtyTrims.has(result.url) || busy ? undefined : result.url} aria-disabled={dirtyTrims.has(result.url) || busy} download={result.filename}>Скачать файл</a><button type="button" onClick={() => void uploadLocalResult(result)} disabled={busy || dirtyTrims.has(result.url)}>Загрузить в Studio для Drive или транскрибации</button></div></article>)}</section>}
-      {displayedJobs.length > 0 && <div className={readyJob ? "audio-ready-grid" : undefined} hidden={selectingInput}>
+      {(displayedJobs.length > 0 || workspaceView) && <div className={readyJob ? "audio-ready-grid" : undefined} hidden={selectingInput}>
         <section className="card audio-preparation-card" aria-live="polite" tabIndex={-1} ref={resultsSection}>
-          {!readyJob && <h2>Результаты и прогресс</h2>}
+          {!readyJob && <><h2>Результаты и прогресс</h2>
+            {workspaceView && <button type="button" aria-controls="audio-current" aria-expanded={expanded}
+              onClick={toggleCurrent}>{expanded ? "Свернуть задачи" : "Показать задачи"} ({workJobs.length})</button>}</>}
+          <div id="audio-current" hidden={workspaceView && !expanded && !readyJob}>
+          {supportsCleanup && workspaceView && !readyJob && workJobs.some(job => job.status === "completed") &&
+            <button type="button" disabled={busy} onClick={() => void moveAudio()}>Перенести все успешные в историю</button>}
           {displayedJobs.map((job, index) => {
             const isReadyView = readyJob?.id === job.id;
             const output = job.output;
@@ -1587,7 +1631,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
               {job.recoverable_output && <button type="button" onClick={() => void recoverOutput(job)} disabled={busy}>Восстановить готовый файл</button>}
               {job.status === "completed" && <div className="actions">
                 {output?.download_ready && (output.regeneration_required
-                  ? <AudioResultDownload jobId={job.id} csrf={csrf} onCsrf={onCsrf} initialActive={job.download_active}
+                  ? <AudioResultDownload managed={supportsCleanup} filename={output.filename} jobId={job.id} csrf={csrf} onCsrf={onCsrf} initialActive={job.download_active}
                     onActiveChange={onDownloadActiveChange} />
                   : <a className="button-like primary" href={`/api/audio-preparations/${job.id}/download`}>
                     {isReadyView && readyFormat ? `Скачать ${readyFormat}` : "Скачать файл"}</a>)}
@@ -1634,12 +1678,17 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
                 <button type="button" className="secondary" disabled={busy} aria-label={`Проверить исходник: ${job.title}`}
                   onClick={() => openJobView(job.id, "recovery")}>Проверить исходник</button>
               </div>}
+              {job.inputs?.map(input => input.server_copy && <ServerCopy key={input.position} name={input.filename}
+                state={input.server_copy} csrf={csrf} onCsrf={onCsrf} path={`/audio-preparations/${job.id}/inputs/${input.position}`} />)}
               {!readyJob && job.status === "completed" && output && !needsRecovery && <div className="actions">
                 <button type="button" className="secondary" disabled={busy} aria-label={`Открыть результат: ${job.title}`}
                   onClick={() => openJobView(job.id, "ready")}>Открыть результат</button>
               </div>}
+              {supportsCleanup && workspaceView && !readyJob && job.status === "completed" && !exporting && !downloading &&
+                <button type="button" disabled={busy} onClick={() => void moveAudio(job.id)}>Перенести в историю</button>}
             </article>;
           })}
+          </div>
         </section>
       {readyJob && <section className="card audio-preparation-card audio-ready-storage">
         <h2>Где хранится файл</h2>

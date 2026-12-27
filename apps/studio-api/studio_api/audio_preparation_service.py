@@ -6,7 +6,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, object_session, selectinload
 
 from .audio_preparation import MAX_AUDIO_INPUTS, AudioPreparationOptions, normalize_options, estimate_trimmed_duration
@@ -19,6 +19,7 @@ from .models import (
     SourceType,
     SourceUploadStatus,
 )
+from .security import utcnow
 from .source_policy import is_source_expired, is_supported_source_mime_type
 from .source_storage import AUDIO_PROCESSING_REFERENCE_CLASS, normalize_source_display_filename, safe_filename, source_reference_class
 from .work_progress import progress_payload
@@ -85,7 +86,10 @@ def create_audio_preparation_job(
         raise AudioPreparationServiceError(AudioPreparationServiceReason.invalid_sources)
     if not ephemeral_source_ids.issubset(set(source_ids)):
         raise AudioPreparationServiceError(AudioPreparationServiceReason.invalid_sources)
-    sources = list(db.execute(select(Source).where(Source.id.in_(source_ids))).scalars().all())
+    sources = list(db.scalars(
+        select(Source).where(Source.project_id == project.id, Source.id.in_(source_ids))
+        .order_by(Source.id).with_for_update().execution_options(populate_existing=True)
+    ))
     by_id = {source.id: source for source in sources}
     if len(by_id) != len(source_ids):
         raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
@@ -147,7 +151,59 @@ def load_owned_audio_preparation_job(db: Session, *, owner_user_id: str, job_id:
 
 
 AUDIO_PREPARATION_HISTORY_DAYS = 30
-AUDIO_PREPARATION_HISTORY_PAGE_SIZE = 20
+AUDIO_PREPARATION_HISTORY_PAGE_SIZE = 10
+AUDIO_PREPARATION_HISTORY_DELAY = timedelta(hours=24)
+AUDIO_UNFINISHED_EXPORT_STAGES = (*AUDIO_DRIVE_EXPORT_STAGES, "google_drive_export_failed")
+
+
+def _audio_success_expression():
+    job = AudioPreparationJob
+    return and_(
+        job.status == AudioPreparationStatus.completed,
+        job.finished_at.is_not(None),
+        or_(job.output_filename.is_not(None), job.output_source_id.is_not(None)),
+        job.current_stage.not_in(AUDIO_UNFINISHED_EXPORT_STAGES),
+    )
+
+
+def _audio_history_expression(now: datetime):
+    job = AudioPreparationJob
+    cutoff = _naive_utc(now).replace(tzinfo=timezone.utc) - AUDIO_PREPARATION_HISTORY_DELAY
+    return and_(_audio_success_expression(), or_(
+        job.terminal_dismissed_at.is_not(None), job.finished_at <= cutoff,
+    ))
+
+
+def _audio_in_history(job: AudioPreparationJob, now: datetime) -> bool:
+    return bool(
+        job.status == AudioPreparationStatus.completed
+        and job.finished_at is not None
+        and (job.output_filename or job.output_source_id)
+        and job.current_stage not in AUDIO_UNFINISHED_EXPORT_STAGES
+        and (job.terminal_dismissed_at is not None
+             or _naive_utc(job.finished_at) <= _naive_utc(now) - AUDIO_PREPARATION_HISTORY_DELAY)
+    )
+
+
+def dismiss_completed_audio_jobs(
+    db: Session, *, owner_user_id: str, project_id: str, now: datetime, job_id: str | None = None,
+) -> int:
+    model = AudioPreparationJob
+    stmt = update(model).where(
+        model.owner_user_id == owner_user_id, model.project_id == project_id,
+        _audio_success_expression(), ~_audio_history_expression(now),
+    )
+    if job_id is not None:
+        stmt = stmt.where(model.id == job_id)
+    result = db.execute(
+        stmt.values(terminal_dismissed_at=now, updated_at=model.updated_at).execution_options(synchronize_session=False),
+    )
+    if job_id is not None and not result.rowcount and db.scalar(select(model.id).where(
+        model.id == job_id, model.owner_user_id == owner_user_id, model.project_id == project_id,
+        _audio_history_expression(now),
+    )) is None:
+        raise AudioPreparationServiceError(AudioPreparationServiceReason.invalid_state)
+    return int(result.rowcount or 0)
 
 
 def _owned_audio_preparation_query(db: Session, owner_user_id: str, project_id: str):
@@ -174,39 +230,12 @@ def list_owned_audio_preparation_jobs(
 
 
 def list_audio_preparation_workspace(
-    db: Session, *, owner_user_id: str, project_id: str
+    db: Session, *, owner_user_id: str, project_id: str, now: datetime | None = None
 ) -> list[AudioPreparationJob]:
     job = AudioPreparationJob
-    latest_result = (
-        select(job.id)
-        .where(
-            job.owner_user_id == owner_user_id,
-            job.project_id == project_id,
-            job.status == AudioPreparationStatus.completed,
-            job.output_filename.is_not(None),
-        )
-        .order_by(job.finished_at.desc().nulls_last(), job.id.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
     query = (
         _owned_audio_preparation_query(db, owner_user_id, project_id)
-        .where(or_(
-            job.status.not_in(TERMINAL_AUDIO_PREPARATION_STATUSES),
-            and_(
-                job.status == AudioPreparationStatus.failed,
-                job.error_code.in_((
-                    AudioPreparationServiceReason.source_unavailable.value,
-                    AudioPreparationServiceReason.source_version_unavailable.value,
-                )),
-            ),
-            and_(
-                job.status == AudioPreparationStatus.completed,
-                job.current_stage.in_((*AUDIO_DRIVE_EXPORT_STAGES, "google_drive_export_failed")),
-            ),
-            job.download_slot == 1,
-            job.id == latest_result,
-        ))
+        .where(or_(~_audio_history_expression(now or utcnow()), job.download_slot == 1))
         .order_by(job.created_at.desc(), job.id.desc())
     )
     return list(db.scalars(query))
@@ -223,7 +252,7 @@ def list_audio_preparation_history(
     job = AudioPreparationJob
     cutoff = _naive_utc(now).replace(tzinfo=timezone.utc) - timedelta(days=AUDIO_PREPARATION_HISTORY_DAYS)
     query = _owned_audio_preparation_query(db, owner_user_id, project_id).where(
-        job.status.in_(TERMINAL_AUDIO_PREPARATION_STATUSES),
+        _audio_history_expression(now),
         job.finished_at >= cutoff,
     )
     if position is not None:
@@ -331,6 +360,8 @@ def complete_audio_drive_export(db: Session, *, job_id: str, lease_owner_id: str
             raise AudioPreparationServiceError(AudioPreparationServiceReason.invalid_state) from exc
     job.output_drive_file_id = file_id
     job.output_drive_receipt_json = content_receipt
+    if content_receipt is not None:
+        job.drive_saved_at = utcnow()
     job.output_drive_web_view_url = web_view_url
     job.current_stage = "completed"
     job.progress_percent = 100
@@ -348,7 +379,7 @@ def cancel_audio_preparation_job(
     job = _locked_owned_job(db, owner_user_id, job_id)
     _recover_legacy_stored_output(db, job, now=now)
     if job.status in {AudioPreparationStatus.completed, AudioPreparationStatus.preview_ready} and job.current_stage in AUDIO_DOWNLOAD_WORK_STAGES:
-        job.cancel_requested_at = _naive_utc(now)
+        job.cancel_requested_at = _naive_utc(now).replace(tzinfo=timezone.utc)
         if job.current_stage == "audio_download_queued":
             job.current_stage = job.download_previous_stage or "completed"
             job.progress_percent = 100
@@ -357,7 +388,7 @@ def cancel_audio_preparation_job(
         db.flush()
         return job
     if job.status is AudioPreparationStatus.completed and job.current_stage in AUDIO_DRIVE_EXPORT_STAGES:
-        job.cancel_requested_at = _naive_utc(now)
+        job.cancel_requested_at = _naive_utc(now).replace(tzinfo=timezone.utc)
         if job.current_stage == "google_drive_export_queued":
             job.current_stage = "google_drive_export_cancelled"
             job.progress_percent = 100
@@ -365,7 +396,7 @@ def cancel_audio_preparation_job(
         return job
     if job.status in TERMINAL_AUDIO_PREPARATION_STATUSES:
         return job
-    job.cancel_requested_at = _naive_utc(now)
+    job.cancel_requested_at = _naive_utc(now).replace(tzinfo=timezone.utc)
     if job.status in {
         AudioPreparationStatus.preview_queued,
         AudioPreparationStatus.preview_ready,
@@ -373,8 +404,8 @@ def cancel_audio_preparation_job(
     }:
         job.status = AudioPreparationStatus.cancelled
         job.current_stage = "cancelled"
-        job.cancelled_at = _naive_utc(now)
-        job.finished_at = _naive_utc(now)
+        job.cancelled_at = _naive_utc(now).replace(tzinfo=timezone.utc)
+        job.finished_at = _naive_utc(now).replace(tzinfo=timezone.utc)
         job.lease_owner_id = None
         job.lease_expires_at = None
     db.flush()
@@ -391,11 +422,12 @@ def claim_next_audio_preparation_job(
     owner = lease_owner_id.strip() if isinstance(lease_owner_id, str) else ""
     if not owner or len(owner) > 128 or lease_ttl <= timedelta(0) or lease_ttl > timedelta(hours=24):
         raise AudioPreparationServiceError(AudioPreparationServiceReason.lease_unavailable)
+    now = _naive_utc(now).replace(tzinfo=timezone.utc)
     claimable = tuple(CLAIMABLE_AUDIO_PREPARATION_STATUSES)
     export_queued = and_(AudioPreparationJob.status == AudioPreparationStatus.completed, AudioPreparationJob.current_stage == "google_drive_export_queued")
     export_running = and_(AudioPreparationJob.status == AudioPreparationStatus.completed, AudioPreparationJob.current_stage == "google_drive_upload")
-    download_queued = and_(AudioPreparationJob.status.in_((AudioPreparationStatus.completed, AudioPreparationStatus.preview_ready)), AudioPreparationJob.current_stage == "audio_download_queued", AudioPreparationJob.download_expires_at > _naive_utc(now))
-    download_running = and_(AudioPreparationJob.status.in_((AudioPreparationStatus.completed, AudioPreparationStatus.preview_ready)), AudioPreparationJob.current_stage == "audio_download_rendering", AudioPreparationJob.download_expires_at > _naive_utc(now))
+    download_queued = and_(AudioPreparationJob.status.in_((AudioPreparationStatus.completed, AudioPreparationStatus.preview_ready)), AudioPreparationJob.current_stage == "audio_download_queued", AudioPreparationJob.download_expires_at > now)
+    download_running = and_(AudioPreparationJob.status.in_((AudioPreparationStatus.completed, AudioPreparationStatus.preview_ready)), AudioPreparationJob.current_stage == "audio_download_rendering", AudioPreparationJob.download_expires_at > now)
     active = or_(AudioPreparationJob.status.in_((AudioPreparationStatus.analyzing, AudioPreparationStatus.processing)), export_running, download_running)
     job = db.execute(
         select(AudioPreparationJob)
@@ -409,7 +441,7 @@ def claim_next_audio_preparation_job(
                     or_(
                         AudioPreparationJob.lease_owner_id.is_(None),
                         AudioPreparationJob.lease_expires_at.is_(None),
-                        AudioPreparationJob.lease_expires_at <= _naive_utc(now),
+                        AudioPreparationJob.lease_expires_at <= now,
                     ),
                 ),
             ),
@@ -425,11 +457,11 @@ def claim_next_audio_preparation_job(
         job.status in {AudioPreparationStatus.completed, AudioPreparationStatus.preview_ready}
         and job.current_stage in {"audio_download_rendering", "google_drive_upload"})
     if not was_running or job.source_access_started_at is None:
-        job.source_access_started_at = _naive_utc(now)
+        job.source_access_started_at = now
     job.lease_generation = (job.lease_generation or 0) + 1
     job.lease_owner_id = owner
-    job.claimed_at = _naive_utc(now)
-    job.lease_expires_at = _naive_utc(now + lease_ttl)
+    job.claimed_at = now
+    job.lease_expires_at = now + lease_ttl
     if job.status in {AudioPreparationStatus.completed, AudioPreparationStatus.preview_ready}:
         job.current_stage = "audio_download_rendering" if job.current_stage in AUDIO_DOWNLOAD_WORK_STAGES else "google_drive_upload"
         job.progress_percent = 5
@@ -441,7 +473,7 @@ def claim_next_audio_preparation_job(
         job.status = AudioPreparationStatus.processing
         job.current_stage = "materializing"
         job.progress_percent = 5
-        job.started_at = job.started_at or _naive_utc(now)
+        job.started_at = job.started_at or now
     db.flush()
     return job
 
@@ -469,7 +501,7 @@ def _recover_legacy_stored_output(db: Session, job: AudioPreparationJob, *, now:
     prior_status = job.status
     job.output_source_id = source.id
     job.status = AudioPreparationStatus.completed
-    job.finished_at = _naive_utc(now)
+    job.finished_at = _naive_utc(now).replace(tzinfo=timezone.utc)
     if prior_status in {AudioPreparationStatus.failed, AudioPreparationStatus.cancelled}:
         job.current_stage = "google_drive_export_cancelled" if prior_status is AudioPreparationStatus.cancelled else "google_drive_export_failed"
         job.progress_percent = 100
@@ -539,7 +571,7 @@ def fail_audio_preparation_job(
     if exporting:
         job.progress_percent = 100
     job.error_code = (error_code or "processing_failed")[:80]
-    job.finished_at = _naive_utc(now)
+    job.finished_at = _naive_utc(now).replace(tzinfo=timezone.utc)
     job.lease_owner_id = None
     job.lease_expires_at = None
     db.flush()
@@ -565,8 +597,8 @@ def finalize_cancelled_audio_preparation_job(
     job.current_stage = "google_drive_export_cancelled" if exporting else "cancelled"
     if exporting:
         job.progress_percent = 100
-    job.cancelled_at = _naive_utc(now)
-    job.finished_at = _naive_utc(now)
+    job.cancelled_at = _naive_utc(now).replace(tzinfo=timezone.utc)
+    job.finished_at = _naive_utc(now).replace(tzinfo=timezone.utc)
     job.lease_owner_id = None
     job.lease_expires_at = None
     db.flush()
@@ -589,7 +621,7 @@ def renew_audio_preparation_lease(
         raise AudioPreparationServiceError(AudioPreparationServiceReason.lease_unavailable)
     if job.lease_expires_at is None or _naive_utc(job.lease_expires_at) <= _naive_utc(now):
         raise AudioPreparationServiceError(AudioPreparationServiceReason.lease_unavailable)
-    job.lease_expires_at = _naive_utc(now + lease_ttl)
+    job.lease_expires_at = _naive_utc(now).replace(tzinfo=timezone.utc) + lease_ttl
     db.flush()
     return job
 
@@ -664,6 +696,8 @@ def audio_preparation_payload(job: AudioPreparationJob, *, now: datetime | None 
         "created_at": _iso(job.created_at),
         "updated_at": _iso(job.updated_at),
         "finished_at": _iso(job.finished_at),
+        "terminal_dismissed_at": _iso(job.terminal_dismissed_at),
+        "in_history": _audio_in_history(job, now),
     }
 
 

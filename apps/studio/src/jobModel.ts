@@ -11,6 +11,7 @@ export type JobСтатус =
 export type JobSourceСтатус = "queued" | "skipped";
 export type JobSourceProcessingСтатус = JobСтатус | "skipped";
 export type JobSource = Source & {
+  server_copy?: import("./ServerCopy").CopyState | null;
   position: number;
   job_source_status: JobSourceСтатус;
 };
@@ -109,6 +110,8 @@ export type TranscriptionJob = {
   diarization_enabled?: boolean;
   media_clip?: JobMediaClip | null;
   batch?: JobBatchReference | null;
+  source_duration_seconds?: number;
+  in_history?: boolean;
   terminal_dismissed_at?: string | null;
   history_attention_required?: boolean;
   history_attention_resolved_at?: string | null;
@@ -137,6 +140,7 @@ export type JobState = {
   loaded: boolean;
   items: TranscriptionJob[];
   nextCursor: string | null;
+  workspaceCursor?: string | null;
   historyPage?: "pending" | "appended" | "refreshed" | "retry" | "refresh";
 };
 

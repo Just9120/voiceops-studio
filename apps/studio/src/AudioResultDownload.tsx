@@ -1,8 +1,9 @@
+import { ManagedDownload } from "./ManagedDownload";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api, mutateWithCsrfRetry } from "./apiClient";
 
 type DownloadState = { state: "idle" | "preparing" | "ready" | "failed"; percent: number; reason?: string | null };
-type Props = { jobId: string; csrf: string; onCsrf: (value: string) => void; preview?: boolean; initialActive?: boolean; onActiveChange?: (jobId: string, active: boolean) => void };
+type Props = { managed?: boolean; filename?: string | null; jobId: string; csrf: string; onCsrf: (value: string) => void; preview?: boolean; initialActive?: boolean; onActiveChange?: (jobId: string, active: boolean) => void };
 
 function parseDownload(value: unknown): DownloadState {
   const status = value as DownloadState | null;
@@ -34,7 +35,7 @@ function message(reason?: string | null) {
   } as Record<string, string>)[reason ?? ""] ?? "Не удалось подготовить скачивание. Параметры сохранены; повторите позже.";
 }
 
-export function AudioResultDownload({ jobId, csrf, onCsrf, preview = false, initialActive = false, onActiveChange }: Props) {
+export function AudioResultDownload({ managed, filename, jobId, csrf, onCsrf, preview = false, initialActive = false, onActiveChange }: Props) {
   const [download, setDownload] = useState<DownloadState>({ state: initialActive ? "preparing" : "idle", percent: 0 });
   const [cancelling, setCancelling] = useState(false);
   const [cancelUnconfirmed, setCancelUnconfirmed] = useState(false);
@@ -122,8 +123,8 @@ export function AudioResultDownload({ jobId, csrf, onCsrf, preview = false, init
 
   return <div className="audio-download-action">
     {download.state === "ready" && !preview && !cancelling && !cancelUnconfirmed
-      ? <a className="button-like primary" href={`/api/audio-preparations/${jobId}/download`}
-          onClick={() => setDownload({ state: "idle", percent: 0 })}>Скачать файл</a>
+      ? <ManagedDownload managed={managed} filename={filename} jobId={jobId} csrf={csrf} onCsrf={onCsrf} label="Скачать файл"
+          onFinish={() => setDownload({ state: "idle", percent: 0 })} />
       : download.state !== "ready" && <button className="primary" type="button" disabled={download.state === "preparing"} onClick={() => void prepare()}>
           {download.state === "preparing" ? preview ? "Готовим фрагмент…" : "Готовим скачивание…" : preview ? "Прослушать пример обработки" : "Подготовить файл для скачивания"}
         </button>}

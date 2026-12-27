@@ -61,7 +61,7 @@ export function MultiTranscriptionCard({
                 job,
                 TERMINAL_STATUSES.has(job.status) &&
                   (job.history_attention_required === true ||
-                    job.terminal_dismissed_at === null),
+                    (job.terminal_dismissed_at === null && job.in_history !== true)),
               )}
             </li>
           ))}
@@ -71,7 +71,7 @@ export function MultiTranscriptionCard({
           jobs[0],
           TERMINAL_STATUSES.has(jobs[0].status) &&
             (jobs[0].history_attention_required === true ||
-              jobs[0].terminal_dismissed_at === null),
+              (jobs[0].terminal_dismissed_at === null && jobs[0].in_history !== true)),
         )
       )}
     </article>

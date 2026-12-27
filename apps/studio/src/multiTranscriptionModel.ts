@@ -65,7 +65,7 @@ export function groupTranscriptionPresentations(
       presentation.jobs.some(
         (job) =>
           job.history_attention_required === true ||
-          job.terminal_dismissed_at === null,
+          (job.terminal_dismissed_at === null && job.in_history !== true),
       )
     ) {
       groups.pinnedTerminal.push(presentation);

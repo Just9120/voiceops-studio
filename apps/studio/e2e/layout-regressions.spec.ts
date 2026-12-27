@@ -112,7 +112,7 @@ async function fixtures(page: Page) {
     else if (path === '/stt/providers') value = {providers: [{provider: 'elevenlabs', display_name: 'ElevenLabs', byok_enabled: true, modes: [{mode: 'standard', model: 'scribe_v2', transport: 'batch', languages: ['ru','en','detect'], diarization: true, dictionaries: true, file_constraints: {max_bytes: 26214400, max_duration_seconds: 14400, audio_channels: [1,2]}, health: {available: true, consecutive_failures: 0, retry_after_seconds: null}}]}]};
     else if (path === '/stt/dictionaries') value = {dictionaries: []};
     else if (path.endsWith('/realtime/drafts/latest')) value = {draft: null};
-    else if (path.endsWith('/audio-preparations')) value = {jobs: [{id: 'synthetic-audio', project_id: project.id, title: 'Сохранённая копия', status: 'completed', progress: {stage: 'completed', percent: 100}, source_ids: [], output: {download_ready: false, export_ready: false, source_id: null, google_drive_url: 'https://drive.google.com/file/d/synthetic-audio/view'}}]};
+    else if (path.endsWith('/audio-preparations')) value = {result_cleanup_supported:true, jobs: [{id: 'synthetic-audio', project_id: project.id, title: 'Сохранённая копия', status: 'completed', progress: {stage: 'completed', percent: 100}, source_ids: [], output: {download_ready: false, export_ready: false, source_id: null, google_drive_url: 'https://drive.google.com/file/d/synthetic-audio/view'}}]};
     else if (path === '/sources/upload-policy') value = {local_upload_enabled: true, max_upload_bytes: 536870912, multipart_threshold_bytes: 16777216, multipart_part_size_bytes: 8388608, supported_mime_prefixes: ['audio/','video/'], supported_mime_types: ['application/ogg']};
     else if (path.includes('/google/drive/folders/') && path.endsWith('/children')) value = {folder_id: 'root', items: Array.from({length: 12}, (_, index) => ({id: `synthetic-folder-${index}`, name: `Папка ${index}`, mime_type: 'application/vnd.google-apps.folder', size_bytes: null, web_view_link: null, created_time: null, modified_time: '2026-10-11T12:00:00Z', is_folder: true})), next_page_token: null};
     await route.fulfill({json: value});
@@ -556,8 +556,11 @@ for (const viewport of [
     await (await chosen).setFiles({name:'draft.wav', mimeType:'audio/wav', buffer:Buffer.from('synthetic')});
     await expect(page.getByText('Где обработать файлы?', {exact:true})).toBeFocused();
     await page.getByRole('button', {name:/Обработать в Studio/}).click();
+    const autoDelete = page.getByRole('checkbox', {name:/Удалять после подтверждённого/});
+    await expect(autoDelete).toBeFocused();
+    await expect(autoDelete).toBeChecked();
+    await autoDelete.uncheck();
     const retention = page.getByRole('combobox', {name:'Хранить исходники аудио'});
-    await expect(retention).toBeFocused();
     await expect(retention.locator('option')).toHaveText(['3 дня','7 дней','30 дней']);
     await retention.selectOption('30');
     await page.keyboard.press('Escape');

@@ -1130,6 +1130,7 @@ describe("Studio PWA", () => {
           });
         if (url.endsWith("/api/sources/upload-policy"))
           return json({
+            result_cleanup_supported: true,
             local_upload_enabled: true,
             max_upload_bytes: 536870912,
             multipart_threshold_bytes: 16777216,
@@ -10614,7 +10615,7 @@ describe("Studio PWA", () => {
         init?.method === "POST",
     );
     expect(JSON.parse(String(firstInitiation?.[1]?.body))).toMatchObject({
-      reference_class: "transcription",
+      reference_class: "transcription", auto_delete_after_result: true,
     });
     expect(firstInput).toBeDisabled();
     expect(firstInput).toHaveAttribute("aria-busy", "true");

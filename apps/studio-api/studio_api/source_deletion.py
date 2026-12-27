@@ -7,7 +7,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from .audit import audit
@@ -133,7 +133,9 @@ def browser_cleanup_status(source: Source) -> str:
 
 
 def _lock_source(db: Session, source_id: str) -> Source | None:
-    return db.execute(select(Source).where(Source.id == source_id).with_for_update()).scalar_one_or_none()
+    return db.execute(
+        select(Source).where(Source.id == source_id).with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
 
 
 def _referencing_jobs(db: Session, source_id: str, *, lock: bool) -> list[TranscriptionJob]:
@@ -144,18 +146,25 @@ def _referencing_jobs(db: Session, source_id: str, *, lock: bool) -> list[Transc
         .order_by(TranscriptionJob.created_at.asc(), TranscriptionJob.id.asc())
     )
     if lock:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return list(db.execute(stmt).scalars().all())
 
 
 def _current_lease_predicate(model, now):
     return and_(model.lease_owner_id.is_not(None), model.lease_owner_id != "",
-                model.lease_expires_at > _aware(now).replace(tzinfo=None))
+                model.lease_expires_at > _aware(now))
 
 
-def _has_current_processing_lease(job, now):
+def _before_expiry(model, expires_at):
+    admitted = func.coalesce(model.source_access_started_at, model.claimed_at)
+    return or_(admitted.is_(None), admitted < expires_at)
+
+
+def _has_current_processing_lease(job, now, *, expires_at=None):
+    admitted = job.source_access_started_at or job.claimed_at
     return bool(job.status == JobStatus.processing and job.lease_owner_id
-                and job.lease_expires_at and _aware(job.lease_expires_at) > _aware(now))
+                and job.lease_expires_at and _aware(job.lease_expires_at) > _aware(now)
+                and (expires_at is None or admitted is None or _aware(admitted) < _aware(expires_at)))
 
 
 def _active_audio_reference_predicate(source_id, now):
@@ -177,10 +186,15 @@ def _active_audio_reference_predicate(source_id, now):
     ))
 
 
-def _active_audio_preparation_references(db: Session, source_id: str, *, lock: bool, now: datetime) -> list[AudioPreparationJob]:
-    stmt = select(AudioPreparationJob).where(_active_audio_reference_predicate(source_id, now)).order_by(AudioPreparationJob.created_at.asc(), AudioPreparationJob.id.asc())
+def _active_audio_preparation_references(
+    db: Session, source_id: str, *, lock: bool, now: datetime, expires_at: datetime | None = None,
+) -> list[AudioPreparationJob]:
+    stmt = select(AudioPreparationJob).where(_active_audio_reference_predicate(source_id, now))
+    if expires_at is not None:
+        stmt = stmt.where(_before_expiry(AudioPreparationJob, _aware(expires_at)))
+    stmt = stmt.order_by(AudioPreparationJob.created_at.asc(), AudioPreparationJob.id.asc())
     if lock:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return list(db.execute(stmt).scalars().all())
 
 
@@ -195,6 +209,7 @@ def _no_processing_reference_predicate(now):
             TranscriptionJobSource.status != JobSourceStatus.skipped,
             TranscriptionJob.status == JobStatus.processing,
             _current_lease_predicate(TranscriptionJob, now),
+            or_(Source.expires_at.is_(None), _before_expiry(TranscriptionJob, Source.expires_at)),
         )
     )
 
@@ -204,7 +219,10 @@ def _project_owner_id(db: Session, project_id: str) -> str | None:
 
 
 def _no_active_audio_reference_predicate(now):
-    return ~exists(select(AudioPreparationJob.id).where(_active_audio_reference_predicate(Source.id, now)))
+    return ~exists(select(AudioPreparationJob.id).where(
+        _active_audio_reference_predicate(Source.id, now),
+        or_(Source.expires_at.is_(None), _before_expiry(AudioPreparationJob, Source.expires_at)),
+    ))
 
 
 def source_browser_visibility_predicate(now):
@@ -284,7 +302,7 @@ def bulk_source_deletion_preview(
     if selection is not None:
         stmt = stmt.where(Source.id.in_(selection))
     if lock_sources:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     sources = list(db.execute(stmt).scalars().all())
     eligible_ids: list[str] = []
     blocked_reasons: dict[str, int] = {}
@@ -392,6 +410,7 @@ def request_source_deletion(db: Session, *, owner_user_id: str, source_id: str, 
 
 
 def mark_one_expired_source_for_cleanup(db: Session, *, now: datetime) -> bool:
+    now = _aware(now)
     src = db.execute(
         select(Source)
         .where(
@@ -405,12 +424,15 @@ def mark_one_expired_source_for_cleanup(db: Session, *, now: datetime) -> bool:
         )
         .order_by(Source.expires_at.asc(), Source.id.asc())
         .limit(1)
-        .with_for_update(skip_locked=True)
+        .with_for_update(skip_locked=True).execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if src is None:
         return False
     # Defence in depth for races between candidate selection and source mutation.
-    if any(_has_current_processing_lease(job, now) for job in _referencing_jobs(db, src.id, lock=True)):
+    if any(_has_current_processing_lease(job, now, expires_at=src.expires_at)
+           for job in _referencing_jobs(db, src.id, lock=True)):
+        return False
+    if _active_audio_preparation_references(db, src.id, lock=True, now=now, expires_at=src.expires_at):
         return False
     src.upload_status = SourceUploadStatus.expired
     src.delete_reason = "retention_expired"
@@ -426,13 +448,9 @@ def mark_one_expired_source_for_cleanup(db: Session, *, now: datetime) -> bool:
     return True
 
 
-def mark_one_fully_exported_source_for_cleanup(db: Session, *, now: datetime) -> bool:
-    """Retire enrolled device copies only when every requested document exists.
-
-    Source row locking fences new job admission. Historical sources and audio
-    preparation references are never enrolled implicitly.
-    """
+def _result_cleanup_requirements(now: datetime):
     from .transcript_catalog import TRANSCRIPT_OUTPUT_KINDS
+
     document = exists(select(TranscriptionJobOutput.id).where(
         TranscriptionJobOutput.job_source_id == TranscriptionJobSource.id,
         TranscriptionJobOutput.job_id == TranscriptionJobSource.job_id,
@@ -440,42 +458,163 @@ def mark_one_fully_exported_source_for_cleanup(db: Session, *, now: datetime) ->
         TranscriptionJobOutput.document_character_count > 0,
         TranscriptionJobOutput.document_id != "",
     ))
-    relations = select(TranscriptionJobSource.id).join(TranscriptionJob, TranscriptionJob.id == TranscriptionJobSource.job_id).where(
+    transcription = select(TranscriptionJobSource.id).join(
+        TranscriptionJob, TranscriptionJob.id == TranscriptionJobSource.job_id,
+    ).where(
         TranscriptionJobSource.source_id == Source.id,
         TranscriptionJobSource.status != JobSourceStatus.skipped,
+    ).correlate(Source)
+    audio = select(AudioPreparationJob.id).where(exists(
+        select(AudioPreparationJobInput.source_id)
+        .where(AudioPreparationJobInput.job_id == AudioPreparationJob.id, AudioPreparationJobInput.source_id == Source.id)
+        .correlate(AudioPreparationJob, Source)
+    )).correlate(Source)
+    transcript_saved = and_(
+        TranscriptionJob.status == JobStatus.completed,
+        TranscriptionJob.project_id == Source.project_id,
+        document,
     )
-    unmet = relations.where(or_(TranscriptionJob.status != JobStatus.completed, TranscriptionJob.project_id != Source.project_id, ~document))
-    src = db.execute(select(Source).where(
+    audio_saved = and_(
+        AudioPreparationJob.status == AudioPreparationStatus.completed,
+        AudioPreparationJob.project_id == Source.project_id,
+        or_(
+            AudioPreparationJob.device_saved_at.is_not(None),
+            and_(AudioPreparationJob.drive_saved_at.is_not(None), AudioPreparationJob.output_drive_file_id.is_not(None)),
+        ),
+        AudioPreparationJob.download_slot.is_(None),
+        AudioPreparationJob.current_stage.not_in((
+            "google_drive_export_queued", "google_drive_upload", "google_drive_export_failed",
+        )),
+    )
+    positive_result = or_(
+        exists(transcription.where(transcript_saved)),
+        and_(Source.result_cleanup_policy == "after_result", exists(audio.where(audio_saved))),
+    )
+    all_saved = and_(
+        ~exists(transcription.where(~transcript_saved)),
+        ~exists(audio.where(~audio_saved)),
+        _no_processing_reference_predicate(now), _no_active_audio_reference_predicate(now),
+    )
+    return positive_result, all_saved, exists(audio)
+
+
+def server_copy_payloads(db: Session, sources: list[Source], *, now: datetime) -> dict[str, dict]:
+    now = _aware(now)
+    local_sources = {source.id: source for source in sources if source.source_type == SourceType.local_upload}
+    if not local_sources:
+        return {}
+    has_result, all_saved, _ = _result_cleanup_requirements(now)
+    authorities = {
+        row.id: row for row in db.execute(select(
+            Source.id, has_result.label("has_result"), all_saved.label("all_saved"),
+        ).where(Source.id.in_(local_sources), Source.deleted_at.is_(None), or_(
+            Source.result_cleanup_policy == "after_result", Source.delete_after_transcripts.is_(True),
+        )))
+    }
+    deferrals = source_retention_deferrals(db, list(local_sources), now=now)
+    payloads = {}
+    for source_id, src in local_sources.items():
+        cleanup = src.storage_cleanup_status
+        reason = deferrals.get(source_id)
+        retry_available = False
+        if cleanup == SourceStorageCleanupStatus.completed and src.storage_cleanup_completed_at:
+            status, reason = "removed", None
+        elif reason is not None:
+            status = "deferred"
+        elif cleanup == SourceStorageCleanupStatus.failed:
+            status = "failed"
+            reason = src.storage_cleanup_error_code if src.storage_cleanup_error_code in STORAGE_CLEANUP_ERROR_CODES else "storage_delete_failed"
+            retry_available = bool(src.s3_bucket and src.s3_object_key and (
+                src.storage_cleanup_lease_expires_at is None or _aware(src.storage_cleanup_lease_expires_at) <= now
+            ))
+        elif cleanup == SourceStorageCleanupStatus.pending:
+            status = "pending"
+        elif not (src.s3_bucket and src.s3_object_key) or src.upload_status != SourceUploadStatus.uploaded:
+            status = "unavailable"
+        elif is_source_expired(src, now):
+            status, reason = "pending", "retention_expired"
+        elif (authority := authorities.get(source_id)) is not None:
+            if not authority.has_result:
+                status, reason = "stored", "awaiting_result"
+            elif not authority.all_saved:
+                status, reason = "deferred", "another_operation_uses_source"
+            else:
+                status = "pending"
+        else:
+            status = "stored"
+        payloads[source_id] = {
+            "policy": src.result_cleanup_policy or "legacy",
+            "status": status,
+            "expires_at": _aware(src.expires_at).isoformat() if src.expires_at else None,
+            "removed_at": _aware(src.storage_cleanup_completed_at).isoformat() if status == "removed" else None,
+            "reason": reason,
+            "retry_available": retry_available,
+        }
+    return payloads
+
+
+def retry_server_copy_cleanup(
+    db: Session, *, owner_user_id: str, project_id: str, source_id: str, now: datetime,
+) -> dict | None:
+    now = _aware(now)
+    src = db.scalar(select(Source).join(Project, Project.id == Source.project_id).where(
+        Source.id == source_id, Source.project_id == project_id, Source.source_type == SourceType.local_upload,
+        Project.owner_user_id == owner_user_id, Project.archived_at.is_(None),
+    ).with_for_update(of=Source).execution_options(populate_existing=True))
+    if src is None:
+        return None
+    payload = server_copy_payloads(db, [src], now=now)[src.id]
+    if payload["retry_available"]:
+        src.storage_cleanup_not_before_at = max(now, _aware(src.storage_cleanup_not_before_at)) if src.storage_cleanup_not_before_at else now
+        src.storage_cleanup_status = SourceStorageCleanupStatus.pending
+        src.updated_at = now
+        audit(db, "source.storage_cleanup_retry_requested", actor_user_id=owner_user_id, subject_user_id=owner_user_id,
+              cleanup_outcome="pending", cleanup_attempt=src.storage_cleanup_attempt_count)
+        db.flush()
+        return server_copy_payloads(db, [src], now=now)[src.id]
+    return payload
+
+
+def mark_one_fully_exported_source_for_cleanup(db: Session, *, now: datetime) -> bool:
+    """Retire an enrolled device copy only after all dependent results are saved."""
+    now = _aware(now)
+    positive_result, all_saved, has_audio = _result_cleanup_requirements(now)
+    eligible = (
         Source.source_type == SourceType.local_upload,
-        Source.reference_class == "transcription",
-        Source.delete_after_transcripts.is_(True),
-        Source.upload_status == SourceUploadStatus.uploaded,
-        Source.deleted_at.is_(None),
-        exists(relations), ~exists(unmet),
-        _no_active_audio_reference_predicate(now),
-    ).order_by(Source.created_at, Source.id).limit(1).with_for_update(skip_locked=True)).scalar_one_or_none()
+        or_(
+            Source.result_cleanup_policy == "after_result",
+            and_(Source.result_cleanup_policy.is_(None), Source.reference_class == "transcription",
+                 Source.delete_after_transcripts.is_(True)),
+        ),
+        Source.upload_status == SourceUploadStatus.uploaded, Source.deleted_at.is_(None),
+        or_(Source.expires_at.is_(None), Source.expires_at > now),
+        positive_result, all_saved,
+    )
+    src = db.scalar(select(Source).where(*eligible).order_by(
+        Source.created_at, Source.id,
+    ).limit(1).with_for_update(skip_locked=True).execution_options(populate_existing=True))
     if src is None:
         return False
-    # Both query and readback are conservative: failed/cancelled/queued jobs and
-    # active audio leases preserve the source, even if another output exists.
-    if _active_audio_preparation_references(db, src.id, lock=False, now=now):
-        return False
-    if db.execute(unmet.where(TranscriptionJobSource.source_id == src.id).correlate(None).limit(1)).first() is not None:
+    # Source admission locks the same row. Read the complete dependency set
+    # again after the lock, including additions committed during selection.
+    uses_audio = db.execute(select(has_audio).select_from(Source).where(Source.id == src.id, *eligible)).first()
+    if uses_audio is None:
         return False
     src.deleted_at = now
-    src.delete_reason = "all_transcripts_exported"
+    src.delete_reason = "all_results_saved" if uses_audio[0] else "all_transcripts_exported"
     src.upload_status = SourceUploadStatus.deleted
     src.storage_cleanup_status = SourceStorageCleanupStatus.pending
     src.storage_cleanup_requested_at = now
     src.storage_cleanup_not_before_at = now
     src.storage_cleanup_error_code = None
     src.updated_at = now
-    audit(db, "source.all_transcripts_exported", project_id=src.project_id, deletion_reason="all_transcripts_exported")
+    audit(db, f"source.{src.delete_reason}", project_id=src.project_id, deletion_reason=src.delete_reason)
     db.flush()
     return True
 
 
 def claim_next_source_cleanup(db: Session, *, owner_id: str, now: datetime) -> SourceCleanupClaim | None:
+    now = _aware(now)
     owner = (owner_id or "")[:128] or f"source-cleanup-{uuid4().hex}"
     stale = or_(Source.storage_cleanup_owner_id.is_(None), Source.storage_cleanup_lease_expires_at.is_(None), Source.storage_cleanup_lease_expires_at <= now)
     src = db.execute(
@@ -495,12 +634,15 @@ def claim_next_source_cleanup(db: Session, *, owner_id: str, now: datetime) -> S
         )
         .order_by(Source.storage_cleanup_not_before_at.asc(), Source.created_at.asc(), Source.id.asc())
         .limit(1)
-        .with_for_update(skip_locked=True)
+        .with_for_update(skip_locked=True).execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if src is None:
         return None
     # Defence in depth for races between candidate selection and source mutation.
-    if any(_has_current_processing_lease(job, now) for job in _referencing_jobs(db, src.id, lock=True)):
+    if any(_has_current_processing_lease(job, now, expires_at=src.expires_at)
+           for job in _referencing_jobs(db, src.id, lock=True)):
+        return None
+    if _active_audio_preparation_references(db, src.id, lock=True, now=now, expires_at=src.expires_at):
         return None
     src.storage_cleanup_generation = int(src.storage_cleanup_generation or 0) + 1
     src.storage_cleanup_owner_id = owner
@@ -527,6 +669,7 @@ def claim_next_source_cleanup(db: Session, *, owner_id: str, now: datetime) -> S
 
 
 def finalize_source_cleanup(db: Session, *, claim: SourceCleanupClaim, now: datetime, success: bool, error_code: str | None = None) -> bool:
+    now = _aware(now)
     src = _lock_source(db, claim.source_id)
     if (
         src is None

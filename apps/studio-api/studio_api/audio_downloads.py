@@ -67,7 +67,7 @@ def remove_download_directory(root: Path, request_id: str):
 def expire_audio_downloads(db, *, root: Path, now: datetime) -> int:
     jobs = list(db.execute(select(AudioPreparationJob).where(
         AudioPreparationJob.download_request_id.is_not(None),
-        AudioPreparationJob.download_expires_at <= _naive(now),
+        AudioPreparationJob.download_expires_at <= _naive(now).replace(tzinfo=timezone.utc),
     ).order_by(AudioPreparationJob.download_expires_at).limit(10)
         .with_for_update(skip_locked=True)).scalars())
     for job in jobs:
@@ -103,7 +103,7 @@ def mark_worker_download_ready(db, *, job, result, root: Path, now: datetime, ow
     if not job.download_preview:
         job.output_size_bytes = result.size_bytes
     job.current_stage = "audio_download_ready"
-    job.download_expires_at = _naive(now + timedelta(seconds=READY_TTL_SECONDS))
+    job.download_expires_at = _naive(now).replace(tzinfo=timezone.utc) + timedelta(seconds=READY_TTL_SECONDS)
     job.progress_percent = 100
     job.lease_owner_id = None
     job.lease_expires_at = None
@@ -212,7 +212,7 @@ class AudioDownloadManager:
             if job.current_stage == "audio_download_ready":
                 path = download_directory(self.cache_root, job.download_request_id) / "output"
                 if path.is_symlink() or not path.is_file() or path.stat().st_size != job.download_size_bytes:
-                    job.download_expires_at = _naive(self.clock())
+                    job.download_expires_at = _naive(self.clock()).replace(tzinfo=timezone.utc)
                     db.flush()
                     expire_audio_downloads(db, root=self.cache_root, now=self.clock())
                     db.commit()
@@ -248,7 +248,7 @@ class AudioDownloadManager:
         job.download_slot = 1
         job.download_preview = preview
         job.download_size_bytes = None
-        job.download_expires_at = _naive(self.clock() + DOWNLOAD_WORK_TTL)
+        job.download_expires_at = _naive(self.clock()).replace(tzinfo=timezone.utc) + DOWNLOAD_WORK_TTL
         job.download_error_code = None
         job.current_stage = "audio_download_queued"
         job.progress_percent = 0
@@ -306,7 +306,7 @@ class AudioDownloadManager:
             result = DownloadTransfer(owner, job.id, job.download_request_id, path,
                 "Фрагмент.wav" if job.download_preview else job.output_filename, "audio/wav" if job.download_preview else job.output_mime_type, job.download_size_bytes)
             job.current_stage = "audio_download_transferring"
-            job.download_expires_at = _naive(self.clock() + timedelta(seconds=READY_TTL_SECONDS))
+            job.download_expires_at = _naive(self.clock()).replace(tzinfo=timezone.utc) + timedelta(seconds=READY_TTL_SECONDS)
             db.commit()
             return result
 
@@ -325,7 +325,30 @@ class AudioDownloadManager:
             return DownloadTransfer(owner, job.id, job.download_request_id, path,
                 "Фрагмент.wav" if job.download_preview else job.output_filename, "audio/wav" if job.download_preview else job.output_mime_type, job.download_size_bytes)
 
-    def discard(self, entry: DownloadTransfer):
+    def confirm_saved(self, db, *, owner: str, job_id: str, receipt_id: str):
+        job = db.scalar(select(AudioPreparationJob).where(
+            AudioPreparationJob.id == job_id, AudioPreparationJob.owner_user_id == owner,
+        ).with_for_update().execution_options(populate_existing=True))
+        if job is None:
+            raise AudioPreparationServiceError(AudioPreparationServiceReason.not_found)
+        project = db.get(Project, job.project_id)
+        if project is None or project.owner_user_id != owner or project.archived_at is not None:
+            raise AudioPreparationServiceError(AudioPreparationServiceReason.not_found)
+        now = _naive(self.clock()).replace(tzinfo=timezone.utc)
+        if job.status != AudioPreparationStatus.completed or job.download_receipt_id != receipt_id:
+            raise AudioDownloadError("download_receipt_unavailable")
+        if job.download_receipt_expires_at is None:
+            if job.device_saved_at is None:
+                raise AudioDownloadError("download_receipt_unavailable")
+            return {"confirmed": True}
+        if _naive(job.download_receipt_expires_at) <= _naive(now):
+            raise AudioDownloadError("download_receipt_unavailable")
+        job.device_saved_at = now
+        job.download_receipt_expires_at = None
+        db.commit()
+        return {"confirmed": True}
+
+    def discard(self, entry: DownloadTransfer, *, save_receipt: bool = False):
         with self.session_factory() as db:
             job = db.execute(select(AudioPreparationJob).where(AudioPreparationJob.id == entry.job_id,
                 AudioPreparationJob.owner_user_id == entry.owner,
@@ -333,6 +356,11 @@ class AudioDownloadManager:
             if not job:
                 return
             remove_download_directory(self.cache_root, entry.request_id)
+            if save_receipt and job.download_slot == 1 and job.current_stage == "audio_download_transferring" and not job.download_preview:
+                job.download_receipt_id = entry.request_id
+                job.download_receipt_expires_at = (
+                    _naive(self.clock()).replace(tzinfo=timezone.utc) + timedelta(seconds=READY_TTL_SECONDS)
+                )
             job.current_stage = job.download_previous_stage or "completed"
             job.progress_percent = 100
             job.download_slot = None
@@ -342,27 +370,44 @@ class AudioDownloadManager:
 
 
 class _TransientResponse(StreamingResponse):
-    def __init__(self, content, *, cleanup, **kwargs):
+    def __init__(self, content, *, cleanup, expected_bytes, **kwargs):
         super().__init__(content, **kwargs)
         self.cleanup = cleanup
+        self.expected_bytes = expected_bytes
 
     async def __call__(self, scope, receive, send):
+        sent = 0
+        complete = False
+
+        async def count_bytes(message):
+            nonlocal sent, complete
+            await send(message)
+            if message["type"] == "http.response.body":
+                sent += len(message.get("body", b""))
+                if not message.get("more_body", False):
+                    complete = sent == self.expected_bytes
+
+        finished = False
         try:
             with anyio.fail_after(READY_TTL_SECONDS):
-                await super().__call__(scope, receive, send)
+                await super().__call__(scope, receive, count_bytes)
+                finished = complete
         finally:
             with anyio.CancelScope(shield=True):
-                await anyio.to_thread.run_sync(self.cleanup)
+                await anyio.to_thread.run_sync(self.cleanup, finished)
 
 
-def stream_audio_download(manager: AudioDownloadManager, *, owner: str, job_id: str):
+def stream_audio_download(manager: AudioDownloadManager, *, owner: str, job_id: str, managed: bool = False):
     result = manager.take(owner=owner, job_id=job_id)
     async def content():
         async with await anyio.open_file(result.path, "rb") as stream:
             while chunk := await stream.read(1024 * 1024):
                 yield chunk
-    return _TransientResponse(content(), cleanup=lambda: manager.discard(result), media_type=result.mime_type, headers={
+    return _TransientResponse(
+        content(), cleanup=lambda complete: manager.discard(result, save_receipt=managed and complete),
+        expected_bytes=result.size_bytes, media_type=result.mime_type, headers={
         "Content-Disposition": "attachment; filename*=UTF-8''" + quote(result.filename, safe=""),
         "Content-Length": str(result.size_bytes), "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff", "X-Accel-Buffering": "no",
+        **({"X-Studio-Download-Receipt": result.request_id} if managed else {}),
     })
