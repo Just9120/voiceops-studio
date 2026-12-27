@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, BinaryIO, Callable, Mapping, Sequence
@@ -314,26 +315,20 @@ def merge_elevenlabs_transcript_results(
                 ElevenLabsTranscriptionReason.malformed_provider_response,
                 assembly_code="transcript_part_words_missing",
             )
-        drop_count = 0
-        if index:
-            try:
-                # Ownership ends at the actual overlap boundary. Identical
-                # words after that boundary are separate speech.
-                drop_count = _owned_overlap_prefix_count(current_words, overlap_seconds)
-            except ElevenLabsTranscriptionError as exc:
-                raise ElevenLabsTranscriptionError(
-                    exc.reason, assembly_code="transcript_overlap_timestamps_missing",
-                ) from exc
-        for word in current_words[drop_count:]:
-            merged_words.append(
-                _WordData(
-                    text=word.text,
-                    start=_shift_timestamp(word.start, timeline_offset),
-                    end=_shift_timestamp(word.end, timeline_offset),
-                    type=word.type,
-                    speaker_id=word.speaker_id,
-                )
+        shifted_words = [
+            _WordData(
+                text=word.text,
+                start=_shift_timestamp(word.start, timeline_offset),
+                end=_shift_timestamp(word.end, timeline_offset),
+                type=word.type,
+                speaker_id=word.speaker_id,
             )
+            for word in current_words
+        ]
+        if index and overlap_seconds > 0:
+            _merge_overlap(merged_words, shifted_words, timeline_offset, timeline_offset + overlap_seconds)
+        else:
+            merged_words.extend(shifted_words)
         language_codes.append(result.detected_language_code)
         probabilities.append(result.language_probability)
 
@@ -411,29 +406,87 @@ def _optional_timestamp(value: Any) -> float | None:
     return float(value)
 
 
-def _owned_overlap_prefix_count(
-    words: Sequence[_WordData],
-    overlap_seconds: float,
-) -> int:
-    if overlap_seconds <= 0:
-        return 0
-    drop_count = 0
-    saw_timestamp = False
-    for index, word in enumerate(words):
-        if word.start is None:
-            if drop_count == index:
-                drop_count = index + 1
-            continue
-        saw_timestamp = True
-        if word.start < overlap_seconds:
-            drop_count = index + 1
-            continue
-        break
-    if not saw_timestamp:
+def _merge_overlap(
+    previous: list[_WordData], current: list[_WordData], start: float, end: float,
+) -> None:
+    if not any(word.start is not None for word in current):
         raise ElevenLabsTranscriptionError(
             ElevenLabsTranscriptionReason.malformed_provider_response,
+            assembly_code="transcript_overlap_timestamps_missing",
         )
-    return drop_count
+
+    tail_start = len(previous)
+    while tail_start:
+        word = previous[tail_start - 1]
+        latest = word.end if word.end is not None else word.start
+        if latest is not None and latest <= start:
+            break
+        tail_start -= 1
+    overlap_end = next(
+        (index for index, word in enumerate(current) if word.start is not None and word.start >= end),
+        len(current),
+    )
+    if tail_start == len(previous) or overlap_end == 0:
+        previous.extend(current)
+        return
+    tail = previous[tail_start:]
+    prefix = current[:overlap_end]
+
+    # Compare only timed tokens with the same text and type. Untimed words
+    # cannot justify a deletion, even when surrounded by matching words.
+    candidates_by_token: dict[tuple[str | None, str], list[tuple[int, float, float]]] = defaultdict(list)
+    for index, word in enumerate(tail):
+        if word.start is not None and word.end is not None and word.start < end and word.end > start:
+            candidates_by_token[_overlap_token(word)].append((index, word.start, word.end))
+
+    matches: dict[int, list[int]] = defaultdict(list)
+    for index, word in enumerate(prefix):
+        if word.start is None or word.end is None:
+            continue
+        for other, earlier_start, earlier_end in candidates_by_token.get(_overlap_token(word), ()):
+            shared = min(end, earlier_end, word.end) - max(start, earlier_start, word.start)
+            shorter = min(earlier_end - earlier_start, word.end - word.start)
+            # A small timing overlap can be a repeated word with rounded
+            # endpoints. Leave it intact unless at least half of one interval matches.
+            if shared > 0 and shared >= shorter / 2:
+                matches[index].append(other)
+    match_counts = Counter(candidate for candidates in matches.values() for candidate in candidates)
+    redundant = {
+        index for index, candidates in matches.items()
+        if len(candidates) == 1 and match_counts[candidates[0]] == 1
+    }
+
+    def timed_tokens(words: list[_WordData]):
+        timestamp = start
+        for word in words:
+            if word.start is not None:
+                timestamp = max(timestamp, word.start)
+            yield timestamp, word
+
+    # Preserve each untimed token's position relative to its original
+    # neighbours even when a preceding duplicate is removed.
+    ordered = sorted(
+        (
+            *timed_tokens(tail),
+            *(timed_word for index, timed_word in enumerate(timed_tokens(prefix)) if index not in redundant),
+        ),
+        key=lambda timed_word: timed_word[0],
+    )
+    del previous[tail_start:]
+    stitched = [word for _, word in ordered]
+    stitched.extend(current[overlap_end:overlap_end + 1])
+    for index, word in enumerate(stitched):
+        if word.type == "spacing" and word.text == " ":
+            left = previous[-1].text if previous else ""
+            right = stitched[index + 1].text if index + 1 < len(stitched) else ""
+            if left[-1:].isspace() or right[:1].isspace():
+                continue
+        previous.append(word)
+    previous.extend(current[overlap_end + 1:])
+
+
+def _overlap_token(word: _WordData) -> tuple[str | None, str]:
+    return word.type, word.text.strip().casefold() or word.text
 
 
 def _shift_timestamp(value: float | None, offset: float) -> float | None:

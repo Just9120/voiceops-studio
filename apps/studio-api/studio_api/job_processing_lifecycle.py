@@ -13,7 +13,7 @@ from .job_lifecycle import safe_failure_metadata_value
 from .models import JobStatus, TranscriptionJob, TranscriptionJobOutput, TranscriptionJobSource, JobSourceStatus
 from sqlalchemy import func
 from .provider_part_checkpoints import delete_provider_part_checkpoints
-from .job_cached_transcript import retire_cached_yandex_result
+from .job_cached_transcript import fully_cached_relation, retire_cached_yandex_result
 from .provider_usage_accounting import finalize_job_provider_accounting
 
 
@@ -71,13 +71,39 @@ def begin_job_processing(db: Session, *, job_id: str, lease_owner_id: str, lease
     return _result(job)
 
 
-def request_job_cancellation(db: Session, *, job_id: str, now: datetime, retire_part_checkpoints: bool = True) -> tuple[JobProcessingResult, bool, str | None]:
+def failed_recovery_can_be_cancelled(db: Session, job: TranscriptionJob, now: datetime) -> bool:
+    if job.status != JobStatus.failed or is_lease_active(job, now):
+        return False
+    missing_output = ~select(TranscriptionJobOutput.id).where(
+        TranscriptionJobOutput.job_source_id == TranscriptionJobSource.id,
+    ).exists()
+    relation_ids = db.scalars(select(TranscriptionJobSource.id).where(
+        TranscriptionJobSource.job_id == job.id,
+        TranscriptionJobSource.status != JobSourceStatus.skipped,
+        missing_output,
+    ))
+    return any(fully_cached_relation(db, job, relation_id, now) for relation_id in relation_ids)
+
+
+def request_job_cancellation(
+    db: Session, *, job_id: str, now: datetime, retire_part_checkpoints: bool = True,
+    recovery_attempt_count: int | None = None,
+) -> tuple[JobProcessingResult, bool, str | None]:
     job = _locked_job(db, job_id)
     if job is None:
         raise JobProcessingError(JobProcessingFailureReason.job_not_found)
     changed = False
     event_type: str | None = None
-    if job.status == JobStatus.queued:
+    abandon_recovery = recovery_attempt_count is not None and (
+        job.attempt_count == recovery_attempt_count and failed_recovery_can_be_cancelled(db, job, now)
+    )
+    if recovery_attempt_count is not None and not abandon_recovery:
+        return _result(job), False, None
+    if job.status == JobStatus.queued or abandon_recovery:
+        if abandon_recovery:
+            from .job_notifications import suppress_obsolete_job_notification_intents
+
+            suppress_obsolete_job_notification_intents(db, job_id=job.id, now=now)
         job.status = JobStatus.cancelled
         job.cancelled_at = now
         job.finished_at = now
@@ -201,7 +227,12 @@ def recover_expired_processing_job(db: Session, *, job_id: str, now: datetime) -
 
 
 def _locked_job(db: Session, job_id: str) -> TranscriptionJob | None:
-    return db.execute(select(TranscriptionJob).where(TranscriptionJob.id == job_id).with_for_update()).scalar_one_or_none()
+    return db.execute(
+        select(TranscriptionJob)
+        .where(TranscriptionJob.id == job_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
 
 
 def _processing_job(db: Session, job_id: str) -> TranscriptionJob:

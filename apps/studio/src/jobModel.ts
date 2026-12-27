@@ -120,6 +120,7 @@ export type TranscriptionJob = {
   updated_at: string;
   cancelled_at: string | null;
   cancel_requested_at: string | null;
+  recovery_cancel_available?: boolean;
   attempt_count: number;
   started_at: string | null;
   finished_at: string | null;
@@ -138,6 +139,11 @@ export type JobState = {
   nextCursor: string | null;
   historyPage?: "pending" | "appended" | "refreshed" | "retry" | "refresh";
 };
+
+export function cancellableRecovery(summary: TranscriptionJob | undefined, detail: TranscriptionJob | null | undefined) {
+  return summary?.status === "failed" && detail?.status === "failed" &&
+    summary.attempt_count === detail.attempt_count && detail.recovery_cancel_available === true;
+}
 
 export function jobTitle(job: Pick<TranscriptionJob, "title" | "created_at"> & Partial<Pick<TranscriptionJob, "source_names" | "source_count">>) {
   if (job.title?.trim()) return job.title.trim();

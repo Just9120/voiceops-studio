@@ -55,6 +55,22 @@ describe("Live exports without provider access", () => {
     expect(strFromU8(exportLiveTranscript(input, "vtt").bytes)).toMatch(/^WEBVTT\n\n1\n00:00:01\.250/);
   });
 
+  it.each([["srt", ","], ["vtt", "."]] as const)(
+    "exports adjacent cues across a second boundary and rejects a zero-length %s cue after rounding",
+    (format, separator) => {
+      const first = { id: "a", start_seconds: 0.999, end_seconds: 0.9998 };
+      const second = { id: "b", start_seconds: 0.9998, end_seconds: 1.0006 };
+      const adjacent = { segments: ["Первый", "Второй"], partial: "", metadata: [first, second] };
+      const exported = strFromU8(exportLiveTranscript(adjacent, format).bytes);
+      expect(exported).toContain(`00:00:00${separator}999 --> 00:00:01${separator}000`);
+      expect(exported).toContain(`00:00:01${separator}000 --> 00:00:01${separator}001`);
+      const tooShort = { ...adjacent, metadata: [first, { ...second, start_seconds: 1.0001, end_seconds: 1.0004 }] };
+      expect(timedExportUnavailable(tooShort)).toContain("округлении до миллисекунд");
+      expect(() => exportLiveTranscript(tooShort, format)).toThrow("округлении до миллисекунд");
+      expect(strFromU8(exportLiveTranscript(tooShort, "txt").bytes)).toBe("Первый\nВторой");
+    },
+  );
+
   it("preserves untimed, partial and gap text while rejecting misleading timed exports", () => {
     const restored = { segments: ["Сохранённый текст", "[Разрыв аудио]"], partial: "не готово" };
     expect(strFromU8(exportLiveTranscript(restored, "txt").bytes)).toContain("[Неподтверждённый фрагмент]\nне готово");

@@ -81,13 +81,12 @@ def reference_storage_bucket(settings, reference_class: str) -> str | None:
 
 
 def reference_storage_isolation_configured(settings) -> bool:
-    configured = getattr(settings, "reference_storage_isolation_configured", None)
-    if callable(configured):
-        return bool(configured())
     transcription = reference_storage_settings(
         settings, TRANSCRIPTION_REFERENCE_CLASS
     )
     audio = reference_storage_settings(settings, AUDIO_PROCESSING_REFERENCE_CLASS)
+    transcription_lifecycle = (transcription.source_s3_lifecycle_rule_id or "").strip()
+    audio_lifecycle = (audio.source_s3_lifecycle_rule_id or "").strip()
     return bool(
         transcription.source_storage_configured()
         and audio.source_storage_configured()
@@ -96,10 +95,9 @@ def reference_storage_isolation_configured(settings) -> bool:
         != audio.source_s3_access_key_id_file
         and transcription.source_s3_secret_access_key_file
         != audio.source_s3_secret_access_key_file
-        and (transcription.source_s3_lifecycle_rule_id or "").strip()
-        and (audio.source_s3_lifecycle_rule_id or "").strip()
-        and transcription.source_s3_lifecycle_rule_id
-        != audio.source_s3_lifecycle_rule_id
+        and transcription_lifecycle
+        and audio_lifecycle
+        and transcription_lifecycle != audio_lifecycle
     )
 
 

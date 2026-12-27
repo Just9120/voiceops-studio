@@ -276,36 +276,19 @@ class Settings(BaseSettings):
         return Path(self.postgres_password_file).read_text(encoding="utf-8").strip()
 
     def source_storage_configured(self) -> bool:
-        return bool(
-            self.source_s3_endpoint_url
-            and self.source_s3_bucket
-            and self.source_s3_access_key_id_file
-            and self.source_s3_secret_access_key_file
-        )
+        from .source_storage import TRANSCRIPTION_REFERENCE_CLASS, reference_storage_settings
+
+        return reference_storage_settings(self, TRANSCRIPTION_REFERENCE_CLASS).source_storage_configured()
 
     def audio_reference_storage_configured(self) -> bool:
-        return bool(
-            self.audio_reference_s3_endpoint_url
-            and self.audio_reference_s3_bucket
-            and self.audio_reference_s3_access_key_id_file
-            and self.audio_reference_s3_secret_access_key_file
-        )
+        from .source_storage import AUDIO_PROCESSING_REFERENCE_CLASS, reference_storage_settings
+
+        return reference_storage_settings(self, AUDIO_PROCESSING_REFERENCE_CLASS).source_storage_configured()
 
     def reference_storage_isolation_configured(self) -> bool:
-        transcription_lifecycle = (self.source_s3_lifecycle_rule_id or "").strip()
-        audio_lifecycle = (self.audio_reference_s3_lifecycle_rule_id or "").strip()
-        return bool(
-            self.source_storage_configured()
-            and self.audio_reference_storage_configured()
-            and self.source_s3_bucket != self.audio_reference_s3_bucket
-            and self.source_s3_access_key_id_file
-            != self.audio_reference_s3_access_key_id_file
-            and self.source_s3_secret_access_key_file
-            != self.audio_reference_s3_secret_access_key_file
-            and transcription_lifecycle
-            and audio_lifecycle
-            and transcription_lifecycle != audio_lifecycle
-        )
+        from .source_storage import reference_storage_isolation_configured
+
+        return reference_storage_isolation_configured(self)
 
     def google_picker_configured(self) -> bool:
         return bool((self.google_picker_api_key or "").strip() and (self.google_picker_app_id or "").strip())

@@ -104,7 +104,7 @@ def orchestrate_processing_job(
     heartbeat_session_factory: Callable | None = None,
     heartbeat_controller_factory: Callable = LeaseHeartbeat,
 ) -> JobProcessingOrchestrationResult:
-    clock = clock or (lambda: utcnow().replace(tzinfo=None))
+    clock = clock or utcnow
     processed = 0
     _enter_processing(db, job_id, lease_owner_id, lease_generation, clock)
 

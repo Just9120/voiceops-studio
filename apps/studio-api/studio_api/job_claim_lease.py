@@ -61,6 +61,7 @@ def acquire_next_ready_job_lease(
     lease_ttl: timedelta,
 ) -> JobLeaseHandle | None:
     owner = _validated_owner(lease_owner_id)
+    now = _as_utc_aware(now)
     expires_at = now + _validated_ttl(lease_ttl)
     excluded_job_ids: set[str] = set()
     while True:
@@ -111,6 +112,7 @@ def acquire_job_lease(
     local_device_id: str | None = None,
 ) -> JobLeaseHandle:
     owner = _validated_owner(lease_owner_id)
+    now = _as_utc_aware(now)
     expires_at = now + _validated_ttl(lease_ttl)
     job = _locked_job(db, job_id)
     if job is None:
@@ -122,7 +124,7 @@ def acquire_job_lease(
             raise JobLeaseError(JobLeaseFailureReason.job_not_ready)
     elif local_device_id is not None:
         raise JobLeaseError(JobLeaseFailureReason.job_not_ready)
-    if job.retry_not_before_at is not None and _as_utc_aware(job.retry_not_before_at) > _as_utc_aware(now):
+    if job.retry_not_before_at is not None and _as_utc_aware(job.retry_not_before_at) > now:
         raise JobLeaseError(JobLeaseFailureReason.job_not_ready)
     if not build_claim_readiness(job, now=now)["ready_for_future_claim"]:
         raise JobLeaseError(JobLeaseFailureReason.job_not_ready)
@@ -142,6 +144,7 @@ def renew_job_lease(
     lease_ttl: timedelta,
 ) -> JobLeaseHandle:
     owner = _validated_owner(lease_owner_id)
+    now = _as_utc_aware(now)
     expires_at = now + _validated_ttl(lease_ttl)
     job = _locked_job(db, job_id)
     if job is None:

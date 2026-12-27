@@ -69,7 +69,11 @@ def test_reference_storage_selects_exact_boundary_without_fallback():
 @pytest.mark.parametrize(
     "overrides",
     [
+        {},
         {"source_s3_bucket": None},
+        {"source_s3_endpoint_url": None},
+        {"audio_reference_s3_access_key_id_file": None},
+        {"audio_reference_s3_lifecycle_rule_id": " "},
         {"audio_reference_s3_bucket": None},
         {"audio_reference_s3_bucket": "transcription-private"},
         {
@@ -83,16 +87,29 @@ def test_reference_storage_selects_exact_boundary_without_fallback():
         {
             "audio_reference_s3_lifecycle_rule_id": "transcription-reference-retention"
         },
+        {"audio_reference_s3_lifecycle_rule_id": " transcription-reference-retention "},
     ],
 )
-def test_reference_storage_isolation_fails_closed(overrides):
-    from studio_api.source_storage import reference_storage_isolation_configured
-
-    assert reference_storage_isolation_configured(isolated_settings()) is True
-    assert (
-        reference_storage_isolation_configured(isolated_settings(**overrides))
-        is False
+def test_reference_storage_readiness_and_isolation_are_consistent(overrides):
+    from studio_api.config import Settings
+    from studio_api.source_storage import (
+        AUDIO_PROCESSING_REFERENCE_CLASS,
+        TRANSCRIPTION_REFERENCE_CLASS,
+        reference_storage_isolation_configured,
+        reference_storage_settings,
     )
+
+    overlay = isolated_settings(**overrides)
+    settings = Settings(**vars(overlay), _env_file=None)
+    expected = not overrides
+    assert settings.reference_storage_isolation_configured() is expected
+    assert reference_storage_isolation_configured(overlay) is expected
+    assert settings.source_storage_configured() is reference_storage_settings(
+        overlay, TRANSCRIPTION_REFERENCE_CLASS,
+    ).source_storage_configured()
+    assert settings.audio_reference_storage_configured() is reference_storage_settings(
+        overlay, AUDIO_PROCESSING_REFERENCE_CLASS,
+    ).source_storage_configured()
 
 
 def test_reference_class_schema_defaults_legacy_rows_and_rejects_unknown_values(

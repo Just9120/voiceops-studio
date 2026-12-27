@@ -1310,7 +1310,7 @@ def test_chunk_transcripts_merge_in_order_without_duplicate_overlap():
     assert "Hello" not in repr(merged)
 
 
-def test_chunk_merge_uses_timeline_ownership_when_boundary_text_differs():
+def test_chunk_merge_keeps_differing_words_in_timeline_order():
     from studio_api.elevenlabs_transcription import (
         merge_elevenlabs_transcript_results,
         normalize_elevenlabs_transcript_response,
@@ -1333,8 +1333,58 @@ def test_chunk_merge_uses_timeline_ownership_when_boundary_text_differs():
         ((first, 0, 0), (second, 8, 2)),
     )
 
-    assert merged.text == "alpha beta"
-    assert [word.start for word in merged.words] == [9, 10.1]
+    assert merged.text == "alternate alpha beta"
+    assert [word.start for word in merged.words] == [8.5, 9, 10.1]
+
+
+@pytest.mark.parametrize("start", [1.5, 1.999, 2, 2.1])
+def test_chunk_merge_keeps_unique_word_around_overlap_boundary(start):
+    from studio_api.elevenlabs_transcription import (
+        merge_elevenlabs_transcript_results,
+        normalize_elevenlabs_transcript_response as normalize,
+    )
+
+    first = normalize({"text": "alpha", "words": [{"text": "alpha", "start": 0, "end": 1}]})
+    second = normalize({
+        "text": "overlap beta",
+        "words": [
+            {"text": "overlap", "start": start, "end": start + 0.2},
+            {"text": " beta", "start": 3.1, "end": 3.5},
+        ],
+    })
+    merged = merge_elevenlabs_transcript_results(((first, 0, 0), (second, 8, 2)))
+    assert merged.text == "alpha overlap beta"
+    assert [word.start for word in merged.words] == pytest.approx([0, 8 + start, 11.1])
+    assert [word.end for word in merged.words] == pytest.approx([1, 8 + start + 0.2, 11.5])
+
+
+def test_chunk_merge_does_not_collapse_repetitions_when_only_their_edges_overlap():
+    from studio_api.elevenlabs_transcription import (
+        merge_elevenlabs_transcript_results,
+        normalize_elevenlabs_transcript_response as normalize,
+    )
+
+    first = normalize({"text": "yes", "words": [{"text": "yes", "start": 9, "end": 9.4}]})
+    second = normalize({"text": "yes", "words": [{"text": "yes", "start": 1.39, "end": 1.8}]})
+    merged = merge_elevenlabs_transcript_results(((first, 0, 0), (second, 8, 2)))
+    assert merged.text == "yes yes"
+    assert [word.start for word in merged.words] == pytest.approx([9, 9.39])
+
+
+def test_chunk_merge_keeps_ambiguous_repetitions_inside_overlap():
+    from studio_api.elevenlabs_transcription import (
+        merge_elevenlabs_transcript_results,
+        normalize_elevenlabs_transcript_response as normalize,
+    )
+
+    first = normalize({"text": "yes", "words": [{"text": "yes", "start": 9, "end": 10}]})
+    second = normalize({"text": "yes yes", "words": [
+        {"text": "yes", "start": 1, "end": 1.3},
+        {"text": "yes", "start": 1.4, "end": 1.7},
+    ]})
+    merged = merge_elevenlabs_transcript_results(((first, 0, 0), (second, 8, 2)))
+    assert merged.text == "yes yes yes"
+    assert [word.start for word in merged.words] == [9, 9, 9.4]
 
 
 @pytest.mark.parametrize(("offset", "overlap", "repeat_start"), [(8, 2, 2.2), (10, 0, 0.2)])
@@ -1353,6 +1403,30 @@ def test_chunk_merge_preserves_repeated_speech_outside_overlap(offset, overlap, 
 
     assert merged.text == "yes yes"
     assert [word.start for word in merged.words] == pytest.approx([9.15, 10.2])
+
+
+def test_chunk_merge_retains_one_separator_near_an_untimed_spacing_token():
+    from studio_api.elevenlabs_transcription import (
+        merge_elevenlabs_transcript_results,
+        normalize_elevenlabs_transcript_response as normalize,
+    )
+
+    first = normalize({"text": "hello world ", "words": [
+        {"text": "hello", "type": "word", "start": 7, "end": 7.5},
+        {"text": " ", "type": "spacing"},
+        {"text": "world", "type": "word", "start": 9, "end": 10},
+        {"text": " ", "type": "spacing"},
+    ]})
+    second = normalize({"text": "world again", "words": [
+        {"text": "world", "type": "word", "start": 1, "end": 2},
+        {"text": " ", "type": "spacing"},
+        {"text": "again", "type": "word", "start": 2, "end": 2.5},
+    ]})
+    merged = merge_elevenlabs_transcript_results(((first, 0, 0), (second, 8, 2)))
+    assert merged.text == "hello world again"
+    assert [(word.text, word.start) for word in merged.words] == [
+        ("hello", 7), (" ", None), ("world", 9), (" ", None), ("again", 10),
+    ]
 
 
 def test_chunk_merge_fails_closed_without_word_timestamps():
@@ -1657,7 +1731,12 @@ def test_complete_checkpoint_restore_never_calls_provider(monkeypatch, db, model
         calls = 0
         def transcribe(self, **kwargs):
             self.calls += 1
-            return normalize({"text": "alpha", "words": [{"text": "alpha", "start": 0, "end": 1}]}) if self.calls == 1 else normalize({"text": "", "words": []})
+            if self.calls == 1:
+                return normalize({"text": "alpha", "words": [{"text": "alpha", "start": 0, "end": 1}]})
+            return normalize({"text": "overlap beta", "words": [
+                {"text": "overlap", "start": 1.999, "end": 2.199},
+                {"text": " beta", "start": 3.1, "end": 3.5},
+            ]})
 
     transport = Provider()
     events = []
@@ -1719,7 +1798,8 @@ def test_complete_checkpoint_restore_never_calls_provider(monkeypatch, db, model
 
     if checkpoint_state in {"intact", "expired"}:
         with run_boundary(db, models, job, rel, NeverCallProvider(), now, media_preparer=prepare) as result:
-            assert result.text == "alpha"
+            assert result.text == "alpha overlap beta"
+            assert [word.start for word in result.words] == pytest.approx([0, 9.999, 11.1])
         restored = db.query(models.TranscriptionJobSourceAttempt).filter_by(attempt_number=2).one()
         assert restored.provider_completed_parts == restored.provider_total_parts == 2
         assert int(restored.provider_billed_duration_ms or 0) == 0
@@ -1790,6 +1870,34 @@ def test_single_part_export_failure_restores_after_30_days_without_new_stt(monke
     second = db.query(models.TranscriptionJobSourceAttempt).filter_by(attempt_number=2).one()
     assert second.provider_completed_parts == second.provider_total_parts == 1
     assert int(second.provider_billed_duration_ms or 0) == 0
+
+
+def test_abandonment_fences_cached_parts_until_worker_cleanup(db, models):
+    from studio_api.job_processing_lifecycle import request_job_cancellation
+    from studio_api.job_retry_recovery import queue_retry
+    from studio_api.provider_part_checkpoints import cleanup_expired_provider_part_checkpoints
+
+    *_, job, rel, now = make_job(db, models)
+    provider = CaptureTransport()
+    with run_boundary(db, models, job, rel, provider, now):
+        pass
+    job.status = models.JobStatus.failed
+    job.lease_owner_id = job.lease_expires_at = None
+    db.commit()
+    later = now + timedelta(hours=25)
+    assert cleanup_expired_provider_part_checkpoints(db, now=later) == 0
+    result, changed, event = request_job_cancellation(
+        db, job_id=job.id, now=later, retire_part_checkpoints=False,
+        recovery_attempt_count=job.attempt_count,
+    )
+    db.commit()
+    assert changed and event == "job.cancelled" and result.status == models.JobStatus.cancelled
+    assert not queue_retry(db, owner_user_id=job.owner_user_id, job_id=job.id, now=later).transitioned
+    assert db.query(models.TranscriptionProviderPartCheckpoint).count() == 1
+    assert cleanup_expired_provider_part_checkpoints(db, now=later) == 1
+    assert db.query(models.TranscriptionProviderPartCheckpoint).count() == 0
+    assert cleanup_expired_provider_part_checkpoints(db, now=later) == 0
+    assert len(provider.calls) == 1
 
 
 def test_diagnostics_source_provider_success_order_and_correlation(monkeypatch, db, models):

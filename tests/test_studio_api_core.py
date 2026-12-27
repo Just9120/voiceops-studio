@@ -1413,16 +1413,12 @@ def test_source_upload_policy_is_authenticated_safe_and_not_cached(monkeypatch):
     assert anonymous.get("/api/sources/upload-policy").status_code == 401
 
     from studio_api import main as main_mod
+    enable_fake_storage(monkeypatch)
     monkeypatch.setattr(main_mod.settings, "source_max_upload_bytes", 123456)
     monkeypatch.setattr(main_mod.settings, "source_multipart_threshold_bytes", 16 * 1024 * 1024)
     monkeypatch.setattr(main_mod.settings, "source_multipart_part_size_bytes", 8 * 1024 * 1024)
     monkeypatch.setattr(main_mod.settings, "media_duration_warning_seconds", 7200)
     monkeypatch.setattr(main_mod.settings, "media_max_duration_seconds", 21600)
-    monkeypatch.setattr(
-        type(main_mod.settings),
-        "reference_storage_isolation_configured",
-        lambda self: True,
-    )
     c = TestClient(app)
     login(c, pw, email)
     response = c.get("/api/sources/upload-policy")
@@ -1442,6 +1438,16 @@ def test_source_upload_policy_is_authenticated_safe_and_not_cached(monkeypatch):
     forbidden = ["bucket", "object", "presigned", "endpoint", "access_key", "secret"]
     assert all(value not in response.text.lower() for value in forbidden)
 
+    monkeypatch.setattr(
+        main_mod.settings,
+        "audio_reference_s3_lifecycle_rule_id",
+        f" {main_mod.settings.source_s3_lifecycle_rule_id} ",
+    )
+    disabled = c.get("/api/sources/upload-policy")
+    assert disabled.status_code == 200
+    assert disabled.json()["local_upload_enabled"] is False
+    assert disabled.headers["cache-control"] == "no-store"
+
 
 def test_storage_lifecycle_and_reconciliation_endpoints_are_safe_and_confirmed(monkeypatch):
     from studio_api import main as main_mod
@@ -1454,11 +1460,7 @@ def test_storage_lifecycle_and_reconciliation_endpoints_are_safe_and_confirmed(m
 
     email = "storage-lifecycle-api@example.com"
     pw = admin(email)
-    monkeypatch.setattr(
-        type(main_mod.settings),
-        "reference_storage_isolation_configured",
-        lambda self: True,
-    )
+    enable_fake_storage(monkeypatch)
     anonymous = TestClient(app)
     assert anonymous.get("/api/storage/lifecycle").status_code == 401
     c = TestClient(app)
@@ -1526,6 +1528,15 @@ def test_storage_lifecycle_and_reconciliation_endpoints_are_safe_and_confirmed(m
         "deleted_bytes": 123,
     }
     assert private_key not in applied.text and "private-bucket" not in applied.text
+
+    monkeypatch.setattr(
+        main_mod.settings,
+        "audio_reference_s3_access_key_id_file",
+        main_mod.settings.source_s3_access_key_id_file,
+    )
+    unavailable = c.get("/api/storage/lifecycle")
+    assert unavailable.status_code == 200
+    assert unavailable.json()["reconciliation"]["available"] is False
 
 
 def test_credential_lifecycle_no_raw_secret_echo_and_audit_safe():
@@ -2857,21 +2868,25 @@ class FakeStorage:
 def enable_fake_storage(monkeypatch):
     from studio_api import main as main_mod
     fake = FakeStorage()
-    main_mod.settings.source_s3_endpoint_url = "https://r2.example"
-    main_mod.settings.source_s3_region = "auto"
-    main_mod.settings.source_s3_bucket = "studio-temp"
-    main_mod.settings.source_s3_access_key_id_file = "/tmp/no-secret-id"
-    main_mod.settings.source_s3_secret_access_key_file = "/tmp/no-secret-key"
-    main_mod.settings.source_s3_lifecycle_rule_id = "transcription-reference-retention"
-    main_mod.settings.audio_reference_s3_endpoint_url = "https://r2.example"
-    main_mod.settings.audio_reference_s3_region = "auto"
-    main_mod.settings.audio_reference_s3_bucket = "studio-audio"
-    main_mod.settings.audio_reference_s3_access_key_id_file = "/tmp/no-audio-secret-id"
-    main_mod.settings.audio_reference_s3_secret_access_key_file = "/tmp/no-audio-secret-key"
-    main_mod.settings.audio_reference_s3_lifecycle_rule_id = "audio-reference-retention"
-    main_mod.settings.source_max_upload_bytes = 1000
-    main_mod.settings.source_upload_ttl_seconds = 3600
-    main_mod.settings.source_presign_ttl_seconds = 900
+    values = {
+        "source_s3_endpoint_url": "https://r2.example",
+        "source_s3_region": "auto",
+        "source_s3_bucket": "studio-temp",
+        "source_s3_access_key_id_file": "/tmp/no-secret-id",
+        "source_s3_secret_access_key_file": "/tmp/no-secret-key",
+        "source_s3_lifecycle_rule_id": "transcription-reference-retention",
+        "audio_reference_s3_endpoint_url": "https://r2.example",
+        "audio_reference_s3_region": "auto",
+        "audio_reference_s3_bucket": "studio-audio",
+        "audio_reference_s3_access_key_id_file": "/tmp/no-audio-secret-id",
+        "audio_reference_s3_secret_access_key_file": "/tmp/no-audio-secret-key",
+        "audio_reference_s3_lifecycle_rule_id": "audio-reference-retention",
+        "source_max_upload_bytes": 1000,
+        "source_upload_ttl_seconds": 3600,
+        "source_presign_ttl_seconds": 900,
+    }
+    for name, value in values.items():
+        monkeypatch.setattr(main_mod.settings, name, value)
     monkeypatch.setattr(
         main_mod,
         "get_reference_storage",
@@ -5496,11 +5511,16 @@ def test_reloaded_aware_lease_accepts_naive_worker_clock_for_processing():
     db = SessionLocal()
     try:
         handle = acquire_job_lease(db, job_id=job_id, lease_owner_id="owner", now=naive_now, lease_ttl=LEASE_TEST_TTL)
-        assert handle.lease_expires_at.tzinfo is None
+        assert handle.claimed_at == LEASE_TEST_NOW
+        assert handle.claimed_at.tzinfo is timezone.utc
+        assert handle.lease_expires_at == LEASE_TEST_NOW + LEASE_TEST_TTL
+        assert handle.lease_expires_at.tzinfo is timezone.utc
         db.commit()
         db.expire_all()
 
         reloaded_job = db.get(TranscriptionJob, job_id)
+        assert reloaded_job.claimed_at == handle.claimed_at
+        assert reloaded_job.lease_expires_at == handle.lease_expires_at
         assert reloaded_job.lease_expires_at.tzinfo is not None
         assert reloaded_job.lease_expires_at.utcoffset() == timedelta(0)
         assert is_lease_active(reloaded_job, naive_now) is True
