@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, mutateWithCsrfRetry } from "./apiClient";
 import {
@@ -6,30 +6,16 @@ import {
   parseElevenLabsAccountsResponse,
   type ElevenLabsAccount,
 } from "./elevenlabsAccountModel";
+import {
+  ACCOUNT_POLL_INTERVAL_MS,
+  accountSnapshotAt,
+  elevenLabsAccountErrorMessage,
+  elevenLabsSnapshotLabel,
+  elevenLabsTierLabel,
+  formatAccountCount,
+} from "./elevenlabsAccountPresentation";
 import { formatTime } from "./formatters";
 
-
-const POLL_INTERVAL_MS = 60_000;
-
-const ERROR_MESSAGES: Record<string, string> = {
-  credential_unavailable: "Сохранённый ключ недоступен. Замените или подключите его заново.",
-  provider_authentication_rejected: "ElevenLabs отклонил ключ. Проверьте или замените его.",
-  provider_scope_rejected:
-    "Ключу не хватает доступа к User/Subscription или Workspace Analytics либо не подходит IP allowlist.",
-  provider_request_rejected: "ElevenLabs отклонил запрос статистики.",
-  provider_rate_limited: "ElevenLabs временно ограничил обновление. Последние данные сохранены.",
-  provider_timeout: "ElevenLabs не ответил вовремя. Последние данные сохранены.",
-  provider_unavailable: "Статистика ElevenLabs временно недоступна.",
-  malformed_provider_response: "ElevenLabs вернул неподдерживаемый формат статистики.",
-};
-
-function errorMessage(code: string | null) {
-  return code ? ERROR_MESSAGES[code] ?? "Не удалось обновить данные ElevenLabs." : "";
-}
-
-function formatCount(value: number) {
-  return new Intl.NumberFormat("ru-RU").format(value);
-}
 
 function formatMoneyAmount(amount: string, currency: string) {
   const numeric = Number(amount);
@@ -64,25 +50,6 @@ function subscriptionStatus(value: string) {
   return labels[value] ?? value;
 }
 
-function subscriptionTierLabel(value: string) {
-  const labels: Record<string, string> = {
-    free: "Бесплатный",
-    starter: "Starter",
-    creator: "Creator",
-    pro: "Pro",
-    scale: "Scale",
-    business: "Business",
-    enterprise: "Enterprise",
-  };
-  return labels[value.toLowerCase()] ?? value;
-}
-
-function snapshotLabel(account: ElevenLabsAccount) {
-  if (account.state === "current") return "Актуально";
-  if (account.state === "stale") return "Последние подтверждённые данные";
-  return "Данные недоступны";
-}
-
 function AccountCard({
   account,
   refreshing,
@@ -99,7 +66,7 @@ function AccountCard({
       <div className="split">
         <div>
           <span className={`tag provider-account-state ${account.state}`}>
-            {snapshotLabel(account)}
+            {elevenLabsSnapshotLabel(account)}
           </span>
           <h4>{account.credential.label}</h4>
         </div>
@@ -112,7 +79,7 @@ function AccountCard({
       </p>
       {account.error_code && (
         <p className="notice" role="status">
-          {errorMessage(account.error_code)}
+          {elevenLabsAccountErrorMessage(account.error_code)}
         </p>
       )}
       {!subscription ? (
@@ -125,7 +92,7 @@ function AccountCard({
               <strong>
                 {subscription.tier.toLowerCase() === "payg"
                   ? "Нет данных"
-                  : subscriptionTierLabel(subscription.tier)}
+                  : elevenLabsTierLabel(subscription.tier)}
               </strong>
               <small>
                 {subscription.tier.toLowerCase() === "payg"
@@ -136,10 +103,10 @@ function AccountCard({
             <article>
               <span>Лимит API в текущем периоде</span>
               <strong>
-                {formatCount(subscription.period_usage)} из{" "}
-                {formatCount(subscription.period_limit)}
+                {formatAccountCount(subscription.period_usage)} из{" "}
+                {formatAccountCount(subscription.period_limit)}
               </strong>
-              <small>Осталось: {formatCount(subscription.period_remaining)}</small>
+              <small>Осталось: {formatAccountCount(subscription.period_remaining)}</small>
             </article>
             <article>
               <span>PAYG / оплата сверх лимита</span>
@@ -200,7 +167,7 @@ function AccountCard({
       )}
       <details className="technical-details">
         <summary>Usage по продуктам</summary>
-        {usage.error_code && <p className="notice">{errorMessage(usage.error_code)}</p>}
+        {usage.error_code && <p className="notice">{elevenLabsAccountErrorMessage(usage.error_code)}</p>}
         {usage.state === "unavailable" ? (
           <p>Разбивка credits по продуктам пока недоступна.</p>
         ) : (
@@ -239,48 +206,61 @@ export function ElevenLabsAccountPanel({
   const [accounts, setAccounts] = useState<ElevenLabsAccount[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [refreshing, setRefreshing] = useState<Set<string>>(new Set());
-  const mounted = useRef(true);
+  const mounted = useRef(false);
+  const generation = useRef(0);
+  const currentRefreshes = useRef(new Set<string>());
+  const [now, setNow] = useState(Date.now);
 
-  async function load({ quiet = false } = {}) {
-    if (!quiet && accounts.length === 0) setState("loading");
+  const load = useCallback(async () => {
+    if (currentRefreshes.current.size > 0) return;
+    const request = ++generation.current;
+    setNow(Date.now());
     try {
-      const candidate = await api<unknown>("/provider-accounts/elevenlabs");
+      const candidate = await api<unknown>("/provider-accounts/elevenlabs", { cache: "no-store" });
       const parsed = parseElevenLabsAccountsResponse(candidate);
       if (!parsed) throw new Error("invalid_elevenlabs_accounts_response");
-      if (!mounted.current) return;
+      if (!mounted.current || request !== generation.current) return;
       setAccounts(parsed);
       setState("ready");
     } catch {
-      if (!mounted.current) return;
-      setState(accounts.length > 0 ? "ready" : "error");
+      if (!mounted.current || request !== generation.current) return;
+      setState("error");
+    } finally {
+      if (mounted.current) setNow(Date.now());
     }
-  }
+  }, []);
 
   useEffect(() => {
     mounted.current = true;
     void load();
     const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load({ quiet: true });
-    }, POLL_INTERVAL_MS);
+      if (document.visibilityState === "visible") void load();
+      setNow(Date.now());
+    }, ACCOUNT_POLL_INTERVAL_MS);
     return () => {
       mounted.current = false;
+      generation.current++;
       window.clearInterval(interval);
     };
-  }, []);
+  }, [load]);
 
   async function refresh(account: ElevenLabsAccount) {
     const credentialId = account.credential.id;
-    if (refreshing.has(credentialId)) return;
-    setRefreshing((current) => new Set(current).add(credentialId));
+    if (currentRefreshes.current.has(credentialId)) return;
+    generation.current++;
+    currentRefreshes.current.add(credentialId);
+    setRefreshing(new Set(currentRefreshes.current));
     try {
       const candidate = await mutateWithCsrfRetry<unknown>(
-        `/provider-accounts/elevenlabs/${credentialId}/refresh`,
+        `/provider-accounts/elevenlabs/${encodeURIComponent(credentialId)}/refresh`,
         csrf,
         onCsrf,
         { method: "POST" },
       );
       const parsed = parseElevenLabsAccountRefreshResponse(candidate);
-      if (!parsed) throw new Error("invalid_elevenlabs_account_refresh_response");
+      if (!parsed || parsed.credential.id !== credentialId) {
+        throw new Error("invalid_elevenlabs_account_refresh_response");
+      }
       if (!mounted.current) return;
       setAccounts((current) =>
         current.map((item) =>
@@ -291,12 +271,10 @@ export function ElevenLabsAccountPanel({
     } catch {
       if (mounted.current) setState("error");
     } finally {
+      currentRefreshes.current.delete(credentialId);
       if (mounted.current) {
-        setRefreshing((current) => {
-          const next = new Set(current);
-          next.delete(credentialId);
-          return next;
-        });
+        setRefreshing(new Set(currentRefreshes.current));
+        setNow(Date.now());
       }
     }
   }
@@ -324,13 +302,13 @@ export function ElevenLabsAccountPanel({
         </p>
       )}
       {state === "ready" && accounts.length === 0 && (
-        <p className="notice">Добавьте активный key ElevenLabs ниже.</p>
+        <p className="notice">Добавьте активный ключ ElevenLabs ниже.</p>
       )}
       <div className="grid provider-account-grid">
         {accounts.map((account) => (
           <AccountCard
             key={account.credential.id}
-            account={account}
+            account={accountSnapshotAt(account, now)}
             refreshing={refreshing.has(account.credential.id)}
             onRefresh={() => void refresh(account)}
           />

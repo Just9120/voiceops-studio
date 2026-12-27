@@ -993,8 +993,16 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
     await expect(page.locator('#security-audit-title')).toBeFocused();
     await expect(page.locator('#security-audit-title').locator('..').locator('..')).toHaveAttribute('open', '');
     for (const label of ['Подключения', 'Уведомления', 'Файлы и хранилище', 'Оформление', 'Для поддержки', 'Аккаунт']) {
+      if (viewport.width <= 600 && !await settingsTabs.isVisible()) {
+        await expect(page.locator('.compact-settings-actions:visible')).toHaveCount(1);
+        await page.getByRole('button', {name:'К настройкам', exact:true}).click();
+        await page.getByRole('button', {name:'Аккаунт и безопасность', exact:true}).click();
+      }
       await settingsTabs.getByRole('tab', {name:label, exact:true}).click();
-      await expect(settingsTabs.getByRole('tab', {name:label, exact:true})).toHaveAttribute('aria-selected', 'true');
+      if (viewport.width <= 600 && ['Файлы и хранилище','Для поддержки'].includes(label)) {
+        await expect(settingsTabs).toBeHidden();
+        await expect(page.locator('.compact-settings-actions:visible button')).toHaveCount(2);
+      } else await expect(settingsTabs.getByRole('tab', {name:label, exact:true})).toHaveAttribute('aria-selected', 'true');
       await noHorizontalOverflow(page);
     }
     for (const mode of ['live', 'maintenance']) {
@@ -1016,7 +1024,8 @@ for (const viewport of [{width: 1280, height: 720}, {width: 768, height: 1024}, 
 }
 
 for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
-  test(`anonymous password recovery shows both screens at ${viewport.width}px`, async ({page}) => {
+  for (const online of [true, false]) test(`anonymous password recovery shows both screens at ${viewport.width}px online=${online}`, async ({page}) => {
+    await page.addInitScript(value => Object.defineProperty(navigator, 'onLine', {configurable: true, value}), online);
     await page.setViewportSize(viewport);
     await fixtures(page);
     await page.route('**/api/auth/session', route => route.fulfill({status:401, json:{detail:'synthetic-no-session'}}));
@@ -1041,7 +1050,8 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await send.click();
     await expect(page.getByRole('alert')).toContainText('Попробуйте снова через 2 минуты');
     await send.click();
-    await expect(page.getByRole('status')).toContainText('Если аккаунт существует');
+    await expect(page.getByRole('form',{name:'Восстановление доступа'}).getByRole('status')).toContainText('Если аккаунт существует');
+    await expect(page.locator('.pwa-connectivity')).toBeVisible({visible: !online});
     expect(requests).toEqual([{email:'synthetic@example.test'},{email:'synthetic@example.test'}]);
     await noHorizontalOverflow(page);
     await page.getByRole('button',{name:'Вернуться ко входу',exact:true}).click();
@@ -1730,7 +1740,8 @@ test('Live caption popup displays only its own channel and project', async ({pag
   await expect(popup.getByText('Другой проект')).toHaveCount(0);
 });
 
-test('primary controls remain in the first 390×600 view', async ({page}) => {
+for (const online of [true, false]) test(`primary controls remain in the first 390×600 view online=${online}`, async ({page}) => {
+  await page.addInitScript(value => Object.defineProperty(navigator, 'onLine', {configurable: true, value}), online);
   await page.setViewportSize({width: 390, height: 600});
   await fixtures(page);
   await page.goto('/transcriptions');
@@ -2099,3 +2110,20 @@ test('Live local recovery migrates legacy text and isolates independently cleare
   expect(result).toEqual({legacy:['legacy retained text'], before:3,
     after:['legacy_session_123456789','new_session_123456789b'], lateRejected:true, cleared:null, otherOwner:0, otherProject:0});
 });
+
+for (const width of [390, 768]) {
+  test(`connection shortcuts focus each visible target at ${width}px`, async ({page}) => {
+    await page.setViewportSize({width, height: 844});
+    await fixtures(page);
+    await page.goto('/settings/connections');
+    const jumps = page.getByRole('navigation', {name:'На этой странице'});
+    for (const label of ['Провайдеры', 'Облачные диски', 'Компьютер']) {
+      await jumps.getByRole('link', {name: label, exact:true}).press('Enter');
+      const heading = page.getByRole('heading', {level:2, name:label, exact:true});
+      await expect(heading).toBeFocused();
+      await expect(heading).toBeInViewport({ratio:1});
+      await expect(heading).toHaveCSS('outline-style', 'solid');
+    }
+    await noHorizontalOverflow(page);
+  });
+}

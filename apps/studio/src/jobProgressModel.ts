@@ -1,3 +1,4 @@
+import { hasExactKeys } from "./responseGuards";
 import type { JobСтатус } from "./jobModel";
 import { parseWorkProgress, type WorkProgress } from "./WorkProgress";
 
@@ -310,15 +311,6 @@ function parseSourceProgress(value: unknown): JobSourceProgress | null {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function hasExactKeys(value: Record<string, unknown>, keys: string[]) {
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  return (
-    actual.length === expected.length &&
-    actual.every((key, index) => key === expected[index])
-  );
 }
 
 function isNonNegativeInteger(value: unknown): value is number {

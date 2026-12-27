@@ -109,8 +109,8 @@ export function Login({
   }, [checkBootstrap]);
 
   useEffect(() => {
-    if (secondFactorRequired && !recoveryInfo) factorInput.current?.focus();
-  }, [secondFactorRequired, recoveryCodeMode, recoveryInfo]);
+    if (secondFactorRequired && !recoveryInfo && !loginPending) factorInput.current?.focus();
+  }, [secondFactorRequired, recoveryCodeMode, recoveryInfo, loginPending]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -147,7 +147,7 @@ export function Login({
           reason === "second_factor_required"
         ) {
           setSecondFactorRequired(true);
-          setError("Введите код из приложения-аутентификатора или резервный код.");
+          setError("");
           return;
         }
         if (
@@ -257,18 +257,19 @@ export function Login({
               <>
                 <label>
                   Резервный код
-                  <input key="recovery" ref={factorInput} name="recoveryCode" autoComplete="off" required />
+                  <input key="recovery" ref={factorInput} aria-describedby={error ? "factor-help login-error" : "factor-help"} aria-invalid={!!error} name="recoveryCode" autoComplete="off" required />
                 </label>
                 <p className="notice">Код одноразовый. После входа этот код будет использован.</p>
               </>
             ) : (
               <label>
                 Одноразовый код
-                <input key="totp" ref={factorInput} name="verificationCode" inputMode="numeric"
+                <input key="totp" ref={factorInput} aria-describedby={error ? "factor-help login-error" : "factor-help"} aria-invalid={!!error} name="verificationCode" inputMode="numeric"
                   autoComplete="one-time-code" pattern="[0-9 ]{6,12}" required />
               </label>
             ))}
-            {error && <p className="error" role="alert">{error}</p>}
+            {secondFactorRequired && <p className="muted" id="factor-help">Введите код из приложения-аутентификатора или резервный код.</p>}
+            {error && <p className="error" id="login-error" role="alert">{error}</p>}
             <div className="studio-login-actions">
               <button className="primary" disabled={loginPending}>
                 {loginPending ? "Входим…" : secondFactorRequired ? "Подтвердить вход" : "Войти"}

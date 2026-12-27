@@ -1,3 +1,4 @@
+import { isIsoDate, boundedString } from "./responseGuards";
 import { api } from "./apiClient";
 
 export type SpeakerProfile = {
@@ -56,23 +57,6 @@ export async function requestSpeakerProfiles(
   const profiles = parseSpeakerProfileCollection(candidate);
   if (!profiles) throw new Error("invalid_speaker_profile_collection");
   return profiles;
-}
-
-function boundedString(value: unknown, maxLength: number) {
-  return typeof value === "string" &&
-    value.trim().length > 0 &&
-    value.length <= maxLength
-    ? value
-    : null;
-}
-
-function isIsoDate(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= 64 &&
-    Number.isFinite(Date.parse(value))
-  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -67,9 +67,11 @@ export function requestReauthentication(
 }
 
 export function AccountSecurityPanel({
+  onSessionsChanged,
   csrf,
   onCsrf,
 }: {
+  onSessionsChanged?: () => void;
   csrf: string;
   onCsrf: (csrf: string) => void;
 }) {
@@ -180,6 +182,7 @@ export function AccountSecurityPanel({
     const codes = (result as { recovery_codes?: unknown }).recovery_codes;
     if (Array.isArray(codes) && codes.every((code) => typeof code === "string")) {
       setRecoveryCodes(codes);
+      onSessionsChanged?.();
       setMessage("Созданы новые резервные коды; прежние больше не действуют.");
     }
   }

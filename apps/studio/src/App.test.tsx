@@ -5689,7 +5689,7 @@ describe("Studio PWA", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/scribe_v2 · обработка: обычная/)).toBeInTheDocument();
     expect(
-      screen.getByText(/Стоимость здесь не сравнивается/),
+      screen.getByText(/Публичный тариф провайдера/),
     ).toBeInTheDocument();
   });
 
@@ -11779,6 +11779,10 @@ describe("Studio PWA", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "Не удалось проверить сессию",
       );
+      const info = screen.getByRole("navigation", { name: "Информация о приложении" });
+      expect(within(info).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([
+        "/about.html", "/privacy.html", "/terms.html",
+      ]);
 
       await userEvent.click(screen.getByRole("button", { name: "Повторить проверку" }));
       await waitForPlatformOverview();
@@ -14632,7 +14636,7 @@ describe("settings diagnostics", () => {
           name: "Скачать диагностический пакет",
         }),
       );
-      expect(await screen.findByText(`${label}-отчёт скачан.`)).toBeInTheDocument();
+      expect(await screen.findByText(`${label}-отчёт передан браузеру. Проверьте сохранение файла.`)).toBeInTheDocument();
     }
     const reportCalls = (
       fetch as unknown as ReturnType<typeof vi.fn>
@@ -14737,7 +14741,7 @@ describe("settings diagnostics", () => {
 
       await userEvent.click(exportButton);
       expect(
-        await screen.findByText("Markdown-отчёт скачан."),
+        await screen.findByText("Markdown-отчёт передан браузеру. Проверьте сохранение файла."),
       ).toBeInTheDocument();
       expect(reportCalls).toBe(2);
       expect(createObjectURL).toHaveBeenCalledTimes(1);
@@ -14834,7 +14838,7 @@ describe("settings diagnostics", () => {
 
     await userEvent.click(exportButton);
     expect(
-      await screen.findByText("Markdown-отчёт скачан."),
+      await screen.findByText("Markdown-отчёт передан браузеру. Проверьте сохранение файла."),
     ).toBeInTheDocument();
     expect(reportCalls).toBe(4);
     expect(reportTokens.at(-1)).toBe("csrf-export-new");
@@ -14882,7 +14886,7 @@ describe("settings diagnostics", () => {
     await act(async () => resolveReport?.(await markdownReport()));
     expect(createObjectURL).not.toHaveBeenCalled();
     expect(
-      screen.queryByText("Markdown-отчёт скачан."),
+      screen.queryByText("Markdown-отчёт передан браузеру. Проверьте сохранение файла."),
     ).not.toBeInTheDocument();
   });
 

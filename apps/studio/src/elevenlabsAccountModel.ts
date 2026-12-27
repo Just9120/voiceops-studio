@@ -1,7 +1,7 @@
 export type ProviderSnapshotState = "current" | "stale" | "unavailable";
 
 export type ElevenLabsAccount = {
-  credential: { id: string; label: string; active_version: number };
+  credential: { id: string; label: string; active_version: number | null };
   state: ProviderSnapshotState;
   fetched_at: string | null;
   last_attempt_at: string | null;
@@ -241,8 +241,9 @@ export function parseElevenLabsAccount(value: unknown): ElevenLabsAccount | null
     !credential ||
     !text(credential.id, 36) ||
     !text(credential.label, 120) ||
-    !count(credential.active_version) ||
-    (credential.active_version as number) < 1 ||
+    (credential.active_version === null
+      ? source.state !== "unavailable"
+      : !count(credential.active_version) || (credential.active_version as number) < 1) ||
     !state(source.state) ||
     !time(source.fetched_at) ||
     !time(source.last_attempt_at) ||
@@ -258,7 +259,7 @@ export function parseElevenLabsAccount(value: unknown): ElevenLabsAccount | null
     credential: {
       id: credential.id as string,
       label: credential.label as string,
-      active_version: credential.active_version as number,
+      active_version: credential.active_version as number | null,
     },
     state: source.state,
     fetched_at: source.fetched_at,

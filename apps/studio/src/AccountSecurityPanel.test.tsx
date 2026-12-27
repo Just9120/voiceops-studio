@@ -32,6 +32,18 @@ describe("Account security panel", () => {
     api.mockResolvedValue(disabledStatus);
   });
 
+  it("invalidates sessions once after rotating codes and retains the new codes", async () => {
+    api.mockResolvedValue({ ...disabledStatus, totp_enabled: true });
+    mutateWithCsrfRetry.mockResolvedValue({ recovery_codes: ["SYNTHETIC-CODE"] });
+    const changed = vi.fn();
+    render(<AccountSecurityPanel csrf="csrf" onCsrf={vi.fn()} onSessionsChanged={changed} />);
+    await userEvent.click(await screen.findByText("Управление резервными кодами и отключение"));
+    await userEvent.click(screen.getByRole("button", { name: "Создать новые резервные коды" }));
+    expect(await screen.findByText("SYNTHETIC-CODE")).toBeVisible();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(mutateWithCsrfRetry).toHaveBeenCalledOnce();
+  });
+
   it("supports recent reauthentication, QR enrollment and one-time recovery codes", async () => {
     mutateWithCsrfRetry.mockImplementation((path: string) => {
       if (path === "/auth/reauth") {

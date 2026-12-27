@@ -1,3 +1,4 @@
+import { hasExactKeys } from "./responseGuards";
 import {
   isTranscriptionLanguageMode,
   type TranscriptionJob,
@@ -635,15 +636,6 @@ function isMediaClip(value: unknown) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function hasExactKeys(value: Record<string, unknown>, keys: string[]) {
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  return (
-    actual.length === expected.length &&
-    actual.every((key, index) => key === expected[index])
-  );
 }
 
 function isNullableString(value: unknown) {

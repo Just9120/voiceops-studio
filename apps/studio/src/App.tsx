@@ -1,3 +1,4 @@
+import { PublicInfoLinks } from "./PublicInfoLinks";
 import { RetentionControl, retentionPolicy } from "./ServerCopy";
 import { CollectionPagination } from "./CollectionPagination";
 import { openYandexDiskPicker, diskDisplayPath, diskFailureMessage, type DiskPickerMode } from "./YandexDiskPicker";
@@ -129,6 +130,7 @@ import {
 import { PlatformSidebar, PlatformTopbar } from "./PlatformSidebar";
 import { AudioPreparationPage } from "./AudioPreparationPage";
 import { ElevenLabsAccountPanel } from "./ElevenLabsAccountPanel";
+import { PersonalSttAccountPanel } from "./PersonalSttAccountPanel";
 import { StorageLifecyclePanel } from "./StorageLifecyclePanel";
 import { SttDictionariesPanel } from "./SttDictionariesPanel";
 import { appendUniqueItems } from "./collectionPageModel";
@@ -5732,7 +5734,18 @@ function PreparationPanel({
                           ?.replace("фрагмент 1:", `фрагмент ${segmentIndex + 1}:`);
                         const segmentErrorId = `segment-error-${row.id}-${segment.id}`;
                         return (
-                          <li className="segment-editor" key={segment.id}>
+                          <li className="segment-editor" key={segment.id} onFocus={event => {
+                            if (!segmentIssue || !window.matchMedia?.("(max-width: 480px)").matches) return;
+                            const input = event.target;
+                            requestAnimationFrame(() => {
+                              const issue = document.getElementById(segmentErrorId);
+                              const footer = document.querySelector(".batch-edit-footer");
+                              if (document.activeElement !== input || !issue || !footer) return;
+                              if (issue.getBoundingClientRect().bottom > footer.getBoundingClientRect().top) {
+                                issue.scrollIntoView?.({ block: "nearest" });
+                              }
+                            });
+                          }}>
                             <b>Фрагмент {segmentIndex + 1}</b>
                             <div className="segment-boundaries">
                               <label>
@@ -5787,6 +5800,7 @@ function PreparationPanel({
                                 <span>До конца файла</span>
                               </label>
                             </div>
+                            {segmentIssue && <p id={segmentErrorId} className="error segment-error">{segmentIssue}</p>}
                             <label>
                               Название документа
                               <input
@@ -5802,7 +5816,6 @@ function PreparationPanel({
                                 aria-label={`Название фрагмента ${segmentIndex + 1} задачи ${index + 1}`}
                               />
                             </label>
-                            {segmentIssue && <p id={segmentErrorId} className="error segment-error">{segmentIssue}</p>}
                             <details className="segment-folder-control" open={(!segment.output_folder && !row.output_folder) || undefined}>
                               <summary>{segment.output_folder || row.output_folder ? "Папка: " : ""}<span>{(segment.output_folder ?? row.output_folder)?.path || (segment.output_folder ?? row.output_folder)?.name || "Папка не выбрана"}</span>{segment.output_folder ? " · собственная" : row.output_folder ? " · общая" : ""}</summary>
                               <small className="muted">
@@ -5967,7 +5980,7 @@ function PreparationPanel({
             ) : null}
             {selectedModeCapability && (
               <details className="technical-details"><summary>Подробнее о режиме провайдера</summary><p className="muted stt-mode-explanation">
-                {sttModeExplanation(selectedModeCapability)}. {selectedProvider === "nemotron" ? "Распознавание выполняется на вашем компьютере без обращения к платному STT API." : "Стоимость здесь не сравнивается: провайдер не передал подтверждённые тарифы по режимам."}
+                {sttModeExplanation(selectedModeCapability)}. {selectedProvider === "nemotron" ? "Распознавание выполняется на вашем компьютере без обращения к платному STT API." : null}
               </p></details>
             )}
             {selectedModeCapability?.notes?.map((note) => <p className="muted" key={note}>{note}</p>)}
@@ -6048,6 +6061,13 @@ function PreparationPanel({
                 </select>
               </label>
             )}
+          <PersonalSttAccountPanel
+            provider={selectedProvider}
+            capability={selectedModeCapability}
+            credential={activeProviderCredentials.find(({ id }) => id === selectedCredentialId)}
+            csrf={csrf}
+            onCsrf={onCsrf}
+          />
           {selectedProvider === "nemotron" && <div>
             <label className="profile-selector">Компьютер для распознавания
               <select aria-label="Компьютер для распознавания" value={selectedLocalDeviceId} onChange={event => {
@@ -8418,7 +8438,7 @@ function SourceStorageSettings({
 
   return (
     <section aria-labelledby="stored-files-title">
-      <h2 id="stored-files-title">Файлы и хранилище</h2>
+      <h2 tabIndex={-1} id="stored-files-title">Файлы и хранилище</h2>
       <p className="muted">
         Здесь находятся безопасные метаданные файлов, доступных для новых
         задач. Добавление файлов выполняется непосредственно при подготовке
@@ -9431,6 +9451,8 @@ function SettingsPage({
     ) ?? null;
   const credentialsUnavailable = credentialsLoading || Boolean(credentialsMessage);
   const [providerDetailsOpen, setProviderDetailsOpen] = useState(false);
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const compactPage = section === "files" || section === "diagnostics";
   const focusedSettingsLayout = section === "connections" || section === "appearance";
   const credentialScreenOpen = section === "connections" && (credentialProviderPickerOpen || credentialConfirmation !== null);
   useLayoutEffect(() => {
@@ -9500,9 +9522,9 @@ function SettingsPage({
         onCancel={closeCredentialConfirmation}
       />}
     </section>}
-    <section className="card wide settings-detail" data-focused-layout={focusedSettingsLayout || undefined} hidden={credentialScreenOpen}>
+    <section className="card wide settings-detail" data-compact-page={compactPage ? section : undefined} data-focused-layout={focusedSettingsLayout || undefined} hidden={credentialScreenOpen}>
       <header className="workspace-heading">
-        <h1 className="page-title">{section === "connections" ? "Подключения" : section === "appearance" ? "Оформление" : "Настройки"}</h1>
+        <h1 className="page-title">{section === "connections" ? "Подключения" : section === "appearance" ? "Оформление" : section === "files" ? "Хранилище" : section === "diagnostics" ? "Поддержка и диагностика" : "Настройки"}</h1>
         {section === "connections" && <p>Доступ к облаку и распознаванию управляется отдельно.</p>}
       </header>
       {!focusedSettingsLayout && <button type="button" className="settings-back" onClick={() => onSectionChange("overview")}>К настройкам</button>}
@@ -9580,8 +9602,8 @@ function SettingsPage({
                 </p>
               )}
               <div className="settings-account-panels">
-                <AccountSessionsPanel csrf={csrf} onCsrf={onCsrf} />
-                <AccountSecurityPanel csrf={csrf} onCsrf={onCsrf} />
+                <AccountSessionsPanel key={sessionRevision} csrf={csrf} onCsrf={onCsrf} />
+                <AccountSecurityPanel onSessionsChanged={() => setSessionRevision(value => value + 1)} csrf={csrf} onCsrf={onCsrf} />
               </div>
             </>
           )}
@@ -9640,7 +9662,7 @@ function SettingsPage({
             )}
             {retentionState === "ready" && accountPreferences && (
               <form
-                className="retention-preferences-form"
+                id="storage-retention-form" className="retention-preferences-form"
                 aria-label="Настройка хранения локальных файлов"
                 aria-busy={retentionMutation !== null || undefined}
                 onSubmit={saveRetentionPreference}
@@ -9696,7 +9718,15 @@ function SettingsPage({
             <section className="connection-workspace" aria-label="Подключения">
           <nav className="connection-group-nav" aria-label="На этой странице">
             <p className="connection-group-nav-title" aria-hidden="true">На этой странице</p>
-            <div className="connection-group-links">
+            <div className="connection-group-links" onClick={event => {
+              if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              const link = (event.target as HTMLElement).closest("a");
+              const target = link && document.getElementById(link.hash.slice(1));
+              if (target) {
+                target.focus({ preventScroll: true });
+                target.scrollIntoView?.({ block: "start" });
+              }
+            }}>
               <a href="#connection-providers"><span aria-hidden="true">↓</span> Провайдеры</a>
               <a href="#connection-storage"><span aria-hidden="true">↓</span> Облачные диски</a>
               <a href="#connection-computer"><span aria-hidden="true">↓</span> Компьютер</a>
@@ -9917,6 +9947,7 @@ function SettingsPage({
           </section>
           <section className="card connection-group" aria-labelledby="connection-storage">
           <h2 id="connection-storage" tabIndex={-1}>Облачные диски</h2>
+          <article className="card cloud-connection">
           <h3 id="connection-google-drive">Google Drive</h3>
           <p
             className={
@@ -9936,8 +9967,7 @@ function SettingsPage({
                     : "Google Drive подключён, но Google Picker пока не настроен."
                 : "Подключите Google Drive, чтобы выбирать файлы и папку результатов."}
           </p>
-          <article className="card">
-            <span className="tag">Google Drive</span>
+
             {googleLoading ? (
               <p>Проверяем статус подключения…</p>
             ) : googleConnection?.connected ? (
@@ -10041,7 +10071,7 @@ function SettingsPage({
             )}
           </article>
           <YandexDiskConnectionPanel csrf={csrf} onCsrf={onCsrf} />
-          <details id="google-maintenance-access" className="card technical-details" onToggle={(event) => { if (event.currentTarget.open && window.location.hash === "#google-maintenance-access") { event.currentTarget.scrollIntoView?.({block:"start"}); event.currentTarget.querySelector<HTMLElement>("summary")?.focus(); } }}>
+          <details id="google-maintenance-access" className="card technical-details cloud-connection" onToggle={(event) => { if (event.currentTarget.open && window.location.hash === "#google-maintenance-access") { event.currentTarget.scrollIntoView?.({block:"start"}); event.currentTarget.querySelector<HTMLElement>("summary")?.focus(); } }}>
             <summary className="summary-row">
               Расширенный доступ к готовым Google Docs
             </summary>
@@ -10104,6 +10134,14 @@ function SettingsPage({
           )}
         </div>
       )}
+      {section === "files" && <footer className="workspace-action-bar compact-settings-actions">
+        <button type="submit" form="storage-retention-form" aria-label="Сохранить срок хранения" disabled={retentionState !== "ready" || !!retentionMutation}>Сохранить срок</button>
+        <button className="primary" type="button" onClick={() => {
+          const target = document.getElementById("stored-files-title");
+          target?.focus({ preventScroll: true });
+          target?.scrollIntoView?.({ block: "start" });
+        }}>Посмотреть, что можно удалить</button>
+      </footer>}
       {focusedSettingsLayout && <footer className="workspace-action-bar">
         <button type="button" className="secondary" onClick={() => onSectionChange("overview")}>К настройкам</button>
       </footer>}
@@ -10549,7 +10587,7 @@ function DiagnosticsSettings({
           anchor.download = reportFileName(reportFormat);
           document.body.appendChild(anchor);
           anchor.click();
-          setExportState(`${formatLabel}-отчёт скачан.`);
+          setExportState(`${formatLabel}-отчёт передан браузеру. Проверьте сохранение файла.`);
         } catch {
           setExportState(
             `Не удалось скачать ${formatLabel}-отчёт. Повторите попытку.`,
@@ -10788,6 +10826,54 @@ function DiagnosticsSettings({
       </section>
       <section className="card" aria-labelledby="timeline-title">
         <h3 id="timeline-title">События диагностики</h3>
+        {period && (
+          <p className="muted">
+            Период: {formatDiagnosticsTime(period.start)} — {formatDiagnosticsTime(period.end)} ({diagnosticsTimeZoneLabel()})
+          </p>
+        )}
+        {eventsState === "loading" && timeline.length === 0 && (
+          <p role="status">Загружаем события…</p>
+        )}
+        {eventsState === "error" && !failedEventsCursor && (
+          <div className="error">
+            <p>Не удалось загрузить события.</p>
+            <button
+              type="button"
+              onClick={() => loadEvents(failedEventsCursor ?? undefined)}
+            >
+              Повторить загрузку событий
+            </button>
+          </div>
+        )}
+        {eventsState === "ready" && timeline.length === 0 && (
+          <p className="notice">За выбранный период событий нет.</p>
+        )}
+        {timeline.length > 0 && (
+          <details className="diagnostics-event-log">
+            <summary id="diagnostic-event-results">
+              Журнал событий · требует внимания {priorityTimeline.length} · информационных {informationalTimeline.length}
+            </summary>
+            {priorityTimeline.length > 0 && (
+              <ul className="diagnostics-events priority-events">
+                {priorityTimeline.map(renderDiagnosticEvent)}
+              </ul>
+            )}
+            {informationalTimeline.length > 0 && (
+              <details className="diagnostics-informational-events">
+                <summary>Информационные события ({informationalTimeline.length})</summary>
+                <ul className="diagnostics-events">
+                  {informationalTimeline.map(renderDiagnosticEvent)}
+                </ul>
+              </details>
+            )}
+            <CollectionPagination count={timeline.length} hasMore={Boolean(nextCursor)}
+              loading={eventsState === "loading" && eventsPagePendingRef.current}
+              disabled={eventsState === "loading"} targetId="diagnostic-event-results"
+              failure={eventsState === "error" && failedEventsCursor ? "Не удалось загрузить события." : undefined}
+              label="Показать ещё" retryLabel="Повторить загрузку событий"
+              onLoad={() => { if (nextCursor) loadEvents(nextCursor); }} />
+          </details>
+        )}
         <form
           className="diagnostics-export"
           aria-labelledby="diagnostics-export-title"
@@ -10867,7 +10953,7 @@ function DiagnosticsSettings({
                 <option value="7">7 дней</option>
               </select>
             </label>
-            <label>
+            <label className="desktop-report-format">
               Формат пакета
               <select
                 value={reportFormat}
@@ -10949,7 +11035,7 @@ function DiagnosticsSettings({
               className="primary"
               disabled={exportPending}
               aria-busy={exportPending || undefined}
-              onClick={() => exportReport(reportFormat)}
+              data-selected-report="" onClick={() => exportReport(reportFormat)}
             >
               Скачать диагностический пакет
             </button>
@@ -10963,54 +11049,6 @@ function DiagnosticsSettings({
             </p>
           )}
         </form>
-        {period && (
-          <p className="muted">
-            Период: {formatDiagnosticsTime(period.start)} — {formatDiagnosticsTime(period.end)} ({diagnosticsTimeZoneLabel()})
-          </p>
-        )}
-        {eventsState === "loading" && timeline.length === 0 && (
-          <p role="status">Загружаем события…</p>
-        )}
-        {eventsState === "error" && !failedEventsCursor && (
-          <div className="error">
-            <p>Не удалось загрузить события.</p>
-            <button
-              type="button"
-              onClick={() => loadEvents(failedEventsCursor ?? undefined)}
-            >
-              Повторить загрузку событий
-            </button>
-          </div>
-        )}
-        {eventsState === "ready" && timeline.length === 0 && (
-          <p className="notice">За выбранный период событий нет.</p>
-        )}
-        {timeline.length > 0 && (
-          <details className="diagnostics-event-log">
-            <summary id="diagnostic-event-results">
-              Журнал событий · требует внимания {priorityTimeline.length} · информационных {informationalTimeline.length}
-            </summary>
-            {priorityTimeline.length > 0 && (
-              <ul className="diagnostics-events priority-events">
-                {priorityTimeline.map(renderDiagnosticEvent)}
-              </ul>
-            )}
-            {informationalTimeline.length > 0 && (
-              <details className="diagnostics-informational-events">
-                <summary>Информационные события ({informationalTimeline.length})</summary>
-                <ul className="diagnostics-events">
-                  {informationalTimeline.map(renderDiagnosticEvent)}
-                </ul>
-              </details>
-            )}
-            <CollectionPagination count={timeline.length} hasMore={Boolean(nextCursor)}
-              loading={eventsState === "loading" && eventsPagePendingRef.current}
-              disabled={eventsState === "loading"} targetId="diagnostic-event-results"
-              failure={eventsState === "error" && failedEventsCursor ? "Не удалось загрузить события." : undefined}
-              label="Показать ещё" retryLabel="Повторить загрузку событий"
-              onLoad={() => { if (nextCursor) loadEvents(nextCursor); }} />
-          </details>
-        )}
       </section>
       <section
         className="card pwa-diagnostics-card"
@@ -11151,6 +11189,10 @@ function DiagnosticsSettings({
         )}
         </details>
       </section>
+      <footer className="workspace-action-bar compact-settings-actions">
+        <button type="button" disabled={exportPending} onClick={() => exportReport("md")}>Скачать Markdown</button>
+        <button type="button" className="primary" disabled={exportPending} onClick={() => exportReport("json")}>Скачать JSON</button>
+      </footer>
     </div>
   );
 }
@@ -11509,6 +11551,7 @@ function PlatformShell() {
           <button type="button" className="primary" onClick={checkSession}>
             Повторить проверку
           </button>
+          <PublicInfoLinks />
         </section>
       </StudioLoginShell>
     );

@@ -5598,15 +5598,9 @@ def list_elevenlabs_accounts(
     return {"accounts": accounts, "server_time": current.isoformat()}
 
 
-@app.post("/api/provider-accounts/elevenlabs/{credential_id}/refresh")
-def refresh_elevenlabs_account(
-    credential_id: str,
-    response: Response,
-    pair=Depends(require_csrf),
-    db: Session=Depends(get_db),
-):
-    _, user = pair
-    limiter.check("provider-account:refresh:" + user.id, 30, 3600)
+def _owned_active_elevenlabs_credential(
+    db: Session, user: User, credential_id: str
+) -> ProviderCredential:
     credential = db.get(ProviderCredential, credential_id)
     if (
         credential is None
@@ -5616,6 +5610,39 @@ def refresh_elevenlabs_account(
         or credential.deleted_at is not None
     ):
         raise HTTPException(404, "Не найдено")
+    return credential
+
+
+@app.get("/api/provider-accounts/elevenlabs/{credential_id}")
+def get_elevenlabs_account(
+    credential_id: str,
+    response: Response,
+    pair=Depends(current_session),
+    db: Session=Depends(get_db),
+):
+    _, user = pair
+    limiter.check("provider-account:list:" + user.id, 240, 3600)
+    credential = _owned_active_elevenlabs_credential(db, user, credential_id)
+    current = utcnow()
+    account = _refresh_elevenlabs_account_payload(
+        db, user, credential, now=current, force=False
+    )
+    db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return {"account": account, "server_time": current.isoformat()}
+
+
+@app.post("/api/provider-accounts/elevenlabs/{credential_id}/refresh")
+def refresh_elevenlabs_account(
+    credential_id: str,
+    response: Response,
+    pair=Depends(require_csrf),
+    db: Session=Depends(get_db),
+):
+    _, user = pair
+    limiter.check("provider-account:refresh:" + user.id, 30, 3600)
+    credential = _owned_active_elevenlabs_credential(db, user, credential_id)
     current = utcnow()
     account = _refresh_elevenlabs_account_payload(
         db, user, credential, now=current, force=True
