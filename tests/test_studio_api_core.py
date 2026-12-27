@@ -1704,8 +1704,11 @@ def test_elevenlabs_account_routes_are_owner_scoped_no_store_and_never_echo_secr
         WorkspaceUsageSnapshot,
     )
 
+    subscription_requests = []
+
     class AccountTransport:
         def fetch_subscription(self, api_key):
+            subscription_requests.append(api_key)
             assert api_key == "private-elevenlabs-account-key"
             return SubscriptionSnapshot(
                 tier="creator",
@@ -1782,6 +1785,38 @@ def test_elevenlabs_account_routes_are_owner_scoped_no_store_and_never_echo_secr
         {"product_type": "speech-to-text", "credits": "42.00000000"}
     ]
 
+    owner_headers = {"origin": "https://studio.test", "x-csrf-token": owner_csrf}
+    other_credential = owner.post(
+        "/api/credentials",
+        json={
+            "provider": "elevenlabs",
+            "label": "Другой профиль",
+            "raw_value": "unused-account-key",
+        },
+        headers=owner_headers,
+    )
+    assert other_credential.status_code == 200
+    non_elevenlabs = owner.post(
+        "/api/credentials",
+        json={"provider": "openai", "label": "OpenAI", "raw_value": "private-openai-key"},
+        headers=owner_headers,
+    )
+    assert non_elevenlabs.status_code == 200
+
+    scoped_path = f"/api/provider-accounts/elevenlabs/{credential_id}"
+    assert TestClient(app).get(scoped_path).status_code == 401
+    assert other.get(scoped_path).status_code == 404
+    assert owner.get(
+        f"/api/provider-accounts/elevenlabs/{non_elevenlabs.json()['id']}"
+    ).status_code == 404
+    selected = owner.get(scoped_path)
+    assert selected.status_code == 200
+    assert selected.headers["cache-control"] == "no-store"
+    assert selected.headers["pragma"] == "no-cache"
+    assert selected.json()["account"] == account
+    assert secret not in selected.text
+    assert subscription_requests == [secret]
+
     refreshed = owner.post(
         f"/api/provider-accounts/elevenlabs/{credential_id}/refresh",
         headers={"origin": "https://studio.test", "x-csrf-token": owner_csrf},
@@ -1797,6 +1832,10 @@ def test_elevenlabs_account_routes_are_owner_scoped_no_store_and_never_echo_secr
         ).status_code
         == 404
     )
+    assert subscription_requests == [secret, secret]
+    assert owner.post(f"/api/credentials/{credential_id}/revoke", headers=owner_headers).status_code == 200
+    assert owner.get(scoped_path).status_code == 404
+    assert subscription_requests == [secret, secret]
 
 
 def test_deleted_credential_is_terminal_hidden_and_delete_replay_is_idempotent():

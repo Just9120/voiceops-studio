@@ -1,3 +1,4 @@
+import { isIsoDate, boundedString } from "./responseGuards";
 import { isApprovedTranscriptUrl } from "./outputUrls";
 import { api } from "./apiClient";
 import {
@@ -744,14 +745,6 @@ function parseOptionalOutputFolder(
   return { name, web_view_url: webViewUrl };
 }
 
-function boundedString(value: unknown, maxLength: number): string | null {
-  return typeof value === "string" &&
-    value.trim().length > 0 &&
-    value.length <= maxLength
-    ? value
-    : null;
-}
-
 function nullableBoundedString(
   value: unknown,
   maxLength: number,
@@ -770,15 +763,6 @@ function isNullableNonNegativeInteger(
   value: unknown,
 ): value is number | null {
   return value === null || isNonNegativeInteger(value);
-}
-
-function isIsoDate(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= 64 &&
-    Number.isFinite(Date.parse(value))
-  );
 }
 
 function isNullableIsoDate(value: unknown): value is string | null {

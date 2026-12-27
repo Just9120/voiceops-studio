@@ -384,9 +384,8 @@ describe("Login auth boundary", () => {
     await userEvent.type(screen.getByLabelText("Пароль"), "password-long");
     await userEvent.click(screen.getByRole("button", { name: "Войти" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Введите код из приложения-аутентификатора или резервный код",
-    );
+    expect(await screen.findByLabelText("Одноразовый код")).toHaveAccessibleDescription(/Введите код из приложения-аутентификатора/);
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByLabelText("Одноразовый код")).toHaveAttribute(
       "autocomplete",
       "one-time-code",
@@ -398,6 +397,7 @@ describe("Login auth boundary", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Код не принят. Введите актуальный код из приложения.",
     );
+    expect(screen.getByLabelText("Одноразовый код")).toHaveFocus();
 
     await userEvent.click(screen.getByRole("button", { name: "Использовать резервный код" }));
     const recoveryCode = screen.getByLabelText("Резервный код");

@@ -95,7 +95,7 @@ export function YandexDiskConnectionPanel({ csrf, onCsrf }: { csrf: string; onCs
     finally { if (alive.current) setPending(false); }
   }
 
-  return <article className="card" aria-labelledby="yandex-disk-connection-title">
+  return <article className="card cloud-connection" aria-labelledby="yandex-disk-connection-title">
     <h3 id="yandex-disk-connection-title">Яндекс Диск</h3>
     <p>Отдельное подключение для чтения записей и сохранения транскрипций как DOCX.</p>
     <p role="status">{loading ? "Проверяем подключение…" : connection === null ? "Состояние подключения не подтверждено." : connection.connected ? "Яндекс Диск подключён." : "Яндекс Диск не подключён."}</p>

@@ -5544,3 +5544,92 @@ button.companion-device-entry[data-ready] {
 }
 .server-copy-options input[type="checkbox"] { width: 1.1rem; min-width: 1.1rem; margin-top: .2rem; }
 .server-copy-options p { margin: .5rem 0 0; }
+
+/* The shared glyph in this project points down before rotation. */
+.settings-entry-arrow { rotate: -90deg; }
+.connection-provider-details[open] .settings-entry-arrow { rotate: 0deg; }
+@media (max-width: 480px) {
+  .segment-editor .segment-boundaries { grid-template-columns: minmax(0, 1fr); }
+  .segment-editor .segment-error { scroll-margin-bottom: calc(10rem + env(safe-area-inset-bottom)); }
+  .segment-editor .segment-boundaries input { scroll-margin-bottom: calc(14rem + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 768px) {
+  #root:has(.app-brand) .pwa-connectivity:not([hidden]) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  #root:has(.pwa-connectivity:not([hidden])) .app-brand .app-personal-badge { display: none; }
+  #root:has(.pwa-connectivity:not([hidden])) .app-brand::after {
+    content: "Без сети";
+    font-weight: 600;
+    margin-left: auto;
+    color: var(--studio-text);
+    background: var(--studio-soft);
+    font-size: .8rem;
+    padding: .2rem .45rem;
+    border-radius: .5rem;
+  }
+}
+
+.compact-settings-actions { display: none; }
+.connection-group .cloud-connection {
+  min-inline-size: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: 10px;
+  padding: .65rem .75rem;
+  background: var(--studio-soft);
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
+.connection-group .cloud-connection > :is(h3,summary) { margin: 0; font-size: 1rem; font-weight: 600; }
+.connection-group .cloud-connection > p { margin-block: .35rem; }
+.connection-group h2:focus { outline: 2px solid var(--studio-focus); outline-offset: .2rem; }
+@media (max-width: 600px) {
+  .settings-detail[data-compact-page] {
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+  .settings-detail[data-compact-page] .settings-section-tabs,
+  .settings-detail[data-compact-page] .desktop-report-format,
+  .settings-detail[data-compact-page] [data-selected-report],
+  .settings-detail[data-compact-page] .retention-preferences-form button,
+  .settings-detail[data-compact-page] .diagnostics-page > h2 { display: none; }
+  .settings-detail[data-compact-page] :is(.diagnostics-page,.settings-storage-workbench:not([hidden]),.settings-storage-policy) {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: .875rem;
+  }
+  .settings-storage-workbench .settings-storage-policy { order: -1; }
+  .settings-storage-policy .retention-preferences { order: -1; }
+  .settings-storage-policy > h3 { order: -2; margin: 0; }
+  .diagnostics-page > [aria-labelledby="timeline-title"] { order: -1; }
+  .diagnostics-page > .notice { order: -2; }
+  .settings-detail[data-compact-page] :is(input, select, button, summary, [tabindex]) {
+    scroll-margin-block: 1rem calc(8.5rem + env(safe-area-inset-bottom));
+  }
+  .settings-detail[data-compact-page] .compact-settings-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: calc(.75rem + env(safe-area-inset-bottom));
+  }
+  .compact-settings-actions button { min-height: 44px; }
+}
+
+.connection-group-links a { text-decoration: none; font-size: .9rem; font-weight: 600; }
+.connection-group-links a:hover { text-decoration: underline; }
+@media (max-width: 600px) {
+  .settings-detail[data-compact-page] .page-title { font-size: clamp(1.2rem, 6vw, 1.625rem); }
+  .settings-detail[data-compact-page] .settings-storage-policy { display: contents; }
+  .settings-storage-policy > :not(h3, .retention-preferences) { order: 1; }
+  .settings-detail[data-compact-page] .retention-preferences { order: -1; }
+  .settings-detail[data-compact-page] .settings-storage-policy > h3 { order: -2; }
+  .settings-detail[data-compact-page] .diagnostics-export { margin-top: 1rem; }
+  .settings-landing .settings-landing-panel, .settings-detail[data-compact-page] .card { border-radius: 1.25rem; }
+}

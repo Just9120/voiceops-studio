@@ -187,7 +187,7 @@ export function parseSttDictionaryCollection(value: unknown): SttDictionary[] | 
 
 export async function requestSttDictionaries(signal?: AbortSignal) {
   const dictionaries = parseSttDictionaryCollection(
-    await api<unknown>("/stt/dictionaries", { signal }),
+    await api<unknown>("/stt/dictionaries", { signal, cache: "no-store" }),
   );
   if (!dictionaries) throw new Error("invalid_stt_dictionary_collection");
   return dictionaries;

@@ -1,3 +1,4 @@
+import { boundedString } from "./responseGuards";
 import type { JobСтатус } from "./jobModel";
 import { parseLongMediaPreflight, type LongMediaPreflight } from "./longMediaPreflight";
 
@@ -318,14 +319,6 @@ export function parseOutputReconciliationCheckResponse(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function boundedString(value: unknown, maxLength: number): string | null {
-  return typeof value === "string" &&
-    value.trim().length > 0 &&
-    value.length <= maxLength
-    ? value
-    : null;
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
