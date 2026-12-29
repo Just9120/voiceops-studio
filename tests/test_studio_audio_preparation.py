@@ -109,7 +109,7 @@ def test_probe_uses_allowlisted_command_and_reduces_metadata():
         )
 
     result = probe_media(Path("private-input.wav"), runner=runner)
-    assert result == AudioProbe(12.5, "wav", "pcm_s16le", 48000, 2, "stereo")
+    assert result == AudioProbe(12.5, "wav", "pcm_s16le", 48000, 2, "stereo", has_video=True, start_seconds=0.0)
     assert "private" not in repr(result)
 
 
@@ -433,7 +433,7 @@ def test_processing_drains_large_stderr_but_exposes_only_safe_category(monkeypat
 
 
 @pytest.mark.parametrize("output_format", ["wav", "flac", "copy"])
-def test_real_ffmpeg_processing_with_size_budget_and_progress(tmp_path, output_format):
+def test_real_ffmpeg_processing_with_size_budget_and_progress(tmp_path, output_format, monkeypatch):
     import shutil
     import wave
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
@@ -447,8 +447,11 @@ def test_real_ffmpeg_processing_with_size_budget_and_progress(tmp_path, output_f
     output = tmp_path / ("processed.wav" if output_format == "copy" else f"processed.{output_format}")
     concat = tmp_path / "inputs.txt"
     concat.write_text("file 'synthetic.wav'\n", encoding="utf-8")
+    # Keep FFmpeg's concat URL relative so a Windows sandbox path containing
+    # a literal # is not interpreted as a URL fragment.
+    monkeypatch.chdir(tmp_path)
     command = build_ffmpeg_command([source], output, options(output_format=output_format),
-                                   [probe_media(source)], concat_list_path=concat)
+                                   [probe_media(source)], concat_list_path=Path(concat.name))
     command[-1:-1] = ["-fs", "1048576"]
     progress = []
     run_processing(command, expected_duration_seconds=0.1, progress_callback=progress.append)

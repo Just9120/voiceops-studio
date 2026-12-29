@@ -5637,6 +5637,7 @@ describe("Studio PWA", () => {
       ),
     ).toBe(false);
 
+    expect(screen.getByText(/Совместимую аудиодорожку извлечём/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Изменить план" }));
     await userEvent.type(
       screen.getByLabelText("Название документа задачи 1"),

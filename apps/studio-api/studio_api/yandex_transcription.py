@@ -240,7 +240,7 @@ class YandexTranscriptionTransport:
 
     def _load_result(self, operation: SttProviderOperation) -> ElevenLabsTranscriptResult:
         from .provider_result_cache import load_operation_result
-        return load_operation_result(operation, settings=self.settings)
+        return load_operation_result(operation, settings=self.settings, db=self.db)
 
 
 def _decode_streaming_json(response: httpx.Response) -> list[Mapping[str, Any]]:

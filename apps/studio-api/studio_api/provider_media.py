@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 from .stage_timings import stage_interval
 from .media_preparation import (PreparedMediaBatch, PreparedMediaInput, MediaPreparationError, MediaPreparationReason,
     _copy_input, _probe_duration_seconds, _probe_source_creation_time, _safe_input_suffix,
-    _validated_manual_clip_bounds, _validated_output_size, _validate_whole_source_duration)
+    _validated_manual_clip_bounds, _validated_output_size, _validate_whole_source_duration,
+    _try_copy_video_track, requires_video_audio_extraction)
 from .preparation_control import controlled_runner
 
 
@@ -39,15 +40,23 @@ def whole_file_preparer(provider, *, diarize=False):
             if provider == "tbank": command += ["-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "64k"]
             else: command += ["-c:a", "flac", "-sample_fmt", "s16"]
             command += ["-threads", "2", "-fs", str(maximum + 65536), str(target)]
-            try:
-                with stage_interval("media_transform"):
-                    run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1800)
-            except FileNotFoundError as exc:
-                raise MediaPreparationError(MediaPreparationReason.ffmpeg_unavailable) from exc
-            except subprocess.TimeoutExpired as exc:
-                raise MediaPreparationError(MediaPreparationReason.media_preparation_timeout) from exc
-            except (subprocess.CalledProcessError, OSError) as exc:
-                raise MediaPreparationError(MediaPreparationReason.media_preparation_failed) from exc
+            copy_requested = (
+                media_clip_start_seconds is None and media_clip_end_seconds is None
+                and requires_video_audio_extraction(mime_type)
+            )
+            copied = _try_copy_video_track(
+                run, source, target, provider=provider, max_bytes=maximum, expected_duration=duration,
+            ) if copy_requested else None
+            if copied is None:
+                try:
+                    with stage_interval("media_transform"):
+                        run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1800)
+                except FileNotFoundError as exc:
+                    raise MediaPreparationError(MediaPreparationReason.ffmpeg_unavailable) from exc
+                except subprocess.TimeoutExpired as exc:
+                    raise MediaPreparationError(MediaPreparationReason.media_preparation_timeout) from exc
+                except (subprocess.CalledProcessError, OSError) as exc:
+                    raise MediaPreparationError(MediaPreparationReason.media_preparation_failed) from exc
             size = _validated_output_size(target, maximum)
             # A size-limited FFmpeg output is never a successful truncated transcript input.
             rendered_duration = _probe_duration_seconds(run, target)

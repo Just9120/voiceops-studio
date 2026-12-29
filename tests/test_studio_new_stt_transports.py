@@ -156,6 +156,12 @@ def test_gemini_verbatim_and_file_cleanup_on_success_and_failure(gemini_state, f
     assert (operation.external_file_deleted_at is None) is (failure == "cleanup")
     assert calls[-1] == ("DELETE", "/v1beta/files/synthetic")
     if failure in {None, "cleanup"}:
+        job = db.get(TranscriptionJob, "job")
+        previous = job.language
+        job.language = "changed"
+        with pytest.raises(ElevenLabsTranscriptionError):
+            load_operation_result(operation, settings=settings)
+        job.language = previous
         restored = load_operation_result(operation, settings=settings)
         assert restored.text == "Привет, мир!"
         restored.revoke()

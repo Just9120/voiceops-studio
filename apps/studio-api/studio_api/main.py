@@ -4126,7 +4126,7 @@ def create_transcription_job(project_id: str, data: TranscriptionJobCreateIn, re
         for source in sources
     ):
         raise HTTPException(409, "Используйте пакетную проверку для явного решения")
-    job=TranscriptionJob(project_id=p.id, owner_user_id=user.id, trace_id=getattr(request.state,"trace_id",None), status=JobStatus.queued, provider_credential_id=provider_credential_id, title=clean_job_title(data.title), language=language, options_json=options_json, media_timeline_version=2)
+    job=TranscriptionJob(project_id=p.id, owner_user_id=user.id, trace_id=getattr(request.state,"trace_id",None), status=JobStatus.queued, provider="elevenlabs", provider_credential_id=provider_credential_id, title=clean_job_title(data.title), language=language, options_json=options_json, media_timeline_version=2)
     job.output_provider=p.output_provider
     job.apply_output_folder_snapshot(folder_id=output_folder_id, folder_url=p.output_drive_folder_url, folder_name=p.output_drive_folder_name)
     db.add(job); db.flush()

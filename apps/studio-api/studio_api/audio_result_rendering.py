@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import json
 import math
 import hashlib
@@ -10,7 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .stage_timings import stage_interval, stage_source
-from .audio_preparation import AudioOutputFormat, AudioPreparationError, AudioPreparationReason, build_ffmpeg_command, probe_media, render_output_filename, run_processing, trim_range
+from .audio_remux import audio_track_format, verify_copy_identity, verify_remuxed_track
+from .audio_preparation import FFMPEG_PROCESS_TIMEOUT_SECONDS, AudioOutputFormat, AudioPreparationError, AudioPreparationReason, build_ffmpeg_command, build_preview, probe_media, render_output_filename, run_processing, trim_range, verify_media_integrity
 from .audio_timeline import AudioTimeline, AudioTimelineError
 from .media_context import load_prepared_audio_timeline, parse_prepared_audio_context
 from .audio_preparation_service import AudioPreparationServiceError, AudioPreparationServiceReason, deserialize_options, serialize_options
@@ -292,14 +294,19 @@ def render_audio_result(db, *, job, root, settings, output_root=None, paths=None
         except ValueError as exc:
             raise AudioPreparationError(AudioPreparationReason.timeline_unavailable) from exc
     creation_time = _earliest_creation_time(job)
-    extension = _output_extension(job, options, paths)
+    track = _video_copy_track(job, options, paths, probes)
+    extension = track.extension if track else _output_extension(job, options, paths)
     output_root = output_root or root
     output_path = output_root / f"processed-output.{extension}"
     concat_path = None
-    if options.output_format is AudioOutputFormat.copy:
+    direct_audio_copy = track is not None and len(paths) == 1
+    if options.output_format is AudioOutputFormat.copy and not direct_audio_copy:
         concat_path = root / "concat-inputs.txt"
         concat_path.write_text(
-            "".join(f"file '{path.name}'\n" for path in paths),
+            "".join(
+                f"file '{path.name}'\n" + (f"duration {probe.duration_seconds:.9f}\n" if track else "")
+                for path, probe in zip(paths, probes, strict=True)
+            ),
             encoding="utf-8",
         )
     command = build_ffmpeg_command(
@@ -311,6 +318,7 @@ def render_audio_result(db, *, job, root, settings, output_root=None, paths=None
         creation_time=creation_time,
         retained_recipe=recipe,
         filter_script_path=root / "retained-frames.ffgraph" if recipe else None,
+        direct_audio_copy=direct_audio_copy,
     )
     output_budget = min(
         getattr(settings, "audio_preparation_max_output_bytes", settings.source_max_upload_bytes),
@@ -347,6 +355,18 @@ def render_audio_result(db, *, job, root, settings, output_root=None, paths=None
     if output_size >= output_budget:
         raise AudioPreparationError(AudioPreparationReason.output_too_large)
     output_probe = probe_media(output_path, runner=runner) if runner else probe_media(output_path)
+    if track is not None:
+        combined_probe = replace(probes[0], duration_seconds=sum(probe.duration_seconds for probe in probes))
+        verify_remuxed_track(combined_probe, output_probe, track)
+        if direct_audio_copy:
+            verify_copy_identity(
+                paths[0], output_path, original=probes[0], output=output_probe,
+                runner=runner or subprocess.run, timeout=FFMPEG_PROCESS_TIMEOUT_SECONDS,
+            )
+        elif runner:
+            verify_media_integrity(output_path, runner=runner)
+        else:
+            verify_media_integrity(output_path)
     if preview and output_probe.duration_seconds > 31:
         raise AudioPreparationError(AudioPreparationReason.processing_failed)
     if output_size <= 0:
@@ -366,7 +386,7 @@ def render_audio_result(db, *, job, root, settings, output_root=None, paths=None
     )
     if options.output_format is AudioOutputFormat.copy:
         output_filename = f"{Path(output_filename).stem}.{extension}"
-    mime_type = _output_mime(options, job)
+    mime_type = track.mime_type if track else _output_mime(options, job)
     for source, identity in selected_inputs:
         check()
         _verify_input_identity(db, source, identity)
@@ -404,6 +424,29 @@ def render_audio_result(db, *, job, root, settings, output_root=None, paths=None
 def _earliest_creation_time(job) -> datetime | None:
     values = [item.source.source_created_at for item in job.inputs if item.source and item.source.source_created_at]
     return min((_naive_utc(value) for value in values), default=None)
+
+
+def _video_copy_track(job, options, paths, probes):
+    if options.output_format is not AudioOutputFormat.copy:
+        return None
+    first_video = next((probe for probe in probes if probe.has_video), None)
+    if first_video is None:
+        return None
+    track = audio_track_format(first_video)
+    if track is not None and (
+        _output_extension(job, options, paths) == track.extension and _output_mime(options, job) == track.mime_type
+    ):
+        # The existing copy command already selects the audio stream. Keep
+        # byte stability when its recorded output has the same identity.
+        return None
+    if job.status.value == "completed":
+        # Render an existing copy according to the recorded output identity.
+        # An older worker could have completed it during a rolling deployment.
+        if (track is None or job.output_mime_type != track.mime_type
+            or Path(job.output_filename or "").suffix.lower() != f".{track.extension}"):
+            return None
+    build_preview(probes, (), options, audio_only_copy=True)
+    return track
 
 
 def _output_extension(job, options, paths) -> str:

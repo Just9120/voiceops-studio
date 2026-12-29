@@ -136,7 +136,7 @@ def process_claimed_audio_preparation_job(
                 report_work("media_probe", len(probes), len(paths), "files")
                 with stage_source(item.source_id):
                     probes.append(probe_media(path, runner=runner) if runner else probe_media(path))
-            preview = build_preview(probes, (), options)
+            preview = build_preview(probes, (), options, audio_only_copy=True)
             remaining_points, remaining_duration = MAX_WAVEFORM_POINTS, preview.input_duration_seconds
             trim_start, trim_end = trim_range(options, preview.input_duration_seconds)
             for index, path in enumerate(paths):

@@ -150,13 +150,17 @@ class _YandexDb:
             owner_user_id="owner",
             project_id="project",
             attempt_count=1,
-            operating_mode="standard",
+            operating_mode="standard", provider="yandex", options_json=None, language="ru",
+            media_timeline_version=2, media_clip_start_seconds=None, media_clip_end_seconds=None,
         )
+        self.relation = SimpleNamespace(id="job-source", job_id="job", position=0, transcript_timeline_json=None,
+            source=SimpleNamespace(id="source", project_id="project", size_bytes=8, drive_file_id=None,
+                drive_revision_id=None, drive_sha256_checksum=None, drive_md5_checksum=None))
         self.operation = None
         self.commits = 0
 
     def get(self, _model, row_id):
-        return self.job if row_id == self.job.id else None
+        return {self.job.id: self.job, self.relation.id: self.relation}.get(row_id)
 
     def execute(self, _statement):
         return _ScalarResult(self.operation)
