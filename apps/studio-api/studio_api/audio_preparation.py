@@ -103,6 +103,8 @@ class AudioProbe:
     sample_rate: int
     channels: int
     channel_layout: str | None
+    has_video: bool = False
+    start_seconds: float | None = None
 
     @property
     def copy_signature(self) -> tuple[str, str, int, int, str | None]:
@@ -293,7 +295,14 @@ def probe_media(
         if exc.reason is not AudioPreparationReason.invalid_input:
             raise
         duration = _scan_audio_duration(path, runner=runner)
-    return AudioProbe(duration, format_name, codec, sample_rate, channels, channel_layout)
+    try:
+        start_seconds = float(stream.get("start_time", "0"))
+        if not math.isfinite(start_seconds):
+            start_seconds = None
+    except (TypeError, ValueError):
+        start_seconds = None
+    has_video = any(isinstance(item, dict) and item.get("codec_type") == "video" for item in streams)
+    return AudioProbe(duration, format_name, codec, sample_rate, channels, channel_layout, has_video, start_seconds)
 
 
 @worker_operation("media_analysis", FFMPEG_ANALYSIS_TIMEOUT_SECONDS + 30)
@@ -359,6 +368,8 @@ def build_preview(
     probes: Sequence[AudioProbe],
     silence_durations: Iterable[float],
     options: AudioPreparationOptions,
+    *,
+    audio_only_copy: bool = False,
 ) -> AudioPreview:
     if not probes or len(probes) > MAX_AUDIO_INPUTS:
         raise AudioPreparationError(AudioPreparationReason.invalid_input)
@@ -366,6 +377,11 @@ def build_preview(
     if total <= 0 or total > MAX_AUDIO_DURATION_SECONDS:
         raise AudioPreparationError(AudioPreparationReason.invalid_input)
     copy_compatible = all(probe.copy_signature == probes[0].copy_signature for probe in probes[1:])
+    if audio_only_copy and any(probe.has_video for probe in probes):
+        from .audio_remux import audio_track_format
+        copy_compatible = copy_compatible and all(
+            not probe.has_video or audio_track_format(probe) is not None for probe in probes
+        )
     if options.output_format is AudioOutputFormat.copy and not copy_compatible:
         raise AudioPreparationError(AudioPreparationReason.copy_incompatible)
     if options.mono_mode is AudioMonoMode.right and any(probe.channels < 2 for probe in probes):
@@ -388,24 +404,26 @@ def build_ffmpeg_command(
     creation_time: datetime | None = None,
     retained_recipe=None,
     filter_script_path: Path | None = None,
+    direct_audio_copy: bool = False,
 ) -> list[str]:
     preview = build_preview(probes, (), options)
     if len(input_paths) != len(probes) or not input_paths:
         raise AudioPreparationError(AudioPreparationReason.invalid_input)
     if options.output_format is AudioOutputFormat.copy:
-        if not preview.copy_compatible or concat_list_path is None:
+        if (
+            not preview.copy_compatible
+            or (concat_list_path is None and not direct_audio_copy)
+            or (direct_audio_copy and len(input_paths) != 1)
+        ):
             raise AudioPreparationError(AudioPreparationReason.copy_incompatible)
         command = [
             "ffmpeg",
             "-v",
             "error",
             "-xerror",
-            "-f",
-            "concat",
-            "-safe",
-            "1",
-            "-i",
-            str(concat_list_path),
+            *(["-i", str(input_paths[0])] if direct_audio_copy else [
+                "-f", "concat", "-safe", "1", "-i", str(concat_list_path),
+            ]),
             "-map",
             "0:a:0",
             "-c:a",

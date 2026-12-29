@@ -291,7 +291,7 @@ def fake_source(db, *, job_id, job_source_id, lease_owner_id, lease_generation, 
     src = rel.source
     stream = BytesIO(b"audio")
     try:
-        yield MaterializedJobSource(MaterializedSourceIdentity(job_id, rel.id, src.id), rel.position, src.original_filename, src.mime_type, 5, stream, source_type=src.source_type.value, source_created_at=src.source_created_at, source_created_at_provenance=src.source_created_at_provenance)
+        yield MaterializedJobSource(MaterializedSourceIdentity(job_id, rel.id, src.id), rel.position, src.original_filename, src.mime_type, 5, stream, source_type=src.source_type.value, source_created_at=src.source_created_at, source_created_at_provenance=src.source_created_at_provenance, content_digest="a" * 64)
     finally:
         stream.close()
 
@@ -1628,6 +1628,9 @@ def test_explicit_partial_resume_calls_only_unfinished_provider_part(db, models,
 
     @contextmanager
     def prepare(**kwargs):
+        if preparation_preferences:
+            assert kwargs["completed_prefix"] == 1
+            assert [(p["start_seconds"], p["end_seconds"]) for p in kwargs["pinned_part_plan"]] == [(0, 10), (8, 13)]
         preparation_preferences.append(kwargs["prefer_whole_recording"])
         streams = [BytesIO(b"one"), BytesIO(b"two")]
         try:
@@ -1701,6 +1704,24 @@ def test_explicit_partial_resume_calls_only_unfinished_provider_part(db, models,
             )
 
     transport = ResumeTransport()
+    # A changed version under the same source ID must fail before preparing or billing.
+    for obj, field, replacement in ((rel.source, "drive_revision_id", "replaced"),
+                                    (job, "language", "fr"), (rel, "position", 17)):
+        original = getattr(obj, field)
+        setattr(obj, field, replacement)
+        db.commit()
+        with pytest.raises(JobElevenLabsTranscriptionError, match="retry_state_persistence_failed"):
+            with run_boundary(db, models, job, rel, transport, now, media_preparer=prepare):
+                pytest.fail("changed input reused")
+        setattr(obj, field, original)
+        db.commit()
+    from types import SimpleNamespace
+    from studio_api.provider_part_checkpoints import load_provider_part_checkpoints, ProviderPartCheckpointError
+    with pytest.raises(ProviderPartCheckpointError, match="scope_conflict"):
+        load_provider_part_checkpoints(db, job_id=job.id, job_source_id=rel.id, settings=Settings(),
+            parts=[SimpleNamespace(timeline_offset_seconds=0, duration_seconds=10), None],
+            now=now, content_digest="b" * 64)
+    assert not transport.calls and len(preparation_preferences) == 1
     with run_boundary(db, models, job, rel, transport, now, media_preparer=prepare) as result:
         assert result.text == "alpha beta"
     assert transport.calls == 1

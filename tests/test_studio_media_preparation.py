@@ -135,6 +135,7 @@ def test_video_input_is_extracted_to_bounded_aac_m4a_and_cleaned(tmp_path):
         byte_count=15,
         max_output_bytes=100,
         runner=runner,
+        allow_stream_copy=False,
         temporary_directory=str(tmp_path),
     ) as prepared:
         assert prepared.filename == "private meeting.m4a"
@@ -235,6 +236,7 @@ def test_video_extraction_rejects_missing_empty_and_oversized_outputs(tmp_path):
                 byte_count=5,
                 max_output_bytes=5,
                 runner=runner,
+                allow_stream_copy=False,
                 temporary_directory=str(tmp_path),
             ):
                 pass
@@ -256,6 +258,7 @@ def test_prepared_context_preserves_caller_exceptions(tmp_path):
             byte_count=5,
             max_output_bytes=100,
             runner=runner,
+            allow_stream_copy=False,
             temporary_directory=str(tmp_path),
         ):
             raise sentinel
@@ -401,7 +404,7 @@ def test_video_extraction_flows_into_probe_and_single_prepared_part(tmp_path):
         runner=runner,
         temporary_directory=str(tmp_path),
     ) as batch:
-        assert [command[0] for command in commands] == ["ffprobe", "ffmpeg", "ffprobe"]
+        assert [command[0] for command in commands] == ["ffprobe", "ffprobe", "ffmpeg", "ffprobe"]
         assert len(batch.parts) == 1
         assert batch.parts[0].audio_extracted is True
         assert batch.parts[0].filename == "private.m4a"
@@ -825,3 +828,56 @@ def test_unselected_over_limit_video_is_rejected_before_audio_extraction(tmp_pat
             byte_count=5,max_output_bytes=10,runner=runner,temporary_directory=str(tmp_path)):
             pytest.fail("over-limit final recording cannot reach provider preparation")
     assert len(commands) == 1 and list(tmp_path.iterdir()) == []
+
+
+def test_pinned_media_retry_cuts_only_unfinished_parts(tmp_path):
+    from studio_api.media_preparation import MediaPreparationError, prepare_elevenlabs_media_parts
+
+    commands = []
+    def runner(command, **kwargs):
+        commands.append(command)
+        if command[0] == "ffprobe":
+            return subprocess.CompletedProcess(command, 0, stdout="13")
+        Path(command[-1]).write_bytes(b"last part")
+        return subprocess.CompletedProcess(command, 0)
+
+    plan = (
+        {"part_index": 0, "start_seconds": 0, "end_seconds": 10},
+        {"part_index": 1, "start_seconds": 8, "end_seconds": 13},
+    )
+    with prepare_elevenlabs_media_parts(
+        stream=BytesIO(b"synthetic-media"), original_filename="input.wav", mime_type="audio/wav",
+        byte_count=15, max_output_bytes=1024, pinned_part_plan=plan, completed_prefix=1,
+        runner=runner, temporary_directory=str(tmp_path),
+    ) as batch:
+        assert batch.duration_seconds == 13
+        assert [(part.timeline_offset_seconds, part.duration_seconds) for part in batch.parts] == [(0, 10), (8, 5)]
+        assert batch.parts[0].byte_count == 0
+        with pytest.raises(MediaPreparationError, match="media_split_failed"):
+            batch.parts[0].stream.read()
+        assert batch.parts[1].stream.read() == b"last part"
+    ffmpeg = [command for command in commands if command[0] == "ffmpeg"]
+    assert len(ffmpeg) == 1
+    assert ffmpeg[0][ffmpeg[0].index("-ss")+1] == "8.000"
+    assert ffmpeg[0][ffmpeg[0].index("-t")+1] == "5.000"
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("bad_plan", [
+    ({"part_index": 0, "start_seconds": 2, "end_seconds": 13},),
+    ({"part_index": 0, "start_seconds": 0, "end_seconds": 9},),
+    ({"part_index": 0, "start_seconds": 0, "end_seconds": 10}, {"part_index": 1, "start_seconds": 11, "end_seconds": 13}),
+])
+def test_pinned_media_rejects_shifted_or_incomplete_old_plan(tmp_path, bad_plan):
+    from studio_api.media_preparation import MediaPreparationError, prepare_elevenlabs_media_parts
+
+    def runner(command, **kwargs):
+        assert command[0] == "ffprobe"
+        return subprocess.CompletedProcess(command, 0, stdout="13")
+    with pytest.raises(MediaPreparationError, match="media_split_failed"):
+        with prepare_elevenlabs_media_parts(
+            stream=BytesIO(b"audio"), original_filename="input.wav", mime_type="audio/wav",
+            byte_count=5, max_output_bytes=1024, pinned_part_plan=bad_plan,
+            runner=runner, temporary_directory=str(tmp_path),
+        ):
+            pytest.fail("inconsistent plan reached provider preparation")

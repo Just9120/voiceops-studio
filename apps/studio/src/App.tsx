@@ -6424,6 +6424,10 @@ function PreparationPanel({
             )}
           </section>
         )}
+        {reviewingBatch && <p className="muted">
+          Совместимую аудиодорожку извлечём из видео без перекодирования. Для точной обрезки,
+          разделения файла или при ограничениях сервиса распознавания может потребоваться преобразование звука.
+        </p>}
         <div className={reviewingBatch ? "composer-footer batch-review-footer" : "composer-footer batch-edit-footer"}>
           {reviewingBatch
             ? <button type="button" className="secondary batch-change-plan" disabled={submitting} onClick={changeBatchPlan}>Изменить план</button>

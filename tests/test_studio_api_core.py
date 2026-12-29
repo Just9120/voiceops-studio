@@ -3133,6 +3133,7 @@ def test_legacy_create_job_rejects_openai_and_preserves_source_order_and_safe_me
         assert src.deleted_at is None
         assert src.upload_status == SourceUploadStatus.uploaded
         assert queued.status == JobStatus.queued
+        assert queued.provider == "elevenlabs"
         assert queued.language == "en_us"
         assert queued.provider_credential_id == cred
     finally:

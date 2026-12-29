@@ -40,6 +40,52 @@ class ProviderPartCheckpointError(RuntimeError):
         super().__init__(reason.value)
 
 
+def _input_version(job, relation):
+    """Immutable STT inputs only. Output destinations and source retention are independent."""
+    source = relation.source
+    if source is None or source.project_id != job.project_id:
+        raise ProviderPartCheckpointError(ProviderPartCheckpointReason.scope_conflict)
+    inputs = [
+        "studio-stt-v1", job.owner_user_id, job.project_id, job.id, relation.id,
+        relation.position,
+        source.id, source.size_bytes, source.drive_file_id, source.drive_revision_id,
+        source.drive_sha256_checksum, source.drive_md5_checksum, relation.transcript_timeline_json,
+        job.media_timeline_version, job.media_clip_start_seconds, job.media_clip_end_seconds,
+        job.provider or "elevenlabs", job.operating_mode, job.language, job.options_json,
+    ]
+    return hashlib.sha256(json.dumps(inputs, separators=(",", ":")).encode()).hexdigest()
+
+
+def verified_resume_plan(db, *, job_id, job_source_id, now, settings):
+    """Reject a lost/changed paid prefix before opening media. Recheck at use as well."""
+    from types import SimpleNamespace
+    from .media_context import parse_part_plan
+
+    job, relation = _scope(db, job_id, job_source_id)
+    prior = db.scalar(select(TranscriptionJobSourceAttempt).where(
+        TranscriptionJobSourceAttempt.job_id == job.id,
+        TranscriptionJobSourceAttempt.job_source_id == relation.id,
+        TranscriptionJobSourceAttempt.attempt_number < job.attempt_count,
+        TranscriptionJobSourceAttempt.provider_completed_parts > 0,
+    ).order_by(TranscriptionJobSourceAttempt.attempt_number.desc()).limit(1))
+    if prior is None:
+        return (), 0
+    plan = parse_part_plan(prior.provider_media_plan_json)
+    completed = prior.provider_completed_parts
+    if (prior.owner_user_id != job.owner_user_id or prior.project_id != job.project_id
+            or len(plan) != prior.provider_total_parts or not 0 < completed < len(plan)):
+        raise ProviderPartCheckpointError(ProviderPartCheckpointReason.shape_conflict)
+    parts = tuple(SimpleNamespace(timeline_offset_seconds=p["start_seconds"],
+        duration_seconds=p["end_seconds"] - p["start_seconds"]) for p in plan)
+    results = load_provider_part_checkpoints(db, job_id=job_id, job_source_id=job_source_id,
+        parts=parts, settings=settings, now=now)
+    for result in results:
+        result.revoke()
+    if len(results) != completed:
+        raise ProviderPartCheckpointError(ProviderPartCheckpointReason.complete_set_unavailable)
+    return plan, completed
+
+
 def save_provider_part_checkpoint(
     db: Session,
     *,
@@ -52,10 +98,14 @@ def save_provider_part_checkpoint(
     result: ElevenLabsTranscriptResult,
     settings,
     now: datetime,
+    content_digest: str | None = None,
 ) -> TranscriptionProviderPartCheckpoint:
     job, relation = _scope(db, job_id, job_source_id)
     _validate_shape(part_index, total_parts, timeline_offset_seconds, duration_seconds)
     serialized = json.loads(_serialize(result))
+    serialized["_input_version"] = _input_version(job, relation)
+    if content_digest:
+        serialized["_content_digest"] = content_digest
     serialized["_checkpoint_shape"] = [job.owner_user_id, job.project_id, job.id,
         relation.id, part_index, total_parts, float(timeline_offset_seconds), float(duration_seconds)]
     payload = json.dumps(serialized, ensure_ascii=False, separators=(",", ":"))
@@ -132,6 +182,7 @@ def load_provider_part_checkpoints(
     settings,
     now: datetime,
     require_complete: bool = False,
+    content_digest: str | None = None,
 ) -> tuple[ElevenLabsTranscriptResult, ...]:
     job, relation = _scope(db, job_id, job_source_id)
     rows = db.execute(
@@ -180,12 +231,18 @@ def load_provider_part_checkpoints(
                 raise ProviderPartCheckpointError(ProviderPartCheckpointReason.payload_invalid)
             try:
                 decoded = json.loads(payload)
+                if "_input_version" in decoded and decoded["_input_version"] != _input_version(job, relation):
+                    raise ProviderPartCheckpointError(ProviderPartCheckpointReason.scope_conflict)
+                if content_digest and decoded.get("_content_digest", content_digest) != content_digest:
+                    raise ProviderPartCheckpointError(ProviderPartCheckpointReason.scope_conflict)
                 shape = decoded.get("_checkpoint_shape")
                 if shape is not None and shape != [row.owner_user_id, row.project_id, row.job_id,
                     row.job_source_id, row.part_index, row.total_parts,
                     float(row.timeline_offset_seconds), float(row.duration_seconds)]:
                     raise ProviderPartCheckpointError(ProviderPartCheckpointReason.shape_conflict)
                 normalized = normalize_elevenlabs_transcript_response(decoded)
+            except ProviderPartCheckpointError:
+                raise
             except Exception as exc:
                 raise ProviderPartCheckpointError(ProviderPartCheckpointReason.payload_invalid) from exc
             loaded.append(normalized)

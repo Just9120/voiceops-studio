@@ -47,6 +47,8 @@ from .provider_part_checkpoints import (
     load_provider_part_checkpoints,
     requires_complete_checkpoint_restore,
     save_provider_part_checkpoint,
+    verified_resume_plan,
+    ProviderPartCheckpointReason,
 )
 from .provider_usage_accounting import (
     ProviderUsageAccountingError,
@@ -165,6 +167,13 @@ def transcribe_processing_job_source_with_elevenlabs(
             return
         except ProviderPartCheckpointError as exc:
             raise JobElevenLabsTranscriptionError(JobElevenLabsTranscriptionReason.retry_state_persistence_failed) from exc
+    pinned_plan, completed_prefix = (), 0
+    if part_checkpoints_enabled:
+        try:
+            pinned_plan, completed_prefix = verified_resume_plan(db, job_id=job_id,
+                job_source_id=job_source_id, now=clock(), settings=settings)
+        except ProviderPartCheckpointError as exc:
+            raise JobElevenLabsTranscriptionError(JobElevenLabsTranscriptionReason.retry_state_persistence_failed) from exc
     transport = elevenlabs_transport or ElevenLabsTranscriptionTransport()
     result: ElevenLabsTranscriptResult | None = None
     try:
@@ -230,6 +239,8 @@ def transcribe_processing_job_source_with_elevenlabs(
                     ) if expected_provider == "elevenlabs" and media_clip.diarization_enabled else None
                     _close_read_transaction_before_media_preparation(db)
                     prepared_cm = media_preparer(
+                        **({"pinned_part_plan": pinned_plan, "completed_prefix": completed_prefix}
+                           if pinned_plan and expected_provider == "elevenlabs" else {}),
                         stream=source.stream,
                         original_filename=safe_filename(source.original_filename),
                         mime_type=source.mime_type,
@@ -323,6 +334,7 @@ def transcribe_processing_job_source_with_elevenlabs(
                                     job_id=job_id,
                                     job_source_id=job_source_id,
                                     parts=prepared_batch.parts,
+                                    content_digest=getattr(source, "content_digest", None),
                                     settings=settings,
                                     now=clock(),
                                     require_complete=requires_complete_checkpoint_restore(
@@ -330,6 +342,13 @@ def transcribe_processing_job_source_with_elevenlabs(
                                     ),
                                 )
                             )
+                            if pinned_plan:
+                                from .media_context import parse_part_plan, serialize_part_plan
+                                if (len(part_results) != completed_prefix or
+                                        parse_part_plan(serialize_part_plan(prepared_batch.parts)) != pinned_plan):
+                                    for cached in part_results:
+                                        cached.revoke()
+                                    raise ProviderPartCheckpointError(ProviderPartCheckpointReason.shape_conflict)
                         except ProviderPartCheckpointError as exc:
                             _emit_provider_failure(
                                 db, job_id, JobElevenLabsTranscriptionReason.retry_state_persistence_failed,
@@ -514,6 +533,7 @@ def transcribe_processing_job_source_with_elevenlabs(
                                         timeline_offset_seconds=prepared.timeline_offset_seconds,
                                         duration_seconds=prepared.duration_seconds,
                                         result=part_result,
+                                        content_digest=getattr(source, "content_digest", None),
                                         settings=settings,
                                         now=clock(),
                                     )

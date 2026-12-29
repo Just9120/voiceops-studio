@@ -83,6 +83,7 @@ class MaterializedJobSource:
     source_created_at_provenance: str | None = None
     prepared_audio_context_json: str | None = field(default=None, repr=False)
     original_timeline: AudioTimeline | None = field(default=None, repr=False)
+    content_digest: str | None = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -191,6 +192,7 @@ def materialize_processing_job_source(
             check = processing_source_control(db, job_id=job_id, job_source_id=job_source_id,
                 lease_owner_id=lease_owner_id, lease_generation=lease_generation,
                 clock=clock, settings=settings, expected=snap)
+            digest = hashlib.sha256() if snap.source_type != SourceType.yandex_disk.value else None
             byte_count, response_mime, response_length = _copy_source_bytes(
                 snap,
                 temp,
@@ -200,6 +202,7 @@ def materialize_processing_job_source(
                 drive_content_fetcher,
                 db,
                 check,
+                digest=digest,
                 disk_resource_verifier=disk_resource_verifier,
                 disk_token_resolver=disk_token_resolver,
                 disk_client_factory=disk_client_factory,
@@ -221,6 +224,7 @@ def materialize_processing_job_source(
                 source_created_at_provenance=snap.source_created_at_provenance,
                 prepared_audio_context_json=snap.prepared_audio_context_json,
                 original_timeline=timeline,
+                content_digest=digest.hexdigest() if digest else None,
             )
         except SourceMaterializationError:
             raise
@@ -290,7 +294,7 @@ def processing_source_control(db, *, job_id, job_source_id, lease_owner_id, leas
 
 @stage_interval("source_fetch")
 def _copy_source_bytes(snap, temp, settings, storage_factory, drive_token_resolver, drive_content_fetcher, db, check=lambda: None,
-                       *, disk_resource_verifier=verify_selected_resource, disk_token_resolver=disk_access_token,
+                       *, digest=None, disk_resource_verifier=verify_selected_resource, disk_token_resolver=disk_access_token,
                        disk_client_factory=YandexDiskClient):
     if snap.source_type == SourceType.yandex_disk.value:
         if not snap.drive_file_id:
@@ -348,6 +352,8 @@ def _copy_source_bytes(snap, temp, settings, storage_factory, drive_token_resolv
             if count > settings.source_max_upload_bytes:
                 raise SourceMaterializationError(SourceMaterializationReason.source_too_large)
             temp.write(chunk)
+            if digest is not None:
+                digest.update(chunk)
             if checksum is not None:
                 checksum.update(chunk)
             report_work("source_download", count, snap.size_bytes, "bytes")
