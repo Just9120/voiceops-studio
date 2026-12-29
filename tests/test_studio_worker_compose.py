@@ -215,6 +215,14 @@ def test_env_example_worker_defaults_once():
         assert text.count(line) == 1
 
 
+def test_pipeline_switch_is_worker_only_and_allows_explicit_serial_rollback():
+    key = "STUDIO_WORKER_PIPELINE_ENABLED"
+    worker = service_block("studio-worker")
+    assert 'STUDIO_WORKER_PIPELINE_ENABLED: "${STUDIO_WORKER_PIPELINE_ENABLED:-true}"' in worker
+    assert COMPOSE.read_text().count(key) == 2
+    assert ENV.read_text().splitlines().count(key + "=true") == 1
+
+
 def test_heartbeat_config_is_worker_only():
     worker=service_block("studio-worker"); api=service_block("studio-api"); web=service_block("studio-web")
     assert "STUDIO_WORKER_LEASE_HEARTBEAT_INTERVAL_SECONDS" in worker

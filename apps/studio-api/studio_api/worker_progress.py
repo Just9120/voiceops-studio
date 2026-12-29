@@ -16,6 +16,11 @@ class WorkerProgress:
         self.timeout = timeout_seconds
         self.deadline = clock() + timeout_seconds
         self.failure_stage = None
+        self.lookahead_check = None
+
+    def attach_lookahead(self, check):
+        with self.lock:
+            self.lookahead_check = check
 
     def touch(self):
         with self.lock:
@@ -23,7 +28,9 @@ class WorkerProgress:
 
     def is_current(self):
         with self.lock:
-            return self.clock() <= self.deadline
+            main_current = self.clock() <= self.deadline
+            lookahead = self.lookahead_check
+        return main_current and (lookahead is None or lookahead())
 
 
 @contextmanager

@@ -371,6 +371,7 @@ class WorkerRuntimeHeartbeat:
         logger: logging.Logger,
         clock: Callable[[], datetime] = utcnow,
         progress_check: Callable[[], bool] | None = None,
+        on_unready: Callable[[], None] | None = None,
     ):
         self.session_factory = session_factory
         self.identity = identity
@@ -379,6 +380,8 @@ class WorkerRuntimeHeartbeat:
         self.logger = logger
         self.clock = clock
         self.progress_check = progress_check
+        self.on_unready = on_unready
+        self._ready = threading.Event()
         self.started_at = clock()
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
@@ -396,7 +399,12 @@ class WorkerRuntimeHeartbeat:
 
     def _run(self) -> None:
         while not self.stop_event.is_set():
-            if self.progress_check is not None and not self.progress_check():
+            try:
+                progressed = self.progress_check is None or self.progress_check()
+            except Exception:
+                progressed = False
+            if not progressed:
+                self._mark_unready()
                 self.logger.warning("studio_worker_main_progress_stale")
                 self.stop_event.wait(self.interval_seconds)
                 continue
@@ -410,12 +418,14 @@ class WorkerRuntimeHeartbeat:
                     started_at=self.started_at,
                     seen_at=self.clock(),
                 )
+                self._ready.set()
             except Exception:
                 try:
                     if db is not None:
                         db.rollback()
                 except Exception:
                     pass
+                self._mark_unready()
                 self.logger.warning("studio_worker_runtime_heartbeat_failed")
             finally:
                 try:
@@ -424,3 +434,14 @@ class WorkerRuntimeHeartbeat:
                 except Exception:
                     pass
             self.stop_event.wait(self.interval_seconds)
+
+    def is_ready(self):
+        return self._ready.is_set()
+
+    def _mark_unready(self):
+        self._ready.clear()
+        if self.on_unready is not None:
+            try:
+                self.on_unready()
+            except Exception:
+                self.logger.warning("studio_worker_readiness_observer_failed")

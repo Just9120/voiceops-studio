@@ -8,6 +8,7 @@ from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+import logging
 from typing import Callable, Iterator
 
 from sqlalchemy import select
@@ -196,7 +197,8 @@ def transcribe_processing_job_source_with_elevenlabs(
                 raise JobElevenLabsTranscriptionError(JobElevenLabsTranscriptionReason.provider_mismatch)
             try:
                 _emit_provider(db, job_id, "SOURCE_VALIDATION_STARTED", {"attempt_number": _attempt(db, job_id)})
-                source_cm = source_materializer(
+                from .group_prefetch import group_source, group_media
+                source_cm = group_source(source_materializer,
                     db,
                     job_id=job_id,
                     job_source_id=job_source_id,
@@ -238,7 +240,7 @@ def transcribe_processing_job_source_with_elevenlabs(
                         .limit(1)
                     ) if expected_provider == "elevenlabs" and media_clip.diarization_enabled else None
                     _close_read_transaction_before_media_preparation(db)
-                    prepared_cm = media_preparer(
+                    prepared_cm = group_media(media_preparer,
                         **({"pinned_part_plan": pinned_plan, "completed_prefix": completed_prefix}
                            if pinned_plan and expected_provider == "elevenlabs" else {}),
                         stream=source.stream,
@@ -303,7 +305,10 @@ def transcribe_processing_job_source_with_elevenlabs(
                 except Exception as exc:
                     _best_effort_classify(db, job_id, job_source_id, lease_owner_id, lease_generation, "media_preparation_failed", clock)
                     raise JobElevenLabsTranscriptionError(JobElevenLabsTranscriptionReason.media_preparation_failed) from exc
+                dispatch = ExitStack()
                 try:
+                    from .worker_pipeline import provider_dispatch
+                    dispatch.enter_context(provider_dispatch(db, expected_provider))
                     provider_settings = _final_pre_provider_revalidate(
                         db,
                         job_id,
@@ -439,6 +444,8 @@ def transcribe_processing_job_source_with_elevenlabs(
                                     raise JobElevenLabsTranscriptionError(mapped) from exc
                             try:
                                 with stage_part(part_index):
+                                    if expected_provider == "elevenlabs":
+                                        _start_provider_lookahead()
                                     part_result = _call_transport(
                                         transport,
                                         api_key=prereq.raw_credential_secret,
@@ -610,7 +617,13 @@ def transcribe_processing_job_source_with_elevenlabs(
                         for part_result in part_results:
                             part_result.revoke()
                 finally:
-                    prepared_cm.__exit__(None, None, None)
+                    # Forward the exception to the dispatch guard to latch
+                    # failures before releasing another provider request.
+                    import sys
+                    try:
+                        dispatch.__exit__(*sys.exc_info())
+                    finally:
+                        prepared_cm.__exit__(None, None, None)
                 _emit_provider(db, job_id, "PROVIDER_REQUEST_COMPLETED", {"attempt_number": _attempt(db, job_id)})
                 try:
                     with original_clock_transcript(db, job_id=job_id, job_source_id=job_source_id, result=result) as projected:
@@ -629,6 +642,19 @@ def transcribe_processing_job_source_with_elevenlabs(
 def _source_kwargs(kwargs):
     allowed = {"storage_factory", "drive_token_resolver", "drive_content_fetcher", "drive_metadata_fetcher"}
     return {k: v for k, v in kwargs.items() if k in allowed}
+
+
+def _start_provider_lookahead():
+    from .worker_pipeline import current_pipeline
+    pipeline = current_pipeline()
+    if pipeline is not None:
+        try:
+            from .group_prefetch import start_group_prefetch
+            if not start_group_prefetch():
+                pipeline.start_independent()
+        except Exception:
+            pipeline.trip()
+            logging.getLogger(__name__).warning("provider_lookahead_unavailable")
 
 
 @stage_interval("provider_request")
