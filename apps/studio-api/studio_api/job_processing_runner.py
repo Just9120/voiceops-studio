@@ -15,6 +15,7 @@ from .job_processing_orchestrator import (
 from .security import utcnow
 from .diagnostics import resolve_job_correlation_id, write_diagnostic_event
 from .models import TranscriptionJob
+from .stage_timings import record_job_stages, record_queue_wait
 
 
 class JobProcessingRunnerReason(str, Enum):
@@ -141,6 +142,9 @@ def _commit_and_orchestrate(
             )
             if not event.persisted:
                 raise JobProcessingRunnerError(JobProcessingRunnerReason.claim_commit_failed)
+        created_at = job.created_at if job else None
+        claimed_at = job.claimed_at if job else None
+        attempt = (job.attempt_count or 0) + 1 if job else None
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -157,7 +161,9 @@ def _commit_and_orchestrate(
         )
         if heartbeat_session_factory is not None:
             kwargs["heartbeat_session_factory"] = heartbeat_session_factory
-        return orchestrator(db, **kwargs)
+        with record_job_stages(heartbeat_session_factory, job, generation=handle.lease_generation, attempt=attempt) as recorder:
+            record_queue_wait(recorder, kind="transcription", created_at=created_at, claimed_at=claimed_at or clock())
+            return orchestrator(db, **kwargs)
     except JobProcessingOrchestrationError:
         db.rollback()
         raise

@@ -9,6 +9,7 @@ from enum import Enum
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, object_session, selectinload
 
+from .stage_timings import record_enqueued
 from .audio_preparation import MAX_AUDIO_INPUTS, AudioPreparationOptions, normalize_options, estimate_trimmed_duration
 from .models import (
     AudioPreparationJob,
@@ -288,6 +289,7 @@ def update_audio_trim(db: Session, *, owner_user_id: str, job_id: str,
         job.lease_owner_id = None
         job.lease_expires_at = None
         job.estimated_output_duration_ms = None
+        record_enqueued(db, job, at=utcnow())
     db.flush()
     return job
 
@@ -305,6 +307,7 @@ def start_audio_preparation_job(
     job.lease_owner_id = None
     job.lease_expires_at = None
     db.flush()
+    record_enqueued(db, job, at=utcnow())
     return job
 
 
@@ -344,6 +347,7 @@ def queue_audio_drive_export(db: Session, *, owner_user_id: str, job_id: str, fo
     job.lease_owner_id = None
     job.lease_expires_at = None
     db.flush()
+    record_enqueued(db, job, at=now)
     return job
 
 

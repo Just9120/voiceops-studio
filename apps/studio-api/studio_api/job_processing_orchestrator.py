@@ -9,6 +9,7 @@ from typing import Callable
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .stage_timings import stage_interval, stage_source
 from .job_claim_lease import JobLeaseError, JobLeaseFailureReason, is_lease_active, renew_job_lease
 from .job_elevenlabs_transcription import (
     JobElevenLabsTranscriptionError,
@@ -135,6 +136,8 @@ def orchestrate_processing_job(
         if outcome is not None:
             return outcome
         if _has_output(db, rel.id):
+            with stage_source(rel.id), stage_interval("output_save", status="skipped"):
+                pass
             continue
         existing_case_status = _existing_reconciliation_case_status(db, rel.id)
         if existing_case_status in {OutputReconciliationStatus.prepared, OutputReconciliationStatus.creation_returned, OutputReconciliationStatus.reconciliation_required}:
@@ -154,7 +157,7 @@ def orchestrate_processing_job(
         google_entered = False
         try:
             try:
-                with _heartbeat_for_stage(
+                with stage_source(rel.id), _heartbeat_for_stage(
                     db, job_id, lease_owner_id, lease_generation, lease_ttl, clock,
                     lease_renewer, heartbeat_session_factory, heartbeat_controller_factory,
                     LEASE_HEARTBEAT_STAGE_SOURCE_PROVIDER, settings,
@@ -229,7 +232,8 @@ def orchestrate_processing_job(
                         now=clock(),
                         clock=clock,
                     )
-                    artifact = google_cm.__enter__()
+                    with stage_source(rel.id), stage_interval("output_save"):
+                        artifact = google_cm.__enter__()
                     google_entered = True
                 _check_heartbeat_after_stage(heartbeat)
             except JobGoogleDocsOutputError as exc:
@@ -285,38 +289,39 @@ def orchestrate_processing_job(
                 raise JobProcessingOrchestrationError(JobProcessingOrchestrationReason.output_reconciliation_required) from exc
 
             try:
-                post_output_reason = _post_output_authority_reason(db, job_id, lease_owner_id, lease_generation, clock)
-                if post_output_reason is not None:
-                    _best_effort_mark_output_reconciliation_required(db, job_id, rel.id, clock, post_output_reason)
-                    _record_output_uncertainty(db, job_id, lease_owner_id, lease_generation, clock, post_output_reason)
-                    raise JobProcessingOrchestrationError(JobProcessingOrchestrationReason.output_reconciliation_required)
-                mark_attempt_completed(db, job_id=job_id, job_source_id=rel.id, now=clock())
-                persisted = output_persister(
-                    db,
-                    job_id=job_id,
-                    job_source_id=rel.id,
-                    lease_owner_id=lease_owner_id,
-                    lease_generation=lease_generation,
-                    artifact=artifact,
-                    now=clock(),
-                )
-                persist_speaker_observations(
-                    db,
-                    job=db.get(TranscriptionJob, job_id),
-                    job_source_id=rel.id,
-                    words=getattr(transcript, "words", ()),
-                    now=clock(),
-                )
-                delete_provider_part_checkpoints(db, job_source_id=rel.id)
-                try:
-                    _commit(db, JobProcessingOrchestrationReason.output_reconciliation_required)
-                    _emit(db, job_id, "OUTPUT_PERSISTED", metadata={"output_count": persisted.persisted_output_count, "attempt_number": _attempt(db, job_id)})
-                    if persisted.completed:
-                        _emit(db, job_id, "JOB_COMPLETED", metadata={"final_job_status": "completed", "output_count": persisted.persisted_output_count})
-                except JobProcessingOrchestrationError as exc:
-                    _best_effort_mark_output_reconciliation_required(db, job_id, rel.id, clock, "commit_failed")
-                    _record_output_uncertainty(db, job_id, lease_owner_id, lease_generation, clock, "commit_failed")
-                    raise
+                with stage_source(rel.id), stage_interval("output_commit"):
+                    post_output_reason = _post_output_authority_reason(db, job_id, lease_owner_id, lease_generation, clock)
+                    if post_output_reason is not None:
+                        _best_effort_mark_output_reconciliation_required(db, job_id, rel.id, clock, post_output_reason)
+                        _record_output_uncertainty(db, job_id, lease_owner_id, lease_generation, clock, post_output_reason)
+                        raise JobProcessingOrchestrationError(JobProcessingOrchestrationReason.output_reconciliation_required)
+                    mark_attempt_completed(db, job_id=job_id, job_source_id=rel.id, now=clock())
+                    persisted = output_persister(
+                        db,
+                        job_id=job_id,
+                        job_source_id=rel.id,
+                        lease_owner_id=lease_owner_id,
+                        lease_generation=lease_generation,
+                        artifact=artifact,
+                        now=clock(),
+                    )
+                    persist_speaker_observations(
+                        db,
+                        job=db.get(TranscriptionJob, job_id),
+                        job_source_id=rel.id,
+                        words=getattr(transcript, "words", ()),
+                        now=clock(),
+                    )
+                    delete_provider_part_checkpoints(db, job_source_id=rel.id)
+                    try:
+                        _commit(db, JobProcessingOrchestrationReason.output_reconciliation_required)
+                        _emit(db, job_id, "OUTPUT_PERSISTED", metadata={"output_count": persisted.persisted_output_count, "attempt_number": _attempt(db, job_id)})
+                        if persisted.completed:
+                            _emit(db, job_id, "JOB_COMPLETED", metadata={"final_job_status": "completed", "output_count": persisted.persisted_output_count})
+                    except JobProcessingOrchestrationError as exc:
+                        _best_effort_mark_output_reconciliation_required(db, job_id, rel.id, clock, "commit_failed")
+                        _record_output_uncertainty(db, job_id, lease_owner_id, lease_generation, clock, "commit_failed")
+                        raise
             except JobProcessingOrchestrationError:
                 raise
             except Exception as exc:

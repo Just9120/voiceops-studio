@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .stage_timings import record_enqueued
 from .media_context import parse_part_plan
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -388,6 +389,7 @@ def queue_retry(db, *, owner_user_id, job_id, now):
         suppress_obsolete_job_notification_intents(db, job_id=job.id, now=now)
         job.history_hidden_at = None
         job.status=JobStatus.queued; job.finished_at=None; job.error_code=None; job.error_message=None; job.retry_not_before_at=None; job.automatic_retry_reason=None; job.terminal_dismissed_at=None; job.updated_at=now; invalidate_job_lease(job); db.flush()
+        record_enqueued(db, job, at=now)
         return RetryQueueResult(job=job, readiness=compute_explicit_retry_readiness(db, job, now=now), transitioned=True)
     return RetryQueueResult(job=job, readiness=ready, transitioned=False)
 
@@ -444,4 +446,5 @@ def schedule_automatic_retry_if_safe(db, *, job: TranscriptionJob, now: datetime
     job.updated_at = now
     invalidate_job_lease(job)
     db.flush()
+    record_enqueued(db, job, at=now, component="worker")
     return True

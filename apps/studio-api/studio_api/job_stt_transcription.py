@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from datetime import datetime
 
+from .stage_timings import stage_interval
 from .elevenlabs_transcription import ElevenLabsTranscriptionError
 from .job_elevenlabs_transcription import (
     JobElevenLabsTranscriptionError,
@@ -60,16 +61,20 @@ def transcribe_processing_job_source(
     if provider in {"yandex", "gemini", "nemotron"}:
         from .job_cached_transcript import completed_yandex_result, restore_cached_yandex_transcript
         if completed_yandex_result(db, job, job_source_id) is not None:
-            with restore_cached_yandex_transcript(db, job_id=job_id, job_source_id=job_source_id,
+            with ExitStack() as stack:
+                with stage_interval("assembly", status="reused"):
+                    restored = stack.enter_context(restore_cached_yandex_transcript(db, job_id=job_id, job_source_id=job_source_id,
                     lease_owner_id=lease_owner_id, lease_generation=lease_generation, settings=settings,
-                    now=clock()) as restored:
+                    now=clock()))
                 yield restored
             return
     if provider in {"elevenlabs", "mistral", "tbank"}:
         from .job_cached_transcript import fully_cached_relation, restore_cached_transcript
         if fully_cached_relation(db, job, job_source_id, clock()):
-            with restore_cached_transcript(db, job_id=job_id, job_source_id=job_source_id,
-                    lease_owner_id=lease_owner_id, lease_generation=lease_generation, settings=settings, now=clock()) as restored:
+            with ExitStack() as stack:
+                with stage_interval("assembly", status="reused"):
+                    restored = stack.enter_context(restore_cached_transcript(db, job_id=job_id, job_source_id=job_source_id,
+                    lease_owner_id=lease_owner_id, lease_generation=lease_generation, settings=settings, now=clock()))
                 yield restored
             return
     if provider == "nemotron":

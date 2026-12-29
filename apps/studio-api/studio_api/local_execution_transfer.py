@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from .stage_timings import record_enqueued
 from .audio_timeline import AudioTimeline, AudioTimelineError
 from .batch_stt_transport import MAX_RESPONSE_BYTES
 from .elevenlabs_transcription import ElevenLabsTranscriptionError
@@ -275,4 +276,5 @@ def accept_local_result(db, *, device, job_id, envelope, digest, settings, now, 
     invalidate_job_lease(job)
     job.updated_at = now
     db.flush()
+    record_enqueued(db, job, at=now)
     return {"accepted": True, "already_accepted": False}

@@ -1,0 +1,8 @@
+.job-stage-history { min-width: 0; margin-block: 12px; overflow-wrap: anywhere; }
+.job-stage-history > summary { cursor: pointer; padding-block: 10px; font-weight: 600; }
+.job-stage-history ol { margin: 8px 0; padding: 0; list-style: none; }
+.job-stage-history li { display: grid; gap: 5px; padding: 12px 0; border-top: 1px solid currentColor; border-color: color-mix(in srgb, currentColor 16%, transparent); }
+.job-stage-history li > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; }
+.job-stage-history b { font-variant-numeric: tabular-nums; }
+.job-stage-history li > span { font-size: .9em; }
+.job-stage-history code { white-space: normal; }

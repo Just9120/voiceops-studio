@@ -7,7 +7,7 @@ import sys
 import tempfile
 import uuid
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -43,7 +43,7 @@ _write_fixture_secret_if_missing(
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event, inspect, text
+from sqlalchemy import event, inspect, select, text
 from sqlalchemy.exc import OperationalError
 
 import studio_api.main as studio_main
@@ -422,6 +422,15 @@ def test_api_created_job_completes_through_worker_and_public_output_api(monkeypa
 
         with SessionLocal() as worker_db:
             assert worker_db.execute(text("SHOW TimeZone")).scalar_one() == processing_timezone
+            from studio_api.stage_timings import record_job_stages
+            locked = worker_db.execute(
+                select(TranscriptionJob).where(TranscriptionJob.id == job_id).with_for_update(),
+            ).scalar_one()
+            with record_job_stages(SessionLocal, locked, generation=0) as recorder:
+                assert recorder.start("source_check") is None
+            # The diagnostics lock timeout uses its own transaction.
+            assert worker_db.execute(text("SELECT 1")).scalar_one() == 1
+            worker_db.rollback()
             # A stopped worker acquired, renewed and then lost its lease before
             # contacting any provider. Reclaiming it must fence the old owner.
             ttl = timedelta(minutes=10)
@@ -459,13 +468,14 @@ def test_api_created_job_completes_through_worker_and_public_output_api(monkeypa
             ) is None
             worker_db.rollback()
 
+            timing_started_at = utcnow()
             result = claim_next_and_orchestrate_processing_job(
                 worker_db,
                 lease_owner_id=f"e2e-worker-{uuid.uuid4().hex}",
                 lease_ttl=timedelta(minutes=10),
                 settings=studio_main.settings,
                 orchestrator=e2e_orchestrator,
-                heartbeat_session_factory=None,
+                heartbeat_session_factory=SessionLocal,
             )
         assert result is not None
         assert result.job_id == job_id
@@ -474,6 +484,22 @@ def test_api_created_job_completes_through_worker_and_public_output_api(monkeypa
         assert result.required_source_count == 1
         assert result.persisted_output_count == 1
         assert calls == {"provider": 1, "google": 1}
+        diagnostic_response = client.get("/api/diagnostics/job-stages", params={
+            "job_id": job_id, "kind": "transcription",
+        })
+        assert diagnostic_response.status_code == 200
+        stages = diagnostic_response.json()["stages"]
+        assert {item["stage"] for item in stages} >= {
+            "source_check", "source_fetch", "provider_request", "assembly", "output_save", "output_commit",
+        }
+        assert all(item["generation"] == first_lease.lease_generation + 1 for item in stages)
+        assert all(item["status"] == "completed" and item["duration_ms"] >= 0 for item in stages)
+        timing_finished_at = utcnow()
+        for item in stages:
+            assert timing_started_at <= datetime.fromisoformat(item["started_at"])
+            assert datetime.fromisoformat(item["finished_at"]) <= timing_finished_at
+        assert provider_secret not in diagnostic_response.text
+        assert google_access_token not in diagnostic_response.text
 
         job_response = client.get(f"/api/jobs/{job_id}")
         assert job_response.status_code == 200

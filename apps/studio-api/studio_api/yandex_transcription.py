@@ -13,6 +13,7 @@ from urllib.parse import quote
 import httpx
 from sqlalchemy import select
 
+from .stage_timings import stage_interval
 from .elevenlabs_transcription import (
     ElevenLabsTranscriptResult,
     ElevenLabsTranscriptionError,
@@ -114,13 +115,14 @@ class YandexTranscriptionTransport:
         if operation is not None and operation.status == "failed":
             operation = None
         if operation is None:
-            operation_id = self._submit(
-                api_key=api_key,
-                stream=stream,
-                model_id=model_id,
-                language_code=_language_code(language_code),
-                diarize=diarize,
-            )
+            with stage_interval("provider_transfer"):
+                operation_id = self._submit(
+                    api_key=api_key,
+                    stream=stream,
+                    model_id=model_id,
+                    language_code=_language_code(language_code),
+                    diarize=diarize,
+                )
             operation = SttProviderOperation(
                 owner_user_id=job.owner_user_id,
                 project_id=job.project_id,
@@ -138,7 +140,8 @@ class YandexTranscriptionTransport:
             )
             self.db.add(operation)
             self.db.commit()  # Durable provider authority exists before the first poll.
-        payload = self._poll_and_load(api_key=api_key, operation=operation)
+        with stage_interval("provider_wait"):
+            payload = self._poll_and_load(api_key=api_key, operation=operation)
         result = normalize_yandex_transcript_response(payload)
         self._persist_result(operation, result)
         return result

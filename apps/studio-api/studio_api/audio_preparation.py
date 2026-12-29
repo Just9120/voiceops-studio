@@ -11,6 +11,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
+from .stage_timings import stage_interval
 from .source_storage import normalize_source_display_filename
 from .worker_progress import worker_operation
 
@@ -225,6 +226,7 @@ def estimate_trimmed_duration(options: AudioPreparationOptions, duration: float,
 
 
 @worker_operation("media_probe", FFPROBE_TIMEOUT_SECONDS + 30)
+@stage_interval("media_probe")
 def probe_media(
     path: Path,
     *,
@@ -489,6 +491,7 @@ def build_ffmpeg_command(
 
 
 @worker_operation("media_processing", FFMPEG_PROCESS_TIMEOUT_SECONDS + 30)
+@stage_interval("media_transform")
 def run_processing(
     command: Sequence[str],
     *,

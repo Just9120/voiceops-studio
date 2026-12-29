@@ -7,6 +7,7 @@ from enum import Enum
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .stage_timings import record_enqueued
 from .job_claim_lease import is_lease_active, invalidate_job_lease
 from .job_claim_readiness import build_claim_readiness
 from .job_lifecycle import safe_failure_metadata_value
@@ -223,6 +224,8 @@ def recover_expired_processing_job(db: Session, *, job_id: str, now: datetime) -
         ensure_terminal_notification_intents(db, job=job, now=now)
     invalidate_job_lease(job)
     db.flush()
+    if job.status == JobStatus.queued:
+        record_enqueued(db, job, at=now, component="worker")
     return _result(job)
 
 

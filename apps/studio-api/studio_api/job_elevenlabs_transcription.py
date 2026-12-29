@@ -1,9 +1,10 @@
 from __future__ import annotations
+from .stage_timings import stage_interval, stage_part
 from .preparation_control import PreparationInterrupted
 from .audio_timeline import AudioTimelineError
 from .transcript_timeline import select_transcript_clock, persist_transcript_clock, original_clock_transcript
 
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -155,9 +156,11 @@ def transcribe_processing_job_source_with_elevenlabs(
     if part_checkpoints_enabled and requires_complete_checkpoint_restore(db, job_id=job_id, job_source_id=job_source_id):
         from .job_cached_transcript import restore_cached_transcript
         try:
-            with restore_cached_transcript(db, job_id=job_id, job_source_id=job_source_id,
+            with ExitStack() as stack:
+                with stage_interval("assembly", status="reused"):
+                    restored = stack.enter_context(restore_cached_transcript(db, job_id=job_id, job_source_id=job_source_id,
                 lease_owner_id=lease_owner_id, lease_generation=lease_generation,
-                settings=settings, now=clock()) as restored:
+                settings=settings, now=clock()))
                 yield restored
             return
         except ProviderPartCheckpointError as exc:
@@ -373,6 +376,8 @@ def transcribe_processing_job_source_with_elevenlabs(
                     try:
                         for part_index, prepared in enumerate(prepared_batch.parts):
                             if part_index < len(part_results):
+                                with stage_part(part_index), stage_interval("provider_request", status="reused"):
+                                    pass
                                 continue
                             if part_index:
                                 _post_provider_revalidate_or_fail(
@@ -414,17 +419,18 @@ def transcribe_processing_job_source_with_elevenlabs(
                                     _best_effort_classify(db, job_id, job_source_id, lease_owner_id, lease_generation, mapped.value, clock)
                                     raise JobElevenLabsTranscriptionError(mapped) from exc
                             try:
-                                part_result = _call_transport(
-                                    transport,
-                                    api_key=prereq.raw_credential_secret,
-                                    stream=prepared.stream,
-                                    filename=safe_filename(prepared.filename),
-                                    mime_type=prepared.mime_type,
-                                    language_code=provider_settings.language_code,
-                                    diarize=provider_settings.diarize,
-                                    keyterms=dictionary_terms_from_options(initial_job_snapshot.get("options_json")),
-                                    model_id=provider_model,
-                                )
+                                with stage_part(part_index):
+                                    part_result = _call_transport(
+                                        transport,
+                                        api_key=prereq.raw_credential_secret,
+                                        stream=prepared.stream,
+                                        filename=safe_filename(prepared.filename),
+                                        mime_type=prepared.mime_type,
+                                        language_code=provider_settings.language_code,
+                                        diarize=provider_settings.diarize,
+                                        keyterms=dictionary_terms_from_options(initial_job_snapshot.get("options_json")),
+                                        model_id=provider_model,
+                                    )
                             except ElevenLabsTranscriptionError as exc:
                                 provider_failure = _map_provider_reason(exc.reason)
                                 mapped = (
@@ -552,17 +558,18 @@ def transcribe_processing_job_source_with_elevenlabs(
                             db.rollback()
                             raise JobElevenLabsTranscriptionError(JobElevenLabsTranscriptionReason.provider_unavailable) from exc
                         try:
-                            if len(part_results) == 1:
-                                result = part_results.pop()
-                            else:
-                                result = merge_elevenlabs_transcript_results(
-                                    _merge_inputs(prepared_batch, part_results),
-                                )
-                            if not result.text.strip():
-                                raise ElevenLabsTranscriptionError(
-                                    ElevenLabsTranscriptionReason.malformed_provider_response,
-                                    assembly_code="transcript_assembly_empty",
-                                )
+                            with stage_interval("assembly"):
+                                if len(part_results) == 1:
+                                    result = part_results.pop()
+                                else:
+                                    result = merge_elevenlabs_transcript_results(
+                                        _merge_inputs(prepared_batch, part_results),
+                                    )
+                                if not result.text.strip():
+                                    raise ElevenLabsTranscriptionError(
+                                        ElevenLabsTranscriptionReason.malformed_provider_response,
+                                        assembly_code="transcript_assembly_empty",
+                                    )
                         except ElevenLabsTranscriptionError as exc:
                             mapped = _map_provider_reason(exc.reason)
                             _emit_provider_failure(
@@ -604,6 +611,7 @@ def _source_kwargs(kwargs):
     return {k: v for k, v in kwargs.items() if k in allowed}
 
 
+@stage_interval("provider_request")
 def _call_transport(transport, **kwargs):
     from .work_progress import report_work
     report_work("provider_wait")
