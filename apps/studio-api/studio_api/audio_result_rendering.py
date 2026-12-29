@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .stage_timings import stage_interval, stage_source
 from .audio_preparation import AudioOutputFormat, AudioPreparationError, AudioPreparationReason, build_ffmpeg_command, probe_media, render_output_filename, run_processing, trim_range
 from .audio_timeline import AudioTimeline, AudioTimelineError
 from .media_context import load_prepared_audio_timeline, parse_prepared_audio_context
@@ -52,102 +53,103 @@ def materialize_audio_inputs(
     if sum(max(0, item.source.size_bytes or 0) for item in job.inputs if item.source) > budget:
         raise AudioPreparationServiceError(AudioPreparationServiceReason.input_too_large)
     for item in job.inputs:
-        check()
-        source = item.source
-        if (
-            source is None
-            or source.project_id != job.project_id
-            or source.upload_status is not SourceUploadStatus.uploaded
-            or source.deleted_at is not None
-            or (is_source_expired(source.expires_at, clock()) and not operation_retains_source(job, source.expires_at, clock()))
-            or not is_supported_source_mime_type(source.mime_type)
-        ):
-            raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
-        selected_identity = _input_identity(source)
-        prepared_context = getattr(source, "prepared_audio_context_json", None)
-        if prepared_context is not None and parse_prepared_audio_context(prepared_context) is None:
-            raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
-        extension = safe_filename(source.original_filename).rsplit(".", 1)[-1].lower()
-        if not extension or len(extension) > 12:
-            extension = "media"
-        path = root / f"input-{item.position:03d}.{extension}"
-        if source.source_type is SourceType.local_upload:
-            reference_class = source_reference_class(source)
+        with stage_source(getattr(item.source, "id", None)), stage_interval("source_fetch"):
+            check()
+            source = item.source
             if (
-                not reference_storage_isolation_configured(settings)
-                or source.s3_bucket
-                != reference_storage_bucket(settings, reference_class)
-                or not source.s3_object_key
+                source is None
+                or source.project_id != job.project_id
+                or source.upload_status is not SourceUploadStatus.uploaded
+                or source.deleted_at is not None
+                or (is_source_expired(source.expires_at, clock()) and not operation_retains_source(job, source.expires_at, clock()))
+                or not is_supported_source_mime_type(source.mime_type)
             ):
                 raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
+            selected_identity = _input_identity(source)
+            prepared_context = getattr(source, "prepared_audio_context_json", None)
+            if prepared_context is not None and parse_prepared_audio_context(prepared_context) is None:
+                raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
+            extension = safe_filename(source.original_filename).rsplit(".", 1)[-1].lower()
+            if not extension or len(extension) > 12:
+                extension = "media"
+            path = root / f"input-{item.position:03d}.{extension}"
+            if source.source_type is SourceType.local_upload:
+                reference_class = source_reference_class(source)
+                if (
+                    not reference_storage_isolation_configured(settings)
+                    or source.s3_bucket
+                    != reference_storage_bucket(settings, reference_class)
+                    or not source.s3_object_key
+                ):
+                    raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
+                try:
+                    stream = storage_factory(
+                        reference_storage_settings(settings, reference_class)
+                    ).open_read(source.s3_object_key)
+                except SourceObjectReadError as exc:
+                    raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable) from exc
+            elif source.source_type is SourceType.yandex_disk and source.drive_file_id:
+                from .yandex_disk import YandexDiskClient, YandexDiskError
+                from .yandex_disk_access import access_token, verify_selected_resource
+                owner_id, handle = job.owner_user_id, source.drive_file_id
+                try:
+                    resource = verify_selected_resource(db, owner_user_id=owner_id,
+                        resource_id=handle, settings=settings, is_folder=False)
+                    token = access_token(db, user_id=owner_id, settings=settings)
+                    db.rollback()
+                    def disk_check():
+                        check()
+                        if shutil.disk_usage(root).free < _SCRATCH_RESERVE_BYTES:
+                            raise AudioPreparationServiceError(AudioPreparationServiceReason.input_too_large)
+                    with path.open("wb") as target:
+                        copied = YandexDiskClient(token).download_to(resource, target,
+                            maximum_bytes=min(settings.source_max_upload_bytes, max(0, budget-total_copied)),
+                            check=disk_check)
+                    verify_selected_resource(db, owner_user_id=owner_id,
+                        resource_id=handle, settings=settings, is_folder=False)
+                    db.rollback()
+                except YandexDiskError as exc:
+                    raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable) from exc
+                if copied <= 0:
+                    raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
+                _verify_input_body(db, source, selected_identity, path, prepared_context, check)
+                total_copied += copied
+                paths.append(path)
+                continue
+            elif source.source_type is SourceType.google_drive and source.drive_file_id:
+                if "token" not in token_cache:
+                    token_cache["token"] = drive_token_resolver(db, user_id=job.owner_user_id, settings=settings)
+                stream = drive_content_fetcher(token_cache["token"], source.drive_file_id, **(
+                    {"revision_id": source.drive_revision_id} if source.drive_revision_id else {}
+                ))
+            else:
+                raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
+            copied = 0
+            checksum = hashlib.md5(usedforsecurity=False) if source.drive_md5_checksum else None
             try:
-                stream = storage_factory(
-                    reference_storage_settings(settings, reference_class)
-                ).open_read(source.s3_object_key)
-            except SourceObjectReadError as exc:
-                raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable) from exc
-        elif source.source_type is SourceType.yandex_disk and source.drive_file_id:
-            from .yandex_disk import YandexDiskClient, YandexDiskError
-            from .yandex_disk_access import access_token, verify_selected_resource
-            owner_id, handle = job.owner_user_id, source.drive_file_id
-            try:
-                resource = verify_selected_resource(db, owner_user_id=owner_id,
-                    resource_id=handle, settings=settings, is_folder=False)
-                token = access_token(db, user_id=owner_id, settings=settings)
-                db.rollback()
-                def disk_check():
-                    check()
-                    if shutil.disk_usage(root).free < _SCRATCH_RESERVE_BYTES:
-                        raise AudioPreparationServiceError(AudioPreparationServiceReason.input_too_large)
                 with path.open("wb") as target:
-                    copied = YandexDiskClient(token).download_to(resource, target,
-                        maximum_bytes=min(settings.source_max_upload_bytes, max(0, budget-total_copied)),
-                        check=disk_check)
-                verify_selected_resource(db, owner_user_id=owner_id,
-                    resource_id=handle, settings=settings, is_folder=False)
-                db.rollback()
-            except YandexDiskError as exc:
-                raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable) from exc
-            if copied <= 0:
+                    for chunk in stream.iter_chunks(_COPY_CHUNK_SIZE):
+                        check()
+                        if not chunk:
+                            continue
+                        copied += len(chunk)
+                        total_copied += len(chunk)
+                        if total_copied > budget or shutil.disk_usage(root).free - len(chunk) < _SCRATCH_RESERVE_BYTES:
+                            raise AudioPreparationServiceError(AudioPreparationServiceReason.input_too_large)
+                        if copied > settings.source_max_upload_bytes:
+                            raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
+                        target.write(chunk)
+                        if checksum is not None:
+                            checksum.update(chunk)
+                        report_work("source_download", total_copied, total_bytes or None, "bytes")
+            finally:
+                stream.close()
+            if copied <= 0 or (source.size_bytes is not None and copied != source.size_bytes):
+                raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
+            if checksum is not None and checksum.hexdigest() != source.drive_md5_checksum:
                 raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
             _verify_input_body(db, source, selected_identity, path, prepared_context, check)
-            total_copied += copied
             paths.append(path)
-            continue
-        elif source.source_type is SourceType.google_drive and source.drive_file_id:
-            if "token" not in token_cache:
-                token_cache["token"] = drive_token_resolver(db, user_id=job.owner_user_id, settings=settings)
-            stream = drive_content_fetcher(token_cache["token"], source.drive_file_id, **(
-                {"revision_id": source.drive_revision_id} if source.drive_revision_id else {}
-            ))
-        else:
-            raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
-        copied = 0
-        checksum = hashlib.md5(usedforsecurity=False) if source.drive_md5_checksum else None
-        try:
-            with path.open("wb") as target:
-                for chunk in stream.iter_chunks(_COPY_CHUNK_SIZE):
-                    check()
-                    if not chunk:
-                        continue
-                    copied += len(chunk)
-                    total_copied += len(chunk)
-                    if total_copied > budget or shutil.disk_usage(root).free - len(chunk) < _SCRATCH_RESERVE_BYTES:
-                        raise AudioPreparationServiceError(AudioPreparationServiceReason.input_too_large)
-                    if copied > settings.source_max_upload_bytes:
-                        raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
-                    target.write(chunk)
-                    if checksum is not None:
-                        checksum.update(chunk)
-                    report_work("source_download", total_copied, total_bytes or None, "bytes")
-        finally:
-            stream.close()
-        if copied <= 0 or (source.size_bytes is not None and copied != source.size_bytes):
-            raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
-        if checksum is not None and checksum.hexdigest() != source.drive_md5_checksum:
-            raise AudioPreparationServiceError(AudioPreparationServiceReason.source_unavailable)
-        _verify_input_body(db, source, selected_identity, path, prepared_context, check)
-        paths.append(path)
     return paths
 
 

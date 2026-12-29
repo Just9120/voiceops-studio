@@ -212,6 +212,12 @@ rg -n "delivery-plan[.]md|docs/delivery/" README.md SECURITY.md docs
 
 Migration references should match the factual repository head under `apps/studio-api/alembic/versions/`.
 
+## Проверка времени этапов Studio
+
+На изолированных PostgreSQL и Redis проверьте `tests/test_studio_processing_e2e.py` и `tests/test_studio_diagnostics.py`. В Studio запустите `npx vitest run src/JobStageHistory.test.tsx`. Проверьте отсутствие истории для обычной роли и чужой задачи, чтение после смены сессии БД, закрытие незавершённой попытки, ошибку, повторную загрузку и отсутствие секретов в ответе. В браузере проверьте раскрытие этапов без наложений на узком экране и возврат к заданию.
+
+Для сравнения производительности используйте один и тот же набор синтетических MP4, одинаковые ограничения ресурсов и версии FFmpeg и PostgreSQL. Внешние границы замените локальными имитаторами с фиксированными задержками и отключённым внешним доступом. Отдельно измеряйте одиночную задачу, четыре задания и четыре исходника в одном задании. Сохраняйте исходные замеры вне Git по SHA, повтору и сценарию. Длительность до первой выдачи и до завершения серии измеряйте внешним таймером. Не используйте длительность записи как длительность обработки.
+
 ## Studio controlled canary checklist
 
 Use this only with the Studio operations runbook. A successful canary requires all of the following without unsafe evidence:

@@ -9,6 +9,7 @@ from typing import Callable
 
 from sqlalchemy.orm import Session
 
+from .stage_timings import stage_interval, stage_source
 from .audio_preparation import (
     AudioPreparationError,
     AudioPreparationReason,
@@ -107,9 +108,10 @@ def process_claimed_audio_preparation_job(
                         runner=runner, check=check_download, clock=utcnow, preview=job.download_preview,
                         progress=lambda ratio: _checkpoint(db, job, "audio_download_rendering", max(job.progress_percent, min(99, 10 + round(max(0, min(1, ratio)) * 89)))))
                     check_download()
-                    mark_worker_download_ready(db, job=job, result=result, root=delivery_root, now=utcnow(),
-                        owner=lease_owner_id, generation=lease_generation, request_id=request_id)
-                    db.commit()
+                    with stage_interval("output_commit"):
+                        mark_worker_download_ready(db, job=job, result=result, root=delivery_root, now=utcnow(),
+                            owner=lease_owner_id, generation=lease_generation, request_id=request_id)
+                        db.commit()
                     return AudioProcessingResult(job.id, job.status.value, "audio_download_ready", False)
                 return _export_existing_output(db, job=job, root=root, settings=settings, storage_factory=storage_factory, drive_token_resolver=drive_token_resolver, drive_uploader=drive_uploader, lease_owner_id=lease_owner_id, lease_generation=lease_generation, runner=runner, drive_content_fetcher=drive_content_fetcher)
             paths = _materialize_inputs(
@@ -129,10 +131,11 @@ def process_claimed_audio_preparation_job(
                 _checkpoint(db, job, "analyzing", 10)
             else:
                 _checkpoint(db, job, "materializing", 10)
-            for path in paths:
+            for path, item in zip(paths, job.inputs, strict=True):
                 _require_not_cancelled(db, job)
                 report_work("media_probe", len(probes), len(paths), "files")
-                probes.append(probe_media(path, runner=runner) if runner else probe_media(path))
+                with stage_source(item.source_id):
+                    probes.append(probe_media(path, runner=runner) if runner else probe_media(path))
             preview = build_preview(probes, (), options)
             remaining_points, remaining_duration = MAX_WAVEFORM_POINTS, preview.input_duration_seconds
             trim_start, trim_end = trim_range(options, preview.input_duration_seconds)
@@ -140,12 +143,13 @@ def process_claimed_audio_preparation_job(
                 if is_preview:
                     points = max(1, min(remaining_points - (len(paths) - index - 1),
                         math.floor(remaining_points * probes[index].duration_seconds / remaining_duration)))
-                    analysis = analyze_audio_visual(path, duration=probes[index].duration_seconds, channels=probes[index].channels, sample_rate=probes[index].sample_rate, options=options,
-                        points=points,
-                        progress=lambda seconds: report_work("media_analysis", sum(p.duration_seconds for p in probes[:index]) + seconds, preview.input_duration_seconds, "seconds"),
-                        speech_progress=lambda seconds: report_work("speech_analysis", sum(p.duration_seconds for p in probes[:index]) + seconds, preview.input_duration_seconds, "seconds"),
-                        selected_range=(max(0.0, trim_start - sum(p.duration_seconds for p in probes[:index])), min(probes[index].duration_seconds, trim_end - sum(p.duration_seconds for p in probes[:index]))),
-                        runner=runner, check=lambda: _require_not_cancelled(db, job))
+                    with stage_source(job.inputs[index].source_id), stage_interval("media_analysis"):
+                        analysis = analyze_audio_visual(path, duration=probes[index].duration_seconds, channels=probes[index].channels, sample_rate=probes[index].sample_rate, options=options,
+                            points=points,
+                            progress=lambda seconds: report_work("media_analysis", sum(p.duration_seconds for p in probes[:index]) + seconds, preview.input_duration_seconds, "seconds"),
+                            speech_progress=lambda seconds: report_work("speech_analysis", sum(p.duration_seconds for p in probes[:index]) + seconds, preview.input_duration_seconds, "seconds"),
+                            selected_range=(max(0.0, trim_start - sum(p.duration_seconds for p in probes[:index])), min(probes[index].duration_seconds, trim_end - sum(p.duration_seconds for p in probes[:index]))),
+                            runner=runner, check=lambda: _require_not_cancelled(db, job))
                     analyses.append(analysis)
                     remaining_points -= points
                     remaining_duration = max(0.001, remaining_duration - probes[index].duration_seconds)
@@ -156,17 +160,18 @@ def process_claimed_audio_preparation_job(
                 estimate = max(0.0, trim_end - trim_start - sum(item.removed_seconds for item in analyses))
                 preview = replace(preview, estimated_output_duration_seconds=estimate)
             if job.status is AudioPreparationStatus.analyzing:
-                complete_audio_preview(
-                    db,
-                    job_id=job.id,
-                    lease_owner_id=lease_owner_id,
-                    lease_generation=lease_generation,
-                    total_input_duration_ms=round(preview.input_duration_seconds * 1000),
-                    estimated_output_duration_ms=round(preview.estimated_output_duration_seconds * 1000),
-                    copy_compatible=preview.copy_compatible,
-                    visual_analysis=visual,
-                )
-                db.commit()
+                with stage_interval("output_commit"):
+                    complete_audio_preview(
+                        db,
+                        job_id=job.id,
+                        lease_owner_id=lease_owner_id,
+                        lease_generation=lease_generation,
+                        total_input_duration_ms=round(preview.input_duration_seconds * 1000),
+                        estimated_output_duration_ms=round(preview.estimated_output_duration_seconds * 1000),
+                        copy_compatible=preview.copy_compatible,
+                        visual_analysis=visual,
+                    )
+                    db.commit()
                 return AudioProcessingResult(job.id, "preview_ready", "preview_ready", False)
             if job.status is not AudioPreparationStatus.processing:
                 raise AudioPreparationServiceError(AudioPreparationServiceReason.invalid_state)
@@ -208,16 +213,17 @@ def process_claimed_audio_preparation_job(
                     content_receipt=verified_upload_receipt(uploaded))
                 db.commit()
                 return AudioProcessingResult(job.id, "completed", "completed", True)
-            job.status = AudioPreparationStatus.completed
-            job.current_stage = "completed"
-            job.progress_percent = 100
-            job.finished_at = _naive_utc(operation_now).replace(tzinfo=timezone.utc)
-            job.lease_owner_id = None
-            job.lease_expires_at = None
-            # Device sources retain their separately selected 3/7/30-day deadline;
-            # the request-scoped directory removes FFmpeg files and partial bytes.
-            db.flush()
-            db.commit()
+            with stage_interval("output_commit"):
+                job.status = AudioPreparationStatus.completed
+                job.current_stage = "completed"
+                job.progress_percent = 100
+                job.finished_at = _naive_utc(operation_now).replace(tzinfo=timezone.utc)
+                job.lease_owner_id = None
+                job.lease_expires_at = None
+                # Device sources retain their separately selected 3/7/30-day deadline;
+                # the request-scoped directory removes FFmpeg files and partial bytes.
+                db.flush()
+                db.commit()
             return AudioProcessingResult(job.id, "completed", "completed", True)
     except (AudioPreparationError, AudioPreparationServiceError, GoogleDriveUploadError) as exc:
         failure_stage = job.current_stage
@@ -370,6 +376,7 @@ def _export_existing_output(db, *, job, root, settings, storage_factory, drive_t
     return AudioProcessingResult(job.id, "completed", "completed", False)
 
 
+@stage_interval("output_save")
 def _upload_ready_output(db, job, uploader, token, path, filename, mime_type, owner, generation, *, start_percent):
     def check():
         db.refresh(job)

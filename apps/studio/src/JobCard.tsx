@@ -1,3 +1,4 @@
+import { JobStageHistory } from "./JobStageHistory";
 import { ServerCopy } from "./ServerCopy";
 import { formatMediaTimestamp } from "./formatters";
 import { transcriptionLanguageModeLabel } from "./jobModel";
@@ -144,6 +145,7 @@ export function JobCard({
           {" · "}Файлов: {detailedJob.source_count} · {transcriptionLanguageModeLabel(detailedJob.language_mode)}
           {detailedJob.source_duration_seconds != null && <> · {formatMediaTimestamp(detailedJob.source_duration_seconds)}</>}
         </p>}
+        <JobStageHistory jobId={job.id} kind="transcription" />
         {!terminal && <JobProgressPipeline jobId={job.id} state={progress} />}
         {!ready && <JobCardActions
           job={job}

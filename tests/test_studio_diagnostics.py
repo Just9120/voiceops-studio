@@ -780,3 +780,116 @@ def test_api_job_create_batch_replay_and_cancel_diagnostics(monkeypatch, db):
     s3=uploaded_source(db, p.id)
     assert client.post(f"/api/projects/{p.id}/jobs", json={"source_ids":[s3.id]}).status_code == 200
     main.app.dependency_overrides.clear()
+
+
+def test_job_stage_history_survives_sessions_and_sanitizes_failures(db):
+    import uuid
+    from datetime import timezone
+    from studio_api import stage_timings as timings
+
+    user, _, job = user_project_job(db)
+    job.lease_generation = 3
+    job.lease_owner_id = "worker-current"
+    now = datetime(2026, 12, 29, 12, tzinfo=timezone.utc)
+    job.lease_expires_at = now + timedelta(minutes=10)
+    db.commit()
+    session_factory = sessionmaker(bind=db.bind, expire_on_commit=False)
+    source_id = str(uuid.uuid4())
+    with timings.record_job_stages(session_factory, job, generation=3, attempt=2) as recorder:
+        recorder.clock = lambda: now
+        stamps = iter((1.0, 1.125, 2.0, 2.25))
+        recorder.monotonic_clock = lambda: next(stamps)
+        with timings.stage_source(source_id), timings.stage_part(0):
+            with timings.stage_interval("provider_request"):
+                pass
+            with pytest.raises(RuntimeError, match="private payload"):
+                with timings.stage_interval("provider_wait"):
+                    raise RuntimeError("private payload")
+        recorder.start("media_probe")
+    with session_factory() as restarted:
+        def read(at):
+            return timings.load_job_stages(
+                restarted, job_id=job.id, owner_id=user.id, kind="transcription", limit=20, now=at,
+            )
+        data = read(now)
+        stages = {stage["stage"]: stage for stage in data["stages"]}
+        assert stages["provider_request"]["duration_ms"] == 125
+        assert stages["provider_request"]["source_id"] == source_id
+        assert stages["provider_request"]["part_index"] == 0
+        assert stages["provider_request"]["attempt"] == 2
+        assert stages["provider_wait"]["status"] == "failed"
+        assert stages["provider_wait"]["error_code"] == "stage_failed"
+        assert stages["provider_wait"]["duration_ms"] == 250
+        assert "private payload" not in json.dumps(data)
+        assert stages["media_probe"]["status"] == "running"
+        assert stages["media_probe"]["duration_ms"] is None
+        later = read(now + timedelta(hours=1))
+        interrupted = next(stage for stage in later["stages"] if stage["stage"] == "media_probe")
+        assert interrupted["status"] == "interrupted"
+        assert interrupted["finished_at"] is None and interrupted["duration_ms"] is None
+        assert read(now + timedelta(days=31))["stages"] == []
+
+
+def test_job_stage_route_is_bounded_and_admin_owner_only(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from studio_api import main, models as m, stage_timings as timings
+    from studio_api.security import utcnow
+
+    user, _, job = user_project_job(db)
+    other = m.User(email="another@example.com", role=m.UserRole.user, status=m.UserStatus.active)
+    db.add(other)
+    db.flush()
+    project = m.Project(owner_user_id=other.id, title="Private project")
+    db.add(project)
+    db.flush()
+    foreign = m.TranscriptionJob(project_id=project.id, owner_user_id=other.id, status=m.JobStatus.queued)
+    db.add(foreign)
+    db.commit()
+    session_factory = sessionmaker(bind=db.bind, expire_on_commit=False)
+    now = utcnow()
+    with timings.record_job_stages(session_factory, job, generation=1, attempt=1) as recorder:
+        for stage in ("provider_request", "output_save"):
+            recorder.finish(recorder.start(stage), status="completed", duration_ms=250)
+    endpoint = "/api/diagnostics/job-stages"
+    params = {"kind": "transcription", "job_id": job.id, "limit": 1}
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_db, lambda: db)
+    monkeypatch.setitem(main.app.dependency_overrides, main.current_session, lambda: (None, user))
+    monkeypatch.setattr(main.limiter, "check", lambda *a, **k: None)
+    client = TestClient(main.app, base_url="https://studio.test")
+    assert client.get(endpoint, params=params).status_code == 403
+    user.role = m.UserRole.admin
+    db.commit()
+    response = client.get(endpoint, params=params)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["truncated"] is True
+    assert len(response.json()["stages"]) == 1
+    assert response.json()["stages"][0]["stage"] == "output_save"
+    assert client.get(endpoint, params={**params, "job_id": foreign.id}).status_code == 404
+    assert client.get(endpoint, params={**params, "limit": 201}).status_code == 422
+    assert client.get("/api/diagnostics/events", params={"job_id": job.id}).json()["events"] == []
+    assert timings.load_job_stages(
+        db, job_id=job.id, owner_id=user.id, kind="audio_preparation", limit=1, now=now,
+    ) is None
+
+
+def test_job_stage_queue_uses_retry_enqueue_time_and_audio_job_scope(db):
+    from datetime import timezone
+    from studio_api import models as m, stage_timings as timings
+
+    u, p, _ = user_project_job(db)
+    now = datetime(2026, 12, 29, 12, tzinfo=timezone.utc)
+    audio = m.AudioPreparationJob(owner_user_id=u.id, project_id=p.id, title="private",
+        options_json="{}", lease_generation=1, created_at=now - timedelta(days=2))
+    db.add(audio)
+    db.flush()
+    timings.record_enqueued(db, audio, at=now - timedelta(seconds=18))
+    db.commit()
+    session_factory = sessionmaker(bind=db.bind, expire_on_commit=False)
+    with timings.record_job_stages(session_factory, audio, generation=2) as recorder:
+        timings.record_queue_wait(recorder, kind="audio_preparation", created_at=audio.created_at, claimed_at=now)
+    stages = timings.load_job_stages(db, job_id=audio.id, owner_id=u.id, kind="audio_preparation", limit=10, now=now)["stages"]
+    assert len(stages) == 1
+    assert stages[0]["stage"] == "queue"
+    assert stages[0]["duration_ms"] == 18_000
+    assert stages[0]["generation"] == 2

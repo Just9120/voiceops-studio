@@ -11,6 +11,7 @@ import hashlib
 
 from sqlalchemy.orm import Session, selectinload
 
+from .stage_timings import stage_interval
 from .google_connection_access import GoogleConnectionAccessError
 from .google_drive import GoogleDriveContentError, GoogleDriveContentReason
 from .integration_ports import get_cloud_files_provider
@@ -162,26 +163,27 @@ def materialize_processing_job_source(
                     cached_token["token"] = drive_token_resolver(*args, **kwargs)
                 return cached_token["token"]
 
-            availability = verify_processing_job_sources(
-                db,
-                job_id=job_id,
-                lease_owner_id=lease_owner_id,
-                lease_generation=lease_generation,
-                now=check_now,
-                settings=settings,
-                storage_factory=storage_factory,
-                drive_token_resolver=_cached_drive_token_resolver,
-                drive_metadata_fetcher=drive_metadata_fetcher,
-                now_provider=clock,
-                disk_resource_verifier=disk_resource_verifier,
-            )
-            if not availability.ready:
-                raise SourceMaterializationError(_availability_reason(availability.blocking_reasons))
-            snap = _load_selected_snapshot(db, job_id, job_source_id, lease_owner_id, lease_generation, check_now, settings)
-            try:
-                timeline = load_prepared_audio_timeline(db, db.get(Source, snap.source_id), owner_user_id=snap.job_owner_user_id)
-            except AudioTimelineError as exc:
-                raise SourceMaterializationError(SourceMaterializationReason.selected_source_changed) from exc
+            with stage_interval("source_check"):
+                availability = verify_processing_job_sources(
+                    db,
+                    job_id=job_id,
+                    lease_owner_id=lease_owner_id,
+                    lease_generation=lease_generation,
+                    now=check_now,
+                    settings=settings,
+                    storage_factory=storage_factory,
+                    drive_token_resolver=_cached_drive_token_resolver,
+                    drive_metadata_fetcher=drive_metadata_fetcher,
+                    now_provider=clock,
+                    disk_resource_verifier=disk_resource_verifier,
+                )
+                if not availability.ready:
+                    raise SourceMaterializationError(_availability_reason(availability.blocking_reasons))
+                snap = _load_selected_snapshot(db, job_id, job_source_id, lease_owner_id, lease_generation, check_now, settings)
+                try:
+                    timeline = load_prepared_audio_timeline(db, db.get(Source, snap.source_id), owner_user_id=snap.job_owner_user_id)
+                except AudioTimelineError as exc:
+                    raise SourceMaterializationError(SourceMaterializationReason.selected_source_changed) from exc
             # All authority fields needed for the download are now immutable
             # scalars. A fresh snapshot is compared after the external I/O.
             db.rollback()
@@ -202,7 +204,8 @@ def materialize_processing_job_source(
                 disk_token_resolver=disk_token_resolver,
                 disk_client_factory=disk_client_factory,
             )
-            _validate_materialized_metadata(snap, byte_count, response_mime, response_length, settings)
+            with stage_interval("source_check"):
+                _validate_materialized_metadata(snap, byte_count, response_mime, response_length, settings)
             _verify_prepared_content(temp, snap.prepared_audio_context_json, check, snap.drive_sha256_checksum)
             _compare_snapshot(snap, _load_selected_snapshot(db, job_id, job_source_id, lease_owner_id, lease_generation, clock(), settings))
             temp.seek(0)
@@ -285,6 +288,7 @@ def processing_source_control(db, *, job_id, job_source_id, lease_owner_id, leas
     return check
 
 
+@stage_interval("source_fetch")
 def _copy_source_bytes(snap, temp, settings, storage_factory, drive_token_resolver, drive_content_fetcher, db, check=lambda: None,
                        *, disk_resource_verifier=verify_selected_resource, disk_token_resolver=disk_access_token,
                        disk_client_factory=YandexDiskClient):

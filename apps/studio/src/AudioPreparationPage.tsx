@@ -1,3 +1,4 @@
+import { JobStageHistory } from "./JobStageHistory";
 import { RetentionControl, retentionPolicy, ServerCopy, type CopyState } from "./ServerCopy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -1309,6 +1310,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
   return (
     <>
       {recoveryJob && renderSourceRecovery(recoveryJob)}
+      {(recoveryJob || progressJob) && <JobStageHistory jobId={(recoveryJob ?? progressJob)!.id} kind="audio_preparation" />}
       {progressJob && <div className="audio-preparation-page audio-job-focus-page" data-audio-stage="progress">
         <header className="workspace-heading">
           <h1 className="page-title" ref={stepHeading} tabIndex={-1}>
@@ -1603,6 +1605,7 @@ export function AudioPreparationPage({ csrf, onCsrf, userId, active = true }: Pr
                 {job.preview && job.status !== "preview_ready" && <AudioWaveform visual={job.preview.visual}
                   before={job.preview.input_duration_seconds} after={job.preview.estimated_output_duration_seconds} />}
               </>}
+              <JobStageHistory jobId={job.id} kind="audio_preparation" />
               {job.status === "preview_ready" && <>
                 <AudioResultDownload key="preview" preview jobId={job.id} csrf={csrf} onCsrf={onCsrf}
                   initialActive={job.download_active} onActiveChange={onDownloadActiveChange} />

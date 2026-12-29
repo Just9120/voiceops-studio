@@ -14,6 +14,7 @@ from .job_lease_heartbeat import (
     lease_heartbeat_stage,
 )
 from .security import utcnow
+from .stage_timings import record_job_stages, record_queue_wait
 
 
 def claim_next_and_process_audio_preparation(
@@ -41,6 +42,7 @@ def claim_next_and_process_audio_preparation(
             return None
         job_id = job.id
         generation = job.lease_generation
+        created_at = job.created_at
         db.commit()
     except Exception:
         db.rollback()
@@ -65,8 +67,10 @@ def claim_next_and_process_audio_preparation(
         stage=LEASE_HEARTBEAT_STAGE_SOURCE_PROVIDER,
         lease_renewer=renew_audio_preparation_lease,
     )
-    with lease_heartbeat_stage(heartbeat):
-        return processor(**kwargs)
+    with record_job_stages(heartbeat_session_factory, job, generation=generation) as recorder:
+        record_queue_wait(recorder, kind="audio_preparation", created_at=created_at, claimed_at=now)
+        with lease_heartbeat_stage(heartbeat):
+            return processor(**kwargs)
 
 
 def claim_next_studio_work(db: Session, *, work_order=("audio", "transcription", "maintenance"), should_stop=lambda: False, **kwargs):

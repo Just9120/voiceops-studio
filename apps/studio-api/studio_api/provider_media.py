@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from .stage_timings import stage_interval
 from .media_preparation import (PreparedMediaBatch, PreparedMediaInput, MediaPreparationError, MediaPreparationReason,
     _copy_input, _probe_duration_seconds, _probe_source_creation_time, _safe_input_suffix,
     _validated_manual_clip_bounds, _validated_output_size, _validate_whole_source_duration)
@@ -39,7 +40,8 @@ def whole_file_preparer(provider, *, diarize=False):
             else: command += ["-c:a", "flac", "-sample_fmt", "s16"]
             command += ["-threads", "2", "-fs", str(maximum + 65536), str(target)]
             try:
-                run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1800)
+                with stage_interval("media_transform"):
+                    run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1800)
             except FileNotFoundError as exc:
                 raise MediaPreparationError(MediaPreparationReason.ffmpeg_unavailable) from exc
             except subprocess.TimeoutExpired as exc:

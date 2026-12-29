@@ -1,3 +1,4 @@
+import { StageHistoryAccess } from "./JobStageHistory";
 import { PublicInfoLinks } from "./PublicInfoLinks";
 import { RetentionControl, retentionPolicy } from "./ServerCopy";
 import { CollectionPagination } from "./CollectionPagination";
@@ -11669,6 +11670,7 @@ function PlatformShell() {
           }
         }}
       />
+      <StageHistoryAccess value={user.role === "admin"}>
       <main>
         <PlatformTopbar page={page} />
         {page === "dashboard" && (
@@ -11797,6 +11799,7 @@ function PlatformShell() {
           />
         )}
       </main>
+      </StageHistoryAccess>
     </div>
   );
 }

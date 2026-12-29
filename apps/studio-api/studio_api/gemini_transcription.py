@@ -4,6 +4,7 @@ import time
 from urllib.parse import urlsplit
 from sqlalchemy import select
 
+from .stage_timings import stage_interval
 from .batch_stt_transport import BatchHttpTransport, malformed, same_text
 from .elevenlabs_transcription import normalize_elevenlabs_transcript_response, ElevenLabsTranscriptionError, ElevenLabsTranscriptionReason
 from .models import SttProviderOperation, TranscriptionJob, ProviderCredentialVersion
@@ -111,8 +112,9 @@ class GeminiTranscriptionTransport(BatchHttpTransport):
                     report_work("provider_upload", sent, size, "bytes")
                     yield chunk
                 report_work("provider_wait")
-            resource = self.request(client, "POST", url,
-                headers={**headers, "Content-Length": str(size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize"}, content=content()).get("file")
+            with stage_interval("provider_transfer"):
+                resource = self.request(client, "POST", url,
+                    headers={**headers, "Content-Length": str(size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize"}, content=content()).get("file")
             if not isinstance(resource, dict) or not isinstance(resource.get("name"), str) or not FILE_NAME.fullmatch(resource["name"]): raise malformed()
             name, operation = resource["name"], None
             try:
@@ -128,9 +130,10 @@ class GeminiTranscriptionTransport(BatchHttpTransport):
                 if diarize: config["mode"]["diarization_mode"] = "speaker"
                 if keyterms: config["custom_vocabulary"] = list(keyterms)
                 report_work("provider_wait")
-                response = self.request(client, "POST", BASE + "/v1beta/interactions", headers=headers,
-                    json={"model": model_id, "store": False, "input": [{"type": "audio", "uri": BASE + "/v1beta/" + name, "mime_type": mime_type}],
-                          "generation_config": {"transcription_config": config}})
+                with stage_interval("provider_wait"):
+                    response = self.request(client, "POST", BASE + "/v1beta/interactions", headers=headers,
+                        json={"model": model_id, "store": False, "input": [{"type": "audio", "uri": BASE + "/v1beta/" + name, "mime_type": mime_type}],
+                              "generation_config": {"transcription_config": config}})
                 result = normalize_gemini_response(response, diarize=diarize)
                 try:
                     persist_operation_result(self.db, operation, result, settings=self.settings, now=self.clock())

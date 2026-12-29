@@ -40,7 +40,8 @@ from .google_scopes import has_maintenance_server_scope_boundary, has_picker_bro
 from .job_lifecycle import safe_failure_metadata_value
 from .job_attention import confirmed_later_results_query, recent_attention_candidates
 from .job_processing_lifecycle import failed_recovery_can_be_cancelled, request_job_cancellation
-from .diagnostics import REGISTRY, cleanup_expired_diagnostics, cursor_context, decode_cursor_payload, encode_cursor, new_correlation_id, new_request_id, sanitize_build_id, sanitize_inbound_correlation, valid_correlation_id, valid_uuid, write_diagnostic_event
+from .stage_timings import JobKind, load_job_stages
+from .diagnostics import JOB_STAGE_INTERNAL_EVENTS, REGISTRY, cleanup_expired_diagnostics, cursor_context, decode_cursor_payload, encode_cursor, new_correlation_id, new_request_id, sanitize_build_id, sanitize_inbound_correlation, valid_correlation_id, valid_uuid, write_diagnostic_event
 from .trace_context import reset_current_trace_id, sanitize_inbound_trace, set_current_trace_id, valid_trace_id
 from .operational_alerts import acknowledge_incident, incident_payload
 from .diagnostic_reports import build_diagnostic_report, serialize_diagnostic_report
@@ -4541,6 +4542,7 @@ def _diag_filters(db: Session, user: User, *, start=None, end=None, level=None, 
         if not j or j.owner_user_id!=user.id: raise HTTPException(404, "Не найдено")
         if project_id and j.project_id != project_id: raise HTTPException(404, "Не найдено")
     q=db.query(DiagnosticEvent).filter(DiagnosticEvent.owner_user_id==user.id, DiagnosticEvent.first_occurred_at>=start_dt, DiagnosticEvent.first_occurred_at<=end_dt, DiagnosticEvent.expires_at>now_dt)
+    q=q.filter(DiagnosticEvent.event_code.notin_(JOB_STAGE_INTERNAL_EVENTS))
     if level: q=q.filter(DiagnosticEvent.level==DiagnosticLevel[level])
     if component: q=q.filter(DiagnosticEvent.component==DiagnosticComponent(component))
     if event_code: q=q.filter(DiagnosticEvent.event_code==event_code)
@@ -4766,6 +4768,28 @@ def diagnostics_events(start: datetime|None=Query(None), end: datetime|None=Quer
     if len(rows)>page_size:
         last=rows[page_size-1]; ctx=cursor_context(owner_user_id=user.id, start=start_dt, end=end_dt, level=level, component=component, event_code=event_code, project_id=project_id, job_id=job_id); next_cursor=encode_cursor(last.first_occurred_at,last.id,ctx,sess.csrf_hash); rows=rows[:page_size]
     return {"events": [_diag_payload(r) for r in rows], "next_cursor": next_cursor, "period": {"start": start_dt.isoformat(), "end": end_dt.isoformat()}}
+
+@app.get("/api/diagnostics/job-stages")
+def diagnostics_job_stages(
+    response: Response,
+    job_id: str = Query(min_length=36, max_length=36),
+    kind: JobKind = Query(),
+    limit: int = Query(100, ge=1, le=200),
+    pair=Depends(current_session),
+    db: Session = Depends(get_db),
+):
+    _, user = pair
+    if user.role != UserRole.admin:
+        raise HTTPException(403, "Недостаточно прав")
+    limiter.check("diagnostics:job-stages:" + user.id, 120, 3600)
+    if not valid_uuid(job_id):
+        raise HTTPException(422, "Invalid job id")
+    result = load_job_stages(db, job_id=job_id, owner_id=user.id, kind=kind, limit=limit, now=utcnow())
+    if result is None:
+        raise HTTPException(404, "Не найдено")
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
 
 @app.get("/api/diagnostics/system")
 def diagnostics_system(pair=Depends(current_session), db: Session=Depends(get_db)):

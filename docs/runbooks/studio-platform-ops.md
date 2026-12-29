@@ -1832,6 +1832,12 @@ nor logged. Delivery does not retry failed user audio jobs automatically.
 
 До STT worker проверяет duration всего исходника, включая запрос короткого clip. Для записи выше configured warning сохраняются измеренная whole/selected duration и nominal quote по immutable public tariff snapshot; неизвестный tariff обозначается unavailable. Retry подтверждает exact quote token, конкретный source и неизменённый clip. Повторное измерение другой duration отзывает consent до conversion/provider call; другой длинный source требует собственной оценки. Legacy warning без quote сначала повторяет проверку без long consent. Quote не invoice и не включает overlap/subscription/quota; остальные непромеренные sources не включаются в показанную сумму. Общее ограничение12h не обходится splitting. Отдельные provider limits остаются: current Yandex async adapter ограничен4h и не получает ElevenLabs tariff.
 
+## Время этапов задания
+
+Администратор раскрывает «Время и ошибки этапов» в карточке своей задачи. Запрос `GET /api/diagnostics/job-stages` принимает `job_id`, `kind=transcription` либо `kind=audio_preparation` и `limit` от 1 до 200. Сверяйте поколение аренды и попытку, прежде чем сравнивать интервалы. Отдельные вызовы FFprobe могут повторяться для исходника и результата. У непрозрачного вызова STT длительность включает передачу и ожидание ответа, у вложенных этапов время пересекается.
+
+Диагностика использует `diagnostic_events` и штатную очистку (по умолчанию 14 дней). История доступна с момента поставки измерений. При потере аренды незакрытая запись помечается прерванной без расчётного времени. Ошибка записи измерений не должна перезапускать платную операцию. При пропусках сверяйте сообщения `job_stage_timing_*`, сроки хранения, состояние БД и права Worker. Эти данные нельзя использовать для списаний или подтверждения успешной доставки.
+
 ## Personal history and analytics retention
 
 `STORAG-12/13`: historical job/output metadata and analytics inputs remain durable

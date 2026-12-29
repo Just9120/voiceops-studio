@@ -117,7 +117,33 @@ AUDIO_FFMPEG_FAILURE_CATEGORIES = frozenset({"invalid_arguments", "invalid_media
 def R(kind: str, *, min: int | None = None, max: int | None = None, choices: frozenset[str] | None = None, required: bool = False) -> MetaRule:
     return MetaRule(kind, min, max, choices, required)
 
+JOB_STAGE_CODES = frozenset({
+    "queue", "source_check", "source_fetch", "scratch_copy", "media_probe", "audio_extract", "media_analysis",
+    "media_transform", "provider_transfer", "provider_request", "provider_wait",
+    "assembly", "output_save", "output_commit",
+})
+JOB_STAGE_STATUSES = frozenset({"running", "completed", "failed", "cancelled", "reused", "skipped"})
+JOB_STAGE_ERRORS = ERROR_CODES | AUDIO_PREPARATION_ERROR_CODES | PROVIDER_ERROR_CODES | frozenset({
+    "stage_failed", "cancellation_requested", "lease_unavailable", "lease_not_owned",
+    "lease_not_active", "timeout", "cancelled",
+})
+JOB_STAGE_EVENT = "JOB_STAGE_INTERVAL"
+JOB_QUEUE_EVENT = "JOB_STAGE_QUEUED"
+JOB_STAGE_INTERNAL_EVENTS = frozenset({JOB_STAGE_EVENT, JOB_QUEUE_EVENT})
+
 REGISTRY: dict[str, EventDef] = {
+    JOB_QUEUE_EVENT: EventDef(frozenset({"api", "worker"}), "INFO", {"generation": R("int", min=1, required=True)}),
+    JOB_STAGE_EVENT: EventDef(frozenset({"worker"}), "INFO", {
+        "interval_token": R("request_id", required=True),
+        "stage": R("enum", choices=JOB_STAGE_CODES, required=True),
+        "status": R("enum", choices=JOB_STAGE_STATUSES, required=True),
+        "source_id": R("uuid"),
+        "part_index": R("int", min=0, max=1000000),
+        "generation": R("int", min=0, required=True),
+        "attempt": R("int", min=1),
+        "duration_ms": R("int", min=0),
+        "error_code": R("enum", choices=JOB_STAGE_ERRORS),
+    }),
     "PROVIDER_TEMPORARY_FILE_CLEANUP_PENDING": EventDef(frozenset({"worker"}), "WARNING", {"provider": R("enum", choices=frozenset({"gemini"}), required=True)}),
     "SOURCE_DELETION_REQUESTED": EventDef(frozenset({"api"}), "INFO", {"source_type": R("enum", choices=SOURCE_TYPES, required=True), "deletion_reason": R("enum", choices=SOURCE_DELETION_REASONS, required=True), "boundary": R("enum", choices=BOUNDARIES, required=True)}),
     "SOURCE_DELETION_BLOCKED": EventDef(frozenset({"api"}), "WARNING", {"source_type": R("enum", choices=SOURCE_TYPES, required=True), "blocker": R("enum", choices=SOURCE_DELETION_BLOCKERS, required=True), "boundary": R("enum", choices=BOUNDARIES, required=True)}),
@@ -248,6 +274,9 @@ def sanitize_metadata(code: str, metadata: dict[str, Any] | None) -> dict[str, A
             if not isinstance(value, str) or not SAFE_TOKEN_RE.fullmatch(value) or unsafe_string(value): return None
             if rule.choices and value not in rule.choices: return None
             safe[key] = value
+        elif rule.kind == "uuid":
+            if not valid_uuid(value): return None
+            safe[key] = value
         elif rule.kind == "request_id":
             if not isinstance(value, str) or not valid_request_id(value): return None
             safe[key] = value
@@ -341,7 +370,11 @@ def write_diagnostic_event(*, owner_user_id: str, component: str, event_code: st
             return DiagnosticWriteResult(False, reason="invalid_identifier")
         safe = sanitize_metadata(event_code, metadata)
         if safe is None: return DiagnosticWriteResult(False, reason="invalid_metadata")
-        now_dt = _as_utc_naive(now); bucket = _bucket(now_dt)
+        now_dt = _as_utc_naive(now)
+        if event_code in JOB_STAGE_INTERNAL_EVENTS:
+            # PostgreSQL timestamptz interprets naive parameters in the session timezone.
+            now_dt = now_dt.replace(tzinfo=timezone.utc)
+        bucket = _bucket(now_dt)
         settings = _settings()
         fp = fingerprint(owner_user_id=owner_user_id, component=component, level=level, event_code=event_code, project_id=project_id, job_id=job_id, metadata=safe, bucket=bucket)
         db = transaction if transaction is not None else session_factory()
@@ -392,7 +425,7 @@ def cleanup_expired_diagnostics(*, session_factory=SessionLocal, now: datetime |
             return
         db = session_factory()
         limit = max(1, min(int(settings.diagnostic_cleanup_batch_size), 1000))
-        ids = [r[0] for r in db.query(DiagnosticEvent.id).filter(DiagnosticEvent.expires_at <= now_dt).order_by(DiagnosticEvent.expires_at.asc()).limit(limit).all()]
+        ids = [r[0] for r in db.query(DiagnosticEvent.id).filter(DiagnosticEvent.expires_at <= now_dt.replace(tzinfo=timezone.utc)).order_by(DiagnosticEvent.expires_at.asc()).limit(limit).all()]
         if ids:
             db.query(DiagnosticEvent).filter(DiagnosticEvent.id.in_(ids)).delete(synchronize_session=False)
         db.commit()

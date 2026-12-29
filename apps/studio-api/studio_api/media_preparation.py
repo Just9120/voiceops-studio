@@ -12,6 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import BinaryIO, Callable, Iterator
 
+from .stage_timings import stage_interval
 from .source_creation import parse_authoritative_source_created_at
 from .preparation_control import PreparationInterrupted, check_preparation_control, controlled_runner
 from .audio_preparation import AudioPreparationError, AudioPreparationReason, probe_media, verify_media_integrity
@@ -423,7 +424,8 @@ def prepare_yandex_media_file(
             "-c:a", "libopus", "-b:a", YANDEX_AUDIO_BITRATE, str(output_path),
         ]
         try:
-            runner(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=FFMPEG_VIDEO_EXTRACTION_TIMEOUT_SECONDS)
+            with stage_interval("media_transform"):
+                runner(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=FFMPEG_VIDEO_EXTRACTION_TIMEOUT_SECONDS)
         except FileNotFoundError as exc:
             raise MediaPreparationError(MediaPreparationReason.ffmpeg_unavailable) from exc
         except subprocess.TimeoutExpired as exc:
@@ -450,6 +452,7 @@ def prepare_yandex_media_file(
             prepared_stream.close()
 
 
+@stage_interval("scratch_copy")
 def _copy_input(stream: BinaryIO, destination: Path) -> None:
     try:
         stream.seek(0)
@@ -504,6 +507,7 @@ def _validated_manual_clip_bounds(
     return start, end
 
 
+@stage_interval("media_transform")
 def _create_manual_clip(
     *,
     runner: Callable[..., object],
@@ -559,6 +563,7 @@ def _create_manual_clip(
     return _validated_output_size(output_path, max_output_bytes)
 
 
+@stage_interval("audio_extract")
 def _run_ffmpeg(
     runner: Callable[..., object],
     input_path: Path,
@@ -604,6 +609,7 @@ def _run_ffmpeg(
         ) from exc
 
 
+@stage_interval("media_probe")
 def _validate_elevenlabs_prepared_audio(path: Path, mime_type: str, runner: Callable[..., object]) -> None:
     """Validate the actual full input before clipping, splitting or any STT call."""
     try:
@@ -624,6 +630,7 @@ def _validate_elevenlabs_prepared_audio(path: Path, mime_type: str, runner: Call
         raise MediaPreparationError(reason) from exc
 
 
+@stage_interval("media_probe")
 def _probe_duration_seconds(
     runner: Callable[..., object],
     prepared_path: Path,
@@ -666,6 +673,7 @@ def _probe_duration_seconds(
     return duration
 
 
+@stage_interval("media_probe")
 def _probe_source_creation_time(
     runner: Callable[..., object],
     source_path: Path,
@@ -797,6 +805,7 @@ def _create_split_parts(
     return specs
 
 
+@stage_interval("media_transform")
 def _create_bounded_part(
     *,
     runner: Callable[..., object],

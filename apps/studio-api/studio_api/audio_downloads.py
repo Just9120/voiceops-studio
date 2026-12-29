@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from .stage_timings import record_enqueued
 from .audio_preparation_service import (
     AUDIO_DRIVE_EXPORT_STAGES, AudioPreparationServiceError, AudioPreparationServiceReason,
     load_owned_audio_preparation_job, require_audio_result_sources,
@@ -256,6 +257,8 @@ class AudioDownloadManager:
         job.lease_owner_id = None
         job.lease_expires_at = None
         try:
+            db.flush()
+            record_enqueued(db, job, at=self.clock())
             db.commit()
         except IntegrityError:
             db.rollback()
