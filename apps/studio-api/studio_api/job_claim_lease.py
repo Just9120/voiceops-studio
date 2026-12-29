@@ -4,11 +4,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .job_claim_readiness import build_claim_readiness
-from .models import JobStatus, TranscriptionJob
+from .models import (JobSourceStatus, JobStatus, Source, SourceType, SourceUploadStatus,
+                     TranscriptionJob, TranscriptionJobSource)
 
 MAX_LEASE_OWNER_ID_LENGTH = 128
 MAX_LEASE_TTL = timedelta(hours=24)
@@ -59,13 +60,16 @@ def acquire_next_ready_job_lease(
     lease_owner_id: str,
     now: datetime,
     lease_ttl: timedelta,
+    additional_filters=(),
+    should_stop=lambda: False,
 ) -> JobLeaseHandle | None:
     owner = _validated_owner(lease_owner_id)
     now = _as_utc_aware(now)
     expires_at = now + _validated_ttl(lease_ttl)
     excluded_job_ids: set[str] = set()
-    while True:
+    while not should_stop():
         filters = [
+            *additional_filters,
             TranscriptionJob.status == JobStatus.queued,
             # The PC performs local inference. VPS can only export its accepted
             # encrypted result; it must never seize a pending local execution.
@@ -99,7 +103,44 @@ def acquire_next_ready_job_lease(
         if not build_claim_readiness(job, now=now)["ready_for_future_claim"]:
             excluded_job_ids.add(job.id)
             continue
+        if should_stop():
+            return None
         return _apply_job_lease(db, job=job, owner=owner, claimed_at=now, expires_at=expires_at)
+    return None
+
+
+def independent_job_filters(*, job_id, source_id, storage_key, owner_user_id, now, maximum_size):
+    # Limit the auxiliary lane to fresh, ordinary requests. Scope is still
+    # revalidated by the same runner before any durable or external effect.
+    only_source = select(func.count(TranscriptionJobSource.id)).where(
+        TranscriptionJobSource.job_id == TranscriptionJob.id,
+    ).scalar_subquery()
+    eligible_source = select(TranscriptionJobSource.id).join(Source).where(
+        TranscriptionJobSource.job_id == TranscriptionJob.id,
+        TranscriptionJobSource.status == JobSourceStatus.queued,
+        Source.project_id == TranscriptionJob.project_id,
+        Source.id != source_id,
+        Source.s3_object_key != storage_key,
+        Source.source_type == SourceType.local_upload,
+        Source.reference_class == "transcription",
+        Source.upload_status == SourceUploadStatus.uploaded,
+        Source.deleted_at.is_(None),
+        Source.prepared_audio_context_json.is_(None),
+        or_(Source.expires_at.is_(None), Source.expires_at > _as_utc_aware(now)),
+        Source.size_bytes.between(1, maximum_size),
+    ).exists()
+    return (
+        TranscriptionJob.id != job_id,
+        TranscriptionJob.owner_user_id == owner_user_id,
+        TranscriptionJob.provider == "elevenlabs",
+        TranscriptionJob.attempt_count == 0,
+        TranscriptionJob.lease_generation == 0,
+        TranscriptionJob.cancel_requested_at.is_(None),
+        TranscriptionJob.media_clip_start_seconds.is_(None),
+        TranscriptionJob.media_clip_end_seconds.is_(None),
+        only_source == 1,
+        eligible_source,
+    )
 
 
 def acquire_job_lease(

@@ -142,3 +142,112 @@ def test_source_cleanup_serializes_audio_admission_and_honors_live_lease(zone):
     finally:
         with engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+
+
+
+def test_independent_worker_reuses_runner_and_skips_locked_or_shared_candidates(monkeypatch):
+    from threading import Event
+    from types import SimpleNamespace
+    from sqlalchemy import select
+    from sqlalchemy.orm import sessionmaker
+    from studio_api.db import Base, engine
+    from studio_api import models as m
+    from studio_api import job_claim_lease
+    from studio_api.job_processing_orchestrator import JobProcessingOrchestrationResult
+    from studio_api.job_processing_runner import claim_next_and_orchestrate_processing_job
+    from studio_api.worker import run_worker_loop
+    from studio_api.worker_pipeline import current_pipeline, provider_dispatch
+
+    if engine.dialect.name != "postgresql":
+        if os.environ.get("CI") == "true":
+            pytest.fail("PostgreSQL independent claim contract is required in CI")
+        pytest.skip("PostgreSQL row locking is verified by required Linux CI")
+    assert engine.url.host in {"127.0.0.1", "localhost"} and engine.url.database == "studio_test"
+    schema = "worker_pipeline_" + uuid.uuid4().hex
+    isolated = engine.execution_options(schema_translate_map={None: schema})
+    factory = sessionmaker(bind=isolated, expire_on_commit=False)
+    with engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    try:
+        Base.metadata.create_all(isolated)
+        now = datetime.now(timezone.utc)
+        with factory() as db:
+            user = m.User(email=f"{schema}@example.test")
+            db.add(user)
+            db.flush()
+            project = m.Project(owner_user_id=user.id, title="Independent work")
+            db.add(project)
+            db.flush()
+            keys = ("primary", "primary", "locked", "too-large", "retry", "ready")
+            jobs = []
+            for index, key in enumerate(keys):
+                source = m.Source(project_id=project.id, source_type=m.SourceType.local_upload,
+                    upload_status=m.SourceUploadStatus.uploaded, original_filename="synthetic.mp4",
+                    mime_type="video/mp4", s3_bucket="fixture", s3_object_key=key,
+                    size_bytes=33 * 1024**2 if key == "too-large" else 512)
+                job = m.TranscriptionJob(project_id=project.id, owner_user_id=user.id,
+                    provider="elevenlabs", created_at=now + timedelta(seconds=index),
+                    attempt_count=1 if key == "retry" else 0)
+                db.add_all([job, source])
+                db.flush()
+                db.add(m.TranscriptionJobSource(job_id=job.id, source_id=source.id, position=0))
+                jobs.append(job.id)
+            db.commit()
+
+        # Fixture substitutes the admission metadata unrelated to lease
+        # isolation. Both selected runners and row locks are real PostgreSQL.
+        monkeypatch.setattr(job_claim_lease, "build_claim_readiness", lambda *a, **kw: {"ready_for_future_claim": True})
+        stop = Event()
+        prepared = Event()
+        main_sent = Event()
+        seen = []
+        effects = []
+        settings = SimpleNamespace(worker_lease_ttl_seconds=300, worker_poll_interval_seconds=1,
+            worker_error_backoff_seconds=1, source_max_upload_bytes=1024**3)
+
+        def orchestrator(db, *, job_id, lease_owner_id, lease_generation, **kwargs):
+            seen.append((job_id, lease_owner_id, lease_generation, id(db)))
+            if job_id == jobs[0]:
+                with provider_dispatch(db, "elevenlabs"):
+                    assert current_pipeline().start_independent() is not None
+                    assert prepared.wait(8)
+                    assert effects == []
+                    effects.append("primary")
+                    main_sent.set()
+            else:
+                assert job_id == jobs[-1]
+                # Preparation reached before the primary provider returned.
+                assert not main_sent.is_set()
+                prepared.set()
+                with provider_dispatch(db, "elevenlabs"):
+                    assert main_sent.is_set()
+                    effects.append("independent")
+            job = db.get(m.TranscriptionJob, job_id)
+            assert job.lease_owner_id == lease_owner_id and job.lease_generation == lease_generation
+            job.status = m.JobStatus.completed
+            job.lease_owner_id = None
+            job.lease_expires_at = None
+            db.commit()
+            return JobProcessingOrchestrationResult(job.id, job.status, 1, 1, 1, 1, True)
+
+        def iteration(db, **kwargs):
+            try:
+                return claim_next_and_orchestrate_processing_job(db, orchestrator=orchestrator, **kwargs)
+            finally:
+                stop.set()
+
+        with factory() as locking:
+            locking.execute(select(m.TranscriptionJob).where(m.TranscriptionJob.id == jobs[2]).with_for_update())
+            assert run_worker_loop(settings=settings, session_factory=factory, stop_event=stop,
+                iteration=iteration, pipeline_enabled=True, parallel_resource_guard=lambda: True) == 0
+            locking.rollback()
+        assert [item[0] for item in seen] == [jobs[0], jobs[-1]]
+        assert seen[0][1] != seen[1][1]
+        assert seen[0][3] != seen[1][3]
+        assert seen[0][2] == seen[1][2] == 1
+        assert effects == ["primary", "independent"]
+        with factory() as db:
+            assert all(db.get(m.TranscriptionJob, job_id).lease_generation == 0 for job_id in jobs[1:-1])
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))

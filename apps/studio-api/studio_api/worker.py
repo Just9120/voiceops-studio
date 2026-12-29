@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import signal
 import socket
 import sys
@@ -102,6 +103,11 @@ def run_worker_loop(
     alert_delivery_runner: Callable | None = None,
     job_notification_runner: Callable | None = None,
     independent_background: bool = False,
+    pipeline_enabled: bool = False,
+    parallel_resource_guard: Callable | None = None,
+    health_progress: WorkerProgress | None = None,
+    pipeline_readiness: Callable | None = None,
+    pipeline_tripped: threading.Event | None = None,
 ) -> int:
     default_iteration = iteration is None
     if iteration is None:
@@ -123,6 +129,9 @@ def run_worker_loop(
         job_notification_runner=job_notification_runner,
     )
 
+    from .worker_pipeline import WorkerPipeline, bind_worker_pipeline, parallel_resource_guard as resource_guard
+
+    pipeline_tripped = pipeline_tripped if pipeline_tripped is not None else threading.Event()
     while not stop_event.is_set():
         if stop_event.is_set():
             break
@@ -132,6 +141,12 @@ def run_worker_loop(
         iteration_failed = False
         begin_worker_iteration()
         iteration_id = str(uuid.uuid4())
+        pipeline = WorkerPipeline(
+            session_factory=session_factory, stop_event=stop_event, tripped=pipeline_tripped,
+            resource_guard=parallel_resource_guard or resource_guard, readiness_check=pipeline_readiness,
+        ) if pipeline_enabled and not pipeline_tripped.is_set() else None
+        if health_progress is not None and pipeline is not None:
+            health_progress.attach_lookahead(pipeline.progress_is_current)
         try:
             selection = {}
             if default_iteration:
@@ -139,8 +154,11 @@ def run_worker_loop(
                 selection["work_order"] = foreground[work_index:] + foreground[:work_index] + ("maintenance",)
                 selection["should_stop"] = stop_event.is_set
                 work_index = (work_index + 1) % len(foreground)
-            result = iteration(db, lease_owner_id=owner_id, lease_ttl=lease_ttl, settings=settings, heartbeat_session_factory=session_factory, **selection)
+            with bind_worker_pipeline(pipeline):
+                result = iteration(db, lease_owner_id=owner_id, lease_ttl=lease_ttl, settings=settings, heartbeat_session_factory=session_factory, **selection)
         except Exception as exc:
+            if pipeline is not None:
+                pipeline.trip()
             if type(exc).__name__ not in {"JobLeaseError", "JobProcessingRunnerError", "JobProcessingOrchestrationError", "TranscriptMaintenanceRunError"}:
                 _safe_rollback(db, logger)
                 logger.error("worker_iteration_failed", extra={"event": "worker_iteration_failed", "error_type": safe_error_type(exc), "stage": failure_stage(), "iteration_id": iteration_id})
@@ -158,6 +176,17 @@ def run_worker_loop(
                 db.close()
             except Exception:
                 logger.warning("worker_session_close_failed")
+            if pipeline is not None:
+                try:
+                    background_result = pipeline.drain()
+                    if background_result is not None:
+                        _safe_log_result(logger, background_result)
+                except Exception:
+                    pipeline.trip()
+                    logger.warning("worker_lookahead_failed")
+                finally:
+                    if health_progress is not None:
+                        health_progress.attach_lookahead(None)
 
         if stop_event.is_set():
             break
@@ -211,6 +240,8 @@ def main() -> int:
         LOGGER.error("studio_worker_runtime_instance_invalid")
         return 2
     progress = WorkerProgress(timeout_seconds=max(120, settings.worker_error_backoff_seconds + 30))
+    pipeline_tripped = threading.Event()
+    pipeline_enabled = os.environ.get("STUDIO_WORKER_PIPELINE_ENABLED") == "true"
     runtime_heartbeat = WorkerRuntimeHeartbeat(
         session_factory=SessionLocal,
         identity=identity,
@@ -218,6 +249,7 @@ def main() -> int:
         interval_seconds=settings.runtime_worker_heartbeat_interval_seconds,
         logger=LOGGER,
         progress_check=progress.is_current,
+        on_unready=pipeline_tripped.set,
     )
     runtime_heartbeat.start()
     from .worker_background import WorkerBackground
@@ -237,6 +269,10 @@ def main() -> int:
                 logger=LOGGER,
                 owner_id_factory=lambda: runtime_instance_id,
                 independent_background=True,
+                pipeline_enabled=pipeline_enabled,
+                health_progress=progress,
+                pipeline_readiness=runtime_heartbeat.is_ready if pipeline_enabled else None,
+                pipeline_tripped=pipeline_tripped,
             )
     finally:
         background.stop_and_join()

@@ -706,6 +706,8 @@ def _probe_duration_seconds(
         raise MediaPreparationError(
             MediaPreparationReason.media_duration_unavailable,
         )
+    from .worker_pipeline import auxiliary_media_duration
+    auxiliary_media_duration(duration)
     return duration
 
 

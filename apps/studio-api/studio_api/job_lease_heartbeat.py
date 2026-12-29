@@ -84,6 +84,9 @@ class LeaseHeartbeat:
         self._renewal_count = 0
         self._failed_reason: LeaseHeartbeatFailureReason | None = None
         self._lock = threading.Lock()
+        from .worker_pipeline import current_pipeline
+        pipeline = current_pipeline()
+        self._trip_pipeline = pipeline.trip if pipeline is not None else None
 
     @property
     def renewal_count(self) -> int:
@@ -187,6 +190,8 @@ class LeaseHeartbeat:
         with self._lock:
             if self._failed_reason is None:
                 self._failed_reason = reason
+        if self._trip_pipeline is not None:
+            self._trip_pipeline()
 
 
 def configure_heartbeat_renewal_timeout(db, timeout_seconds: float) -> None:

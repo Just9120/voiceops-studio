@@ -14,6 +14,7 @@ from .job_claim_lease import JobLeaseError, JobLeaseFailureReason, is_lease_acti
 from .job_elevenlabs_transcription import (
     JobElevenLabsTranscriptionError,
 )
+from .group_prefetch import group_scope, register_group
 from .job_stt_transcription import transcribe_processing_job_source
 from .job_google_docs_output import (
     JobGoogleDocsOutputError,
@@ -89,6 +90,7 @@ _UNCERTAIN_GOOGLE_REASONS = {
 }
 
 
+@group_scope
 def orchestrate_processing_job(
     db: Session,
     *,
@@ -110,6 +112,7 @@ def orchestrate_processing_job(
     _enter_processing(db, job_id, lease_owner_id, lease_generation, clock)
 
     required = _required_relations(db, job_id)
+    register_group(required)
     if not required:
         try:
             _safe_fail(db, job_id, lease_owner_id, lease_generation, clock, "pipeline_no_required_sources", "no_required_sources")
