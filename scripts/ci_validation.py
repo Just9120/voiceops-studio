@@ -172,7 +172,7 @@ def verify_reuse(api: GitHub, target: str) -> tuple[int, int] | None:
     # The selector and all reuse-eligible suites share an explicitly pinned
     # runner label. Require each selected job's actual OS/arch/image identity.
     # A rolling image change or incomplete evidence still forces a full run.
-    expected_jobs = required_runner_jobs(git("diff", "--name-only", base, target).splitlines())
+    expected_jobs = required_runner_jobs(changed_paths(base, target))
     if not expected_jobs or proof.get("suite_runners") != dict.fromkeys(expected_jobs, current_runner):
         return None
     # A re-run could have started while the proof was being downloaded.
@@ -183,15 +183,22 @@ def verify_reuse(api: GitHub, target: str) -> tuple[int, int] | None:
     return run_id, attempt
 
 
+def changed_paths(base: str, target: str) -> list[str]:
+    # A move into docs still deletes executable input at the old path.
+    return git("diff", "--no-renames", "--name-only", "-z", base, target).rstrip("\0").split("\0")
+
+
 def select(paths: list[str]) -> tuple[bool, bool]:
-    # Only strictly recognized prose changes are exempt from executable suites.
-    docs_only = bool(paths) and all(
-        (p.startswith("docs/") and p.endswith(".md")) or p in {"README.md", "AGENTS.md"}
-        for p in paths
+    def prose(path: str) -> bool:
+        return (path.startswith("docs/") and path.endswith(".md")) or path in {"README.md", "AGENTS.md"}
+
+    if paths and all(map(prose, paths)):
+        return False, False
+    root_only = {"voiceops_batch.py", "voiceops_realtime.py", "colab_stt_transport.py"}
+    # Shared config and unclassified inputs require both suites.
+    return True, not paths or any(
+        not prose(p) and p not in root_only and not p.startswith("notebooks/") for p in paths
     )
-    root = not docs_only
-    studio = root and any(p.startswith(("apps/", "deploy/", ".github/", "scripts/", "tests/", "requirements", "constraints")) for p in paths)
-    return root, studio
 
 
 def output(**values) -> None:
@@ -258,25 +265,22 @@ def plan(api: GitHub, event: dict) -> None:
         root = studio = False
         mode, reason = "reused", f"equivalent full PR validation run {reused[0]} attempt {reused[1]}"
     else:
-        base = event.get("pull_request", {}).get("base", {}).get("sha") or event.get("before")
-        if base and SHA.fullmatch(base) and base != "0" * 40:
-            paths = git("diff", "--name-only", base, "HEAD").splitlines()
-            root, studio = select(paths)
-            if not root:
-                mode, reason = "docs", "recognized Markdown-only changes; lightweight checks required"
-        else:
-            root = studio = True
-    if root and event_name == "pull_request":
-        base = event.get("pull_request", {}).get("base", {}).get("sha")
-        if not base or not SHA.fullmatch(base):
-            raise ValueError("release rehearsal base unavailable")
-        pr_paths = git("diff", "--name-only", base, "HEAD").splitlines()
-        rehearsal = requires_release_rehearsal(pr_paths)
+        base = (event.get("before") if event_name == "push"
+                else event.get("pull_request", {}).get("base", {}).get("sha"))
+        if not base or not SHA.fullmatch(base) or base == "0" * 40:
+            raise ValueError("validation base unavailable")
+        paths = changed_paths(base, "HEAD")
+        root, studio = select(paths)
+        if not root:
+            mode, reason = "docs", "recognized Markdown-only changes; lightweight checks required"
+        rehearsal = requires_release_rehearsal(paths)
+        if rehearsal and event_name == "push":
+            baseline = base
         storage = bool({
             "scripts/copy_studio_volume.sh",
             "scripts/rehearse_studio_postgres_major.py",
             "scripts/rehearse_studio_volume_transfer.py",
-        }.intersection(pr_paths))
+        }.intersection(paths))
     output(root=root, studio=studio, mode=mode, rehearsal=rehearsal, storage=storage)
     if baseline is not None:
         output(baseline=baseline)
