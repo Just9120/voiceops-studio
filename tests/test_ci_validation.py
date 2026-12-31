@@ -31,8 +31,8 @@ def known_runner_context(monkeypatch):
     for key, value in {"RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "ImageOS": "ubuntu24", "ImageVersion": "20261006.1"}.items():
         monkeypatch.setenv(key, value)
     def git_diff(*args):
-        assert args == ("diff", "--name-only", BASE, TARGET)
-        return "colab.py"
+        assert args == ("diff", "--no-renames", "--name-only", "-z", BASE, TARGET)
+        return "voiceops_batch.py"
     monkeypatch.setattr(ci, "git", git_diff)
 
 
@@ -177,9 +177,10 @@ def test_proof_cannot_claim_arbitrary_checkout_tree_or_parent():
 
 
 @pytest.mark.parametrize("paths,expected", [(["docs/spec/studio.md", "README.md"], (False, False)),
-    (["docs/exploit.py"], (True, False)), (["scripts/release.sh"], (True, True)),
+    (["docs/exploit.py"], (True, True)), (["scripts/release.sh"], (True, True)),
     ([".github/workflows/ci.yml"], (True, True)), (["apps/studio/x.tsx"], (True, True)),
-    (["tests/test_model.py"], (True, True)), (["colab.py"], (True, False)), ([], (True, False))])
+    (["tests/test_model.py"], (True, True)), (["voiceops_batch.py"], (True, False)), ([], (True, True)),
+    (["pytest.ini"], (True, True)), (["conftest.py"], (True, True)), (["unknown"], (True, True))])
 def test_selection_exempts_only_known_prose(paths, expected):
     assert ci.select(paths) == expected
 
@@ -364,3 +365,43 @@ def test_operations_workflow_passes_the_same_repository_identity_as_deploy_gate(
     text = (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
     passed_repositories = re.findall(r"\$\(shell_quote ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\)", text)
     assert passed_repositories == [ci.REPOSITORY]
+
+
+def test_main_without_reuse_preserves_both_drills(monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_SHA", TARGET)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setattr(ci, "verify_reuse", lambda *_: None)
+    monkeypatch.setattr(ci, "git", lambda *args: "deploy/studio/database-roles.sql\0scripts/copy_studio_volume.sh\0")
+    ci.plan(None, {"before": BASE})
+    assert (tmp_path / "output").read_text().splitlines() == [
+        "root=true", "studio=true", "mode=full", "rehearsal=true", "storage=true", f"baseline={BASE}",
+    ]
+
+
+def test_move_to_docs_preserves_executable_scope(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    monkeypatch.setattr(ci, "git", git)
+    git("init", "-q")
+    Path("apps").mkdir()
+    Path("apps/a.py").write_text("print(1)")
+    git("add", "apps")
+    base = git("write-tree")
+    Path("docs").mkdir()
+    git("mv", "apps/a.py", "docs/a.md")
+    paths = ci.changed_paths(base, git("write-tree"))
+    assert set(paths) == {"apps/a.py", "docs/a.md"}
+    assert ci.select(paths) == (True, True)
+
+
+def test_missing_diff_base_cannot_authorize_merge(monkeypatch):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    with pytest.raises(ValueError, match="validation base"):
+        ci.plan(None, {"pull_request": {"base": {"sha": "0" * 40}}})

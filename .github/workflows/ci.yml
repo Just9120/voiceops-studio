@@ -49,7 +49,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FULL_REGRESSION_SHA: ${{ inputs.full_regression_sha }}
-        run: python scripts/ci_validation.py plan
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python scripts/ci_validation.py plan
       - name: Lightweight checks for every change
         run: python scripts/ci_checks.py
 
