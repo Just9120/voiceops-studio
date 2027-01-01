@@ -98,10 +98,10 @@ def test_studio_uses_the_supported_eslint_runtime_contract():
     assert package["engines"]["node"] == "^20.19.0 || ^22.13.0 || >=24"
     assert packages["node_modules/eslint"]["version"] == "10.8.0"
     assert packages["node_modules/@eslint/js"]["version"] == "10.0.1"
-    assert package["overrides"]["minimatch"] == "11.0.1"
-    assert packages["node_modules/minimatch"]["version"] == "11.0.1"
-    assert package["overrides"]["brace-expansion"] == "5.0.12"
-    assert packages["node_modules/brace-expansion"]["version"] == "5.0.12"
+    assert package["overrides"]["minimatch"] == "11.0.26"
+    assert packages["node_modules/minimatch"]["version"] == "11.0.26"
+    assert package["overrides"]["brace-expansion"] == "5.1.6"
+    assert packages["node_modules/brace-expansion"]["version"] == "5.1.6"
     assert "node_modules/@eslint/eslintrc" not in packages
 
 
