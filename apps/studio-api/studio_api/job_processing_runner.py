@@ -4,9 +4,12 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Callable
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .job_claim_lease import JobLeaseError, acquire_job_lease, acquire_next_ready_job_lease, independent_job_filters
+from .job_claim_lease import (JobLeaseError, acquire_job_lease, acquire_next_ready_job_lease,
+                              independent_job_filters, parallel_source_identity,
+                              source_has_provider_or_output_history)
 from .job_processing_orchestrator import (
     JobProcessingOrchestrationError,
     JobProcessingOrchestrationResult,
@@ -14,9 +17,9 @@ from .job_processing_orchestrator import (
 )
 from .security import utcnow
 from .diagnostics import resolve_job_correlation_id, write_diagnostic_event
-from .models import JobSourceStatus, SourceType, TranscriptionJob
+from .models import JobSourceStatus, TranscriptionJob
 from .stage_timings import record_job_stages, record_queue_wait
-from .worker_pipeline import current_pipeline, is_independent_worker, parallel_source_size_limit
+from .worker_pipeline import current_pipeline, is_independent_worker
 
 
 class JobProcessingRunnerReason(str, Enum):
@@ -163,7 +166,7 @@ def _commit_and_orchestrate(
         if heartbeat_session_factory is not None:
             kwargs["heartbeat_session_factory"] = heartbeat_session_factory
         _configure_independent_runner(
-            job=job, owner=handle.lease_owner_id, settings=settings, clock=clock,
+            db=db, job=job, owner=handle.lease_owner_id, settings=settings, clock=clock,
             orchestrator=orchestrator, lease_ttl=lease_ttl, heartbeat_session_factory=heartbeat_session_factory,
         )
         with record_job_stages(heartbeat_session_factory, job, generation=handle.lease_generation, attempt=attempt) as recorder:
@@ -177,36 +180,37 @@ def _commit_and_orchestrate(
         raise JobProcessingRunnerError(JobProcessingRunnerReason.orchestration_failed) from exc
 
 
-def _configure_independent_runner(*, job, owner, settings, clock, orchestrator, lease_ttl, heartbeat_session_factory):
+def _configure_independent_runner(*, db, job, owner, settings, clock, orchestrator, lease_ttl, heartbeat_session_factory):
     pipeline = current_pipeline()
     if pipeline is None or is_independent_worker():
         return
     pipeline.set_independent(None)
     if (
         job is None or heartbeat_session_factory is None or not pipeline.can_start()
-        or job.provider != "elevenlabs" or (job.attempt_count or 0) != 0
-        or job.media_clip_start_seconds is not None or job.media_clip_end_seconds is not None
+        or job.provider != "elevenlabs"
         or len(job.sources) != 1 or job.sources[0].status != JobSourceStatus.queued
     ):
         return
-    source = job.sources[0].source
-    maximum_size = min(parallel_source_size_limit(), settings.source_max_upload_bytes)
-    if (
-        source is None or source.source_type != SourceType.local_upload
-        or source.reference_class != "transcription" or source.prepared_audio_context_json is not None
-        or not source.s3_object_key or not source.size_bytes or source.size_bytes > maximum_size
-    ):
+    relation = job.sources[0]
+    if job.attempt_count and (not job.long_duration_cost_confirmed
+            or db.scalar(select(source_has_provider_or_output_history(relation.id)))):
         return
-    primary = dict(job_id=job.id, source_id=source.id, storage_key=source.s3_object_key,
-                   owner_user_id=job.owner_user_id, maximum_size=maximum_size)
+    source = relation.source
+    source_identity = parallel_source_identity(db, source, job.owner_user_id)
+    if source_identity is None:
+        return
+    primary = dict(job_id=job.id, source_id=source.id, source_identity=source_identity, owner_user_id=job.owner_user_id)
 
     def select_auxiliary(db, *, lease_owner_id, now, lease_ttl):
         # SQLite cannot provide the required SKIP LOCKED semantics.
         if db.get_bind().dialect.name != "postgresql" or not pipeline.can_start():
             return None
+        maximum_size = pipeline.source_budget(settings.source_max_upload_bytes)
+        if maximum_size <= 0:
+            return None
         return acquire_next_ready_job_lease(
             db, lease_owner_id=lease_owner_id, now=now, lease_ttl=lease_ttl,
-            additional_filters=independent_job_filters(now=now, **primary),
+            additional_filters=independent_job_filters(now=now, maximum_size=maximum_size, **primary),
             should_stop=lambda: pipeline.stop_event.is_set() or pipeline.tripped.is_set(),
         )
 

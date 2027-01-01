@@ -75,6 +75,99 @@ def safe_result(job_id="job"):
     return JobProcessingOrchestrationResult(job_id, JobStatus.completed, 1, 1, 1, 1, True)
 
 
+@pytest.mark.parametrize("primary_kind", ["local", "drive", "disk"])
+def test_independent_selection_keeps_source_identity_ownership_budget_and_provider_history(db, primary_kind):
+    from sqlalchemy import select
+    from studio_api import models as m
+    from studio_api.job_claim_lease import independent_job_filters, parallel_source_identity
+
+    primary = db.get(m.TranscriptionJob, make_ready_job(db))
+    project_id, owner_id = primary.project_id, primary.owner_user_id
+    now = Clock()()
+    mib = 1024 * 1024
+
+    def resource(identifier, path, *, owner=owner_id):
+        db.add(m.YandexDiskResource(id=identifier, owner_user_id=owner, account_uid="account", path=path,
+                                   is_folder=False, version_fingerprint=(identifier[0] * 64), metadata_json="{}"))
+
+    resource("version-1", "/shared")
+    resource("same-path-new-version", "/shared")
+    resource("other-path", "/other")
+    outsider = m.User(email="different@example.com", role=m.UserRole.user, status=m.UserStatus.active)
+    db.add(outsider); db.flush()
+    resource("foreign", "/foreign", owner=outsider.id)
+
+    def source_for(kind, **fields):
+        defaults = {
+            "local": dict(source_type=m.SourceType.local_upload, s3_bucket="bucket", s3_object_key="independent"),
+            "drive": dict(source_type=m.SourceType.google_drive, drive_file_id="drive-independent", drive_revision_id="r1"),
+            "disk": dict(source_type=m.SourceType.yandex_disk, drive_file_id="other-path"),
+        }[kind]
+        return {**defaults, **fields}
+
+    primary_source = primary.sources[0].source
+    primary_fields = {
+        "local": dict(s3_object_key="primary"), "drive": dict(drive_file_id="drive-primary"),
+        "disk": dict(drive_file_id="version-1"),
+    }
+    for field, value in source_for(primary_kind, **primary_fields[primary_kind]).items():
+        setattr(primary_source, field, value)
+
+    def candidate(kind, *, job_fields=None, attempt_fields=None, output=False, **fields):
+        source = m.Source(project_id=project_id, mime_type="audio/mpeg", original_filename="synthetic.mp3",
+                          upload_status=m.SourceUploadStatus.uploaded,
+                          **source_for(kind, **{"size_bytes": 80 * mib, **fields}))
+        job = m.TranscriptionJob(project_id=project_id, owner_user_id=owner_id, provider="elevenlabs",
+                                 title="Candidate", **(job_fields or {}))
+        db.add_all([source, job]); db.flush()
+        relation = m.TranscriptionJobSource(job_id=job.id, source_id=source.id, position=0,
+                                            status=m.JobSourceStatus.queued)
+        db.add(relation); db.flush()
+        if attempt_fields is not None:
+            db.add(m.TranscriptionJobSourceAttempt(job_id=job.id, job_source_id=relation.id, project_id=project_id,
+                                                   owner_user_id=owner_id, attempt_number=1, **attempt_fields))
+        if output:
+            db.add(m.TranscriptionJobOutput(job_id=job.id, job_source_id=relation.id, document_id="doc",
+                                            web_view_url="https://example.test/doc", output_drive_folder_id="folder",
+                                            output_kind="google_doc", transcript_standard="synthetic",
+                                            document_character_count=50, document_created_at=now, persisted_at=now,
+                                            lease_generation=1))
+        return job.id
+
+    retry = dict(attempt_count=1, lease_generation=1, long_duration_cost_confirmed=True)
+    allowed = {
+        candidate("local", reference_class="audio_processing", s3_bucket="prepared", s3_object_key="primary"),
+        candidate("drive", job_fields={"media_clip_start_seconds": 80}),
+        candidate("disk"),
+        candidate("drive", job_fields=retry, attempt_fields={"failure_code": "media_duration_confirmation_required"}),
+    }
+    same_object_fields = {
+        "local": dict(s3_object_key="primary"), "drive": dict(drive_file_id="drive-primary", drive_revision_id="r2"),
+        "disk": dict(drive_file_id="same-path-new-version"),
+    }
+    candidate(primary_kind, **same_object_fields[primary_kind])
+    candidate("local", size_bytes=130 * mib)
+    candidate("local", size_bytes=None)
+    candidate("drive", drive_revision_id=None)
+    candidate("disk", drive_file_id="foreign")
+    candidate("local", job_fields={"cancel_requested_at": now})
+    candidate("local", job_fields=dict(retry, long_duration_cost_confirmed=False))
+    for evidence in ({"provider_request_started_at": now}, {"provider_total_parts": 2},
+                     {"provider_accounting_status": "pending"}, {"provider_cost_amount": 1}):
+        candidate("local", job_fields=retry, attempt_fields=evidence)
+    candidate("drive", job_fields=retry, output=True)
+    db.flush()
+
+    def eligible(maximum):
+        return set(db.scalars(select(m.TranscriptionJob.id).where(*independent_job_filters(
+            job_id=primary.id, source_id=primary_source.id, owner_user_id=owner_id, now=now, maximum_size=maximum,
+            source_identity=parallel_source_identity(db, primary_source, owner_id),
+        ))))
+
+    assert eligible(120 * mib) == allowed
+    assert eligible(64 * mib) == set()
+
+
 def test_success_claim_commits_before_orchestration_and_passes_exact_handle(db):
     from studio_api.job_claim_lease import JobLeaseHandle
     from studio_api.job_processing_runner import claim_and_orchestrate_processing_job

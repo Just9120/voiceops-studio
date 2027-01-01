@@ -184,7 +184,7 @@ def test_independent_worker_reuses_runner_and_skips_locked_or_shared_candidates(
                 source = m.Source(project_id=project.id, source_type=m.SourceType.local_upload,
                     upload_status=m.SourceUploadStatus.uploaded, original_filename="synthetic.mp4",
                     mime_type="video/mp4", s3_bucket="fixture", s3_object_key=key,
-                    size_bytes=33 * 1024**2 if key == "too-large" else 512)
+                    size_bytes={"too-large": 64 * 1024**2 + 1, "ready": 33 * 1024**2}.get(key, 512))
                 job = m.TranscriptionJob(project_id=project.id, owner_user_id=user.id,
                     provider="elevenlabs", created_at=now + timedelta(seconds=index),
                     attempt_count=1 if key == "retry" else 0)
@@ -239,7 +239,8 @@ def test_independent_worker_reuses_runner_and_skips_locked_or_shared_candidates(
         with factory() as locking:
             locking.execute(select(m.TranscriptionJob).where(m.TranscriptionJob.id == jobs[2]).with_for_update())
             assert run_worker_loop(settings=settings, session_factory=factory, stop_event=stop,
-                iteration=iteration, pipeline_enabled=True, parallel_resource_guard=lambda: True) == 0
+                iteration=iteration, pipeline_enabled=True, parallel_resource_guard=lambda: True,
+                source_budget_guard=lambda maximum: min(maximum, 64 * 1024**2)) == 0
             locking.rollback()
         assert [item[0] for item in seen] == [jobs[0], jobs[-1]]
         assert seen[0][1] != seen[1][1]

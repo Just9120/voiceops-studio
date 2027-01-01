@@ -4,12 +4,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from .job_claim_readiness import build_claim_readiness
 from .models import (JobSourceStatus, JobStatus, Source, SourceType, SourceUploadStatus,
-                     TranscriptionJob, TranscriptionJobSource)
+                     TranscriptionJob, TranscriptionJobOutput, TranscriptionJobSource,
+                     TranscriptionJobSourceAttempt, TranscriptionOutputReconciliation, YandexDiskResource)
 
 MAX_LEASE_OWNER_ID_LENGTH = 128
 MAX_LEASE_TTL = timedelta(hours=24)
@@ -109,23 +110,70 @@ def acquire_next_ready_job_lease(
     return None
 
 
-def independent_job_filters(*, job_id, source_id, storage_key, owner_user_id, now, maximum_size):
-    # Limit the auxiliary lane to fresh, ordinary requests. Scope is still
-    # revalidated by the same runner before any durable or external effect.
+def parallel_source_identity(db, source, owner_user_id):
+    """Return a verified metadata identity suitable for comparing lookahead inputs."""
+    if source is None:
+        return None
+    if source.source_type == SourceType.local_upload and source.s3_bucket and source.s3_object_key:
+        return SourceType.local_upload, source.s3_bucket, source.s3_object_key
+    if source.source_type == SourceType.google_drive and source.drive_file_id and any((
+        source.drive_revision_id, source.drive_md5_checksum, source.drive_sha256_checksum,
+    )):
+        return SourceType.google_drive, source.drive_file_id, None
+    if source.source_type == SourceType.yandex_disk and source.drive_file_id:
+        resource = db.get(YandexDiskResource, source.drive_file_id)
+        if resource and resource.owner_user_id == owner_user_id and not resource.is_folder and resource.version_fingerprint:
+            return SourceType.yandex_disk, resource.account_uid, resource.path
+    return None
+
+
+def source_has_provider_or_output_history(relation_id):
+    attempts = TranscriptionJobSourceAttempt
+    sent = select(attempts.id).where(
+        attempts.job_source_id == relation_id,
+        or_(attempts.provider_request_started_at.is_not(None), attempts.provider_response_returned_at.is_not(None),
+            attempts.provider_total_parts.is_not(None), attempts.provider_media_plan_json.is_not(None),
+            attempts.provider_pending_part_index.is_not(None), attempts.provider_pending_duration_ms.is_not(None),
+            attempts.provider_completed_parts > 0,
+            attempts.provider_billed_duration_ms > 0, attempts.provider_cost_amount > 0,
+            attempts.provider_accounting_status.is_distinct_from("not_started")),
+    ).exists()
+    outputs = [select(model.id).where(model.job_source_id == relation_id).exists()
+               for model in (TranscriptionJobOutput, TranscriptionOutputReconciliation)]
+    return or_(sent, *outputs)
+
+
+def independent_job_filters(*, job_id, source_id, source_identity, owner_user_id, now, maximum_size):
+    # An explicitly confirmed long recording may have run admission already.
+    # It may look ahead only while the selected source has no provider/output history.
     only_source = select(func.count(TranscriptionJobSource.id)).where(
         TranscriptionJobSource.job_id == TranscriptionJob.id,
     ).scalar_subquery()
+    local = and_(Source.source_type == SourceType.local_upload, Source.s3_bucket != "", Source.s3_object_key != "")
+    drive = and_(Source.source_type == SourceType.google_drive, Source.drive_file_id != "",
+                 or_(Source.drive_revision_id != "", Source.drive_md5_checksum != "", Source.drive_sha256_checksum != ""))
+    disk = select(YandexDiskResource.id).where(
+        YandexDiskResource.id == Source.drive_file_id,
+        YandexDiskResource.owner_user_id == owner_user_id,
+        YandexDiskResource.is_folder.is_(False),
+        YandexDiskResource.version_fingerprint != "",
+    )
+    primary_type, primary_key, primary_path = source_identity
+    if primary_type == SourceType.local_upload:
+        local = and_(local, or_(Source.s3_bucket != primary_key, Source.s3_object_key != primary_path))
+    elif primary_type == SourceType.google_drive:
+        drive = and_(drive, Source.drive_file_id != primary_key)
+    elif primary_type == SourceType.yandex_disk:
+        disk = disk.where(or_(YandexDiskResource.account_uid != primary_key, YandexDiskResource.path != primary_path))
     eligible_source = select(TranscriptionJobSource.id).join(Source).where(
         TranscriptionJobSource.job_id == TranscriptionJob.id,
         TranscriptionJobSource.status == JobSourceStatus.queued,
         Source.project_id == TranscriptionJob.project_id,
         Source.id != source_id,
-        Source.s3_object_key != storage_key,
-        Source.source_type == SourceType.local_upload,
-        Source.reference_class == "transcription",
+        ~source_has_provider_or_output_history(TranscriptionJobSource.id),
+        or_(local, drive, and_(Source.source_type == SourceType.yandex_disk, disk.exists())),
         Source.upload_status == SourceUploadStatus.uploaded,
         Source.deleted_at.is_(None),
-        Source.prepared_audio_context_json.is_(None),
         or_(Source.expires_at.is_(None), Source.expires_at > _as_utc_aware(now)),
         Source.size_bytes.between(1, maximum_size),
     ).exists()
@@ -133,11 +181,9 @@ def independent_job_filters(*, job_id, source_id, storage_key, owner_user_id, no
         TranscriptionJob.id != job_id,
         TranscriptionJob.owner_user_id == owner_user_id,
         TranscriptionJob.provider == "elevenlabs",
-        TranscriptionJob.attempt_count == 0,
-        TranscriptionJob.lease_generation == 0,
+        or_(and_(TranscriptionJob.attempt_count == 0, TranscriptionJob.lease_generation == 0),
+            TranscriptionJob.long_duration_cost_confirmed.is_(True)),
         TranscriptionJob.cancel_requested_at.is_(None),
-        TranscriptionJob.media_clip_start_seconds.is_(None),
-        TranscriptionJob.media_clip_end_seconds.is_(None),
         only_source == 1,
         eligible_source,
     )

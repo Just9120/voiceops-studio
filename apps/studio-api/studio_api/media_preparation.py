@@ -234,6 +234,7 @@ def prepare_elevenlabs_media_parts(
     prefer_whole_recording: bool = False,
     pinned_part_plan: tuple[dict, ...] = (),
     completed_prefix: int = 0,
+    allow_split: bool = True,
 ) -> Iterator[PreparedMediaBatch]:
     if type(completed_prefix) is not int or not 0 <= completed_prefix <= len(pinned_part_plan):
         raise MediaPreparationError(MediaPreparationReason.media_split_failed)
@@ -319,6 +320,11 @@ def prepare_elevenlabs_media_parts(
                 split_reason = _split_reason(
                     prepared_size, duration, prefer_whole_recording=prefer_whole_recording,
                 )
+                if not allow_split and (split_reason is not None or len(pinned_part_plan) > 1):
+                    raise MediaPreparationError(MediaPreparationReason.media_split_failed)
+                if (len(pinned_part_plan) > 1) or (not pinned_part_plan and split_reason is not None):
+                    from .worker_pipeline import defer_independent_media_split
+                    defer_independent_media_split()
                 if pinned_part_plan:
                     ranges = _pinned_media_ranges(pinned_part_plan, duration)
                     batch = _create_pinned_batch(

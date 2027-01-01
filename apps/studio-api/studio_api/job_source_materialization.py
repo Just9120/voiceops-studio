@@ -86,6 +86,7 @@ class MaterializedJobSource:
     original_timeline: AudioTimeline | None = field(default=None, repr=False)
     content_digest: str | None = field(default=None, repr=False)
     local_path: Path | None = field(default=None, repr=False)
+    selected_snapshot: _SourceSnapshot | None = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -232,6 +233,7 @@ def materialize_processing_job_source(
                 original_timeline=timeline,
                 content_digest=digest.hexdigest() if digest else None,
                 local_path=local_path,
+                selected_snapshot=snap,
             )
         except SourceMaterializationError:
             raise
@@ -313,6 +315,8 @@ def _copy_source_bytes(snap, temp, settings, storage_factory, drive_token_resolv
         try:
             resource = disk_resource_verifier(db, owner_user_id=snap.job_owner_user_id,
                 resource_id=snap.drive_file_id, settings=settings, is_folder=False)
+            if snap.size_bytes is not None and resource.size_bytes != snap.size_bytes:
+                raise SourceMaterializationError(SourceMaterializationReason.size_mismatch)
             token = disk_token_resolver(db, user_id=snap.job_owner_user_id, settings=settings)
             db.rollback()
             count = disk_client_factory(token).download_to(resource, temp,
@@ -362,6 +366,8 @@ def _copy_source_bytes(snap, temp, settings, storage_factory, drive_token_resolv
             count += len(chunk)
             if count > settings.source_max_upload_bytes:
                 raise SourceMaterializationError(SourceMaterializationReason.source_too_large)
+            if snap.size_bytes is not None and count > snap.size_bytes:
+                raise SourceMaterializationError(SourceMaterializationReason.size_mismatch)
             temp.write(chunk)
             if digest is not None:
                 digest.update(chunk)

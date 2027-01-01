@@ -366,6 +366,26 @@ def test_download_observes_cancellation_between_chunks_and_closes_stream(sqlite_
     assert len(reads) == 2 and body.closed
 
 
+def test_download_does_not_write_block_beyond_selected_size(tmp_path, sqlite_session, models, monkeypatch):
+    from studio_api import job_source_materialization as materialization
+
+    job, _, relation, _, now, _ = make_job(sqlite_session, models)
+    received = []
+
+    class OwnedScratch:
+        name = str(tmp_path)
+
+        def cleanup(self):
+            received.append((tmp_path / "source.media").read_bytes())
+
+    monkeypatch.setattr(materialization, "TemporaryDirectory", lambda **kwargs: OwnedScratch())
+    body = FakeBody([b"a" * 90, b"b" * 20, b"c"])
+    with pytest.raises(materialization.SourceMaterializationError, match="size_mismatch"):
+        with materialize(sqlite_session, job, relation, storage=FakeStorage(FakeStream(body)), now=now):
+            pytest.fail("larger transfer reached media preparation")
+    assert received == [b"a" * 90] and body._chunks == [b"c"] and body.closed
+
+
 def test_source_download_runs_without_idle_database_transaction(
     sqlite_session,
     models,
