@@ -58,6 +58,9 @@ def test_catalog_exposes_provider_neutral_modes_and_limits():
         "premium",
         "realtime",
     ]
+    for mode in providers["elevenlabs"]["modes"][:3]:
+        assert mode["file_constraints"]["max_bytes"] == 4_999_999_999
+        assert mode["file_constraints"]["max_duration_seconds"] == 43_200
     yandex_modes = {mode["mode"]: mode for mode in providers["yandex"]["modes"]}
     assert yandex_modes["economic"]["transport"] == "deferred"
     assert yandex_modes["standard"]["file_constraints"] == {

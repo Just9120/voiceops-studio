@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -34,7 +36,7 @@ ELEVENLABS_PART_OVERLAP_SECONDS = 2.0
 ELEVENLABS_MAX_PARTS = 256
 # Standard single-channel STT request limits; source/resource guards still apply.
 ELEVENLABS_WHOLE_MAX_BYTES = 5_000_000_000 - 1
-ELEVENLABS_WHOLE_MAX_DURATION_SECONDS = 36_000
+ELEVENLABS_WHOLE_MAX_DURATION_SECONDS = 54_000
 YANDEX_MAX_BYTES = 60 * 1024 * 1024
 YANDEX_MAX_DURATION_SECONDS = 14400
 YANDEX_AUDIO_BITRATE = "24k"
@@ -75,6 +77,7 @@ class PreparedMediaInput:
     source_created_at: datetime | None = None
     source_duration_seconds: float | None = None
     stream_copied: bool = False
+    local_path: Path | None = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -117,6 +120,7 @@ def prepare_elevenlabs_media_input(
     mime_type: str,
     byte_count: int,
     max_output_bytes: int,
+    source_path: Path | None = None,
     runner: Callable[..., object] = subprocess.run,
     temporary_directory: str | None = None,
     probe_source_creation_time: bool = False,
@@ -125,26 +129,23 @@ def prepare_elevenlabs_media_input(
     prefer_whole_recording: bool = False,
 ) -> Iterator[PreparedMediaInput]:
     runner = controlled_runner(runner)
+    source_path = _verified_local_path(stream, source_path, byte_count)
     if not requires_video_audio_extraction(mime_type):
-        if not probe_source_creation_time:
+        if probe_source_creation_time and source_path is None:
+            with TemporaryDirectory(prefix="studio-metadata-", dir=temporary_directory) as temp_dir:
+                input_path = Path(temp_dir) / f"source{_safe_input_suffix(original_filename)}"
+                _copy_input(stream, input_path, expected_size=byte_count)
+                source_created_at = _probe_source_creation_time(runner, input_path)
+                stream.seek(0)
+                yield PreparedMediaInput(
+                    original_filename, mime_type, byte_count, stream,
+                    source_created_at=source_created_at, local_path=input_path,
+                )
+        else:
+            source_created_at = _probe_source_creation_time(runner, source_path) if probe_source_creation_time else None
             yield PreparedMediaInput(
-                filename=original_filename,
-                mime_type=mime_type,
-                byte_count=byte_count,
-                stream=stream,
-            )
-            return
-        with TemporaryDirectory(prefix="studio-metadata-", dir=temporary_directory) as temp_dir:
-            input_path = Path(temp_dir) / f"source{_safe_input_suffix(original_filename)}"
-            _copy_input(stream, input_path)
-            source_created_at = _probe_source_creation_time(runner, input_path)
-            stream.seek(0)
-            yield PreparedMediaInput(
-                filename=original_filename,
-                mime_type=mime_type,
-                byte_count=byte_count,
-                stream=stream,
-                source_created_at=source_created_at,
+                original_filename, mime_type, byte_count, stream,
+                source_created_at=source_created_at, local_path=source_path,
             )
         return
 
@@ -157,9 +158,11 @@ def prepare_elevenlabs_media_input(
     ) as temp_dir:
         try:
             root = Path(temp_dir)
-            input_path = root / f"source{_safe_input_suffix(original_filename)}"
+            input_path = source_path
+            if input_path is None:
+                input_path = root / f"source{_safe_input_suffix(original_filename)}"
+                _copy_input(stream, input_path, expected_size=byte_count)
             output_path = root / "prepared-audio.m4a"
-            _copy_input(stream, input_path)
             source_created_at = (
                 _probe_source_creation_time(runner, input_path)
                 if probe_source_creation_time
@@ -184,6 +187,7 @@ def prepare_elevenlabs_media_input(
                 ) if allow_stream_copy else None
                 if copied is None:
                     _run_ffmpeg(runner, input_path, output_path)
+            _verified_local_path(stream, source_path, byte_count)
             prepared_size = _validated_output_size(output_path, max_output_bytes)
             prepared_name = f"{_safe_stem(original_filename)}.m4a"
             prepared_stream = output_path.open("rb")
@@ -203,6 +207,7 @@ def prepare_elevenlabs_media_input(
                 source_created_at=source_created_at,
                 source_duration_seconds=source_duration,
                 stream_copied=copied is not None,
+                local_path=output_path,
             )
         finally:
             prepared_stream.close()
@@ -216,6 +221,7 @@ def prepare_elevenlabs_media_parts(
     mime_type: str,
     byte_count: int,
     max_output_bytes: int,
+    source_path: Path | None = None,
     media_clip_start_seconds: int | None = None,
     media_clip_end_seconds: int | None = None,
     runner: Callable[..., object] = subprocess.run,
@@ -248,6 +254,7 @@ def prepare_elevenlabs_media_parts(
         mime_type=mime_type,
         byte_count=byte_count,
         max_output_bytes=max_output_bytes,
+        source_path=source_path,
         runner=runner,
         temporary_directory=temporary_directory,
         probe_source_creation_time=probe_source_creation_time,
@@ -262,9 +269,11 @@ def prepare_elevenlabs_media_parts(
             part_streams: list[BinaryIO] = []
             try:
                 root = Path(temp_dir)
-                prepared_path = root / f"prepared-source{_safe_input_suffix(prepared.filename)}"
-                _copy_input(prepared.stream, prepared_path)
-                prepared_size = _validated_output_size(prepared_path, max_output_bytes)
+                prepared_path = prepared.local_path
+                if prepared_path is None:
+                    prepared_path = root / f"prepared-source{_safe_input_suffix(prepared.filename)}"
+                    _copy_input(prepared.stream, prepared_path, expected_size=prepared.byte_count)
+                prepared_size = _validated_output_size(prepared_path, max_output_bytes, expected_size=prepared.byte_count)
                 duration = _probe_duration_seconds(runner, prepared_path)
                 source_duration = prepared.source_duration_seconds or duration
                 clip_start, clip_end = _validated_manual_clip_bounds(
@@ -318,7 +327,7 @@ def prepare_elevenlabs_media_parts(
                         runner=runner, max_output_bytes=max_output_bytes, source_duration=source_duration,
                     )
                 elif split_reason is None:
-                    if clip_requested:
+                    if clip_requested and not prepared.audio_extracted:
                         prepared_stream = prepared_path.open("rb")
                         part_streams.append(prepared_stream)
                         part_filename = f"{_safe_stem(prepared.filename)}.m4a"
@@ -339,6 +348,7 @@ def prepare_elevenlabs_media_parts(
                                 stream=prepared_stream,
                                 audio_extracted=prepared.audio_extracted,
                                 duration_seconds=duration,
+                                stream_copied=prepared.stream_copied,
                             ),
                         ),
                         duration_seconds=duration,
@@ -393,6 +403,7 @@ def prepare_elevenlabs_media_parts(
                     MediaPreparationReason.media_split_failed,
                 ) from exc
             try:
+                _verified_local_path(stream, source_path, byte_count)
                 yield batch
             finally:
                 for part_stream in part_streams:
@@ -488,8 +499,22 @@ def prepare_yandex_media_file(
             prepared_stream.close()
 
 
+def _verified_local_path(stream: BinaryIO, path: Path | None, byte_count: int) -> Path | None:
+    if path is None:
+        return None
+    check_preparation_control()
+    try:
+        info = path.lstat()
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or not os.path.samestat(info, opened) or info.st_size != byte_count:
+            raise MediaPreparationError(MediaPreparationReason.media_preparation_failed)
+    except (OSError, ValueError) as exc:
+        raise MediaPreparationError(MediaPreparationReason.media_preparation_failed) from exc
+    return path
+
+
 @stage_interval("scratch_copy")
-def _copy_input(stream: BinaryIO, destination: Path) -> None:
+def _copy_input(stream: BinaryIO, destination: Path, *, expected_size: int | None = None) -> None:
     try:
         stream.seek(0)
         copied = 0
@@ -500,10 +525,14 @@ def _copy_input(stream: BinaryIO, destination: Path) -> None:
                 chunk = stream.read(_COPY_CHUNK_SIZE)
                 if not chunk:
                     break
-                target.write(chunk)
                 copied += len(chunk)
+                if expected_size is not None and copied > expected_size:
+                    raise MediaPreparationError(MediaPreparationReason.media_preparation_failed)
+                target.write(chunk)
                 report_work("source_copy", copied, None, "bytes")
-    except PreparationInterrupted:
+        if expected_size is not None and copied != expected_size:
+            raise MediaPreparationError(MediaPreparationReason.media_preparation_failed)
+    except (PreparationInterrupted, MediaPreparationError):
         raise
     except Exception as exc:
         raise MediaPreparationError(
@@ -611,6 +640,7 @@ def _run_ffmpeg(
         "-hide_banner",
         "-loglevel",
         "error",
+        "-xerror",
         "-y",
         "-i",
         str(input_path),
@@ -968,6 +998,7 @@ def _create_bounded_part(
         "-hide_banner",
         "-loglevel",
         "error",
+        "-xerror",
         "-y",
         "-ss",
         f"{start_seconds:.3f}",
@@ -1012,7 +1043,7 @@ def _create_bounded_part(
         raise
 
 
-def _validated_output_size(output_path: Path, max_output_bytes: int) -> int:
+def _validated_output_size(output_path: Path, max_output_bytes: int, *, expected_size: int | None = None) -> int:
     try:
         size = output_path.stat().st_size
     except OSError as exc:
@@ -1025,6 +1056,8 @@ def _validated_output_size(output_path: Path, max_output_bytes: int) -> int:
         raise MediaPreparationError(
             MediaPreparationReason.prepared_media_too_large,
         )
+    if expected_size is not None and size != expected_size:
+        raise MediaPreparationError(MediaPreparationReason.media_preparation_failed)
     return size
 
 

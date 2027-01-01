@@ -797,7 +797,7 @@ def test_job_stage_history_survives_sessions_and_sanitizes_failures(db):
     source_id = str(uuid.uuid4())
     with timings.record_job_stages(session_factory, job, generation=3, attempt=2) as recorder:
         recorder.clock = lambda: now
-        stamps = iter((1.0, 1.125, 2.0, 2.25))
+        stamps = iter((1.0, 1.125, 2.0, 2.25, 3.0, 28_803.125))
         recorder.monotonic_clock = lambda: next(stamps)
         with timings.stage_source(source_id), timings.stage_part(0):
             with timings.stage_interval("provider_request"):
@@ -805,6 +805,10 @@ def test_job_stage_history_survives_sessions_and_sanitizes_failures(db):
             with pytest.raises(RuntimeError, match="private payload"):
                 with timings.stage_interval("provider_wait"):
                     raise RuntimeError("private payload")
+            from studio_api.media_preparation import MediaPreparationError, MediaPreparationReason
+            with pytest.raises(MediaPreparationError):
+                with timings.stage_interval("media_transform"):
+                    raise MediaPreparationError(MediaPreparationReason.media_preparation_timeout)
         recorder.start("media_probe")
     with session_factory() as restarted:
         def read(at):
@@ -820,6 +824,10 @@ def test_job_stage_history_survives_sessions_and_sanitizes_failures(db):
         assert stages["provider_wait"]["status"] == "failed"
         assert stages["provider_wait"]["error_code"] == "stage_failed"
         assert stages["provider_wait"]["duration_ms"] == 250
+        assert stages["media_transform"]["duration_ms"] == 28_800_125
+        assert stages["media_transform"]["status"] == "failed"
+        assert stages["media_transform"]["attempt"] == 2
+        assert stages["media_transform"]["error_code"] == "media_preparation_timeout"
         assert "private payload" not in json.dumps(data)
         assert stages["media_probe"]["status"] == "running"
         assert stages["media_probe"]["duration_ms"] is None

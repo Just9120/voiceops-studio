@@ -4,7 +4,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from tempfile import SpooledTemporaryFile
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import BinaryIO, Callable, Iterator
 from time import monotonic
 import hashlib
@@ -84,6 +85,7 @@ class MaterializedJobSource:
     prepared_audio_context_json: str | None = field(default=None, repr=False)
     original_timeline: AudioTimeline | None = field(default=None, repr=False)
     content_digest: str | None = field(default=None, repr=False)
+    local_path: Path | None = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -151,6 +153,7 @@ def materialize_processing_job_source(
     clock = clock or (lambda: utcnow().replace(tzinfo=None))
     check_now = now or clock()
     temp: BinaryIO | None = None
+    scratch: TemporaryDirectory | None = None
     drive = get_cloud_files_provider()
     drive_token_resolver = drive_token_resolver or drive.access_token
     drive_content_fetcher = drive_content_fetcher or drive.content
@@ -188,7 +191,9 @@ def materialize_processing_job_source(
             # All authority fields needed for the download are now immutable
             # scalars. A fresh snapshot is compared after the external I/O.
             db.rollback()
-            temp = SpooledTemporaryFile(max_size=min(settings.source_max_upload_bytes, 8 * 1024 * 1024), mode="w+b")
+            scratch = TemporaryDirectory(prefix="studio-source-")
+            local_path = Path(scratch.name) / "source.media"
+            temp = local_path.open("x+b")
             check = processing_source_control(db, job_id=job_id, job_source_id=job_source_id,
                 lease_owner_id=lease_owner_id, lease_generation=lease_generation,
                 clock=clock, settings=settings, expected=snap)
@@ -211,7 +216,8 @@ def materialize_processing_job_source(
                 _validate_materialized_metadata(snap, byte_count, response_mime, response_length, settings)
             _verify_prepared_content(temp, snap.prepared_audio_context_json, check, snap.drive_sha256_checksum)
             _compare_snapshot(snap, _load_selected_snapshot(db, job_id, job_source_id, lease_owner_id, lease_generation, clock(), settings))
-            temp.seek(0)
+            temp.close()
+            temp = local_path.open("rb")
             handle = MaterializedJobSource(
                 identity=MaterializedSourceIdentity(job_id=snap.job_id, job_source_id=snap.job_source_id, source_id=snap.source_id),
                 position=snap.position,
@@ -225,6 +231,7 @@ def materialize_processing_job_source(
                 prepared_audio_context_json=snap.prepared_audio_context_json,
                 original_timeline=timeline,
                 content_digest=digest.hexdigest() if digest else None,
+                local_path=local_path,
             )
         except SourceMaterializationError:
             raise
@@ -233,8 +240,12 @@ def materialize_processing_job_source(
 
         yield handle
     finally:
-        if temp is not None:
-            temp.close()
+        try:
+            if temp is not None:
+                temp.close()
+        finally:
+            if scratch is not None:
+                scratch.cleanup()
 
 
 def _load_selected_snapshot(db, job_id, job_source_id, owner, generation, now, settings, *, allow_retired_source=False) -> _SourceSnapshot:
