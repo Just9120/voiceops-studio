@@ -93,9 +93,11 @@ _LANGUAGES = ("ru", "en", "detect")
 
 
 def provider_catalog(settings) -> dict[SttProvider, SttProviderCapability]:
+    from .media_preparation import ELEVENLABS_WHOLE_MAX_BYTES, ELEVENLABS_WHOLE_MAX_DURATION_SECONDS
+
     eleven_batch = SttFileConstraints(
-        max_bytes=25 * 1024 * 1024,
-        max_duration_seconds=int(settings.media_max_duration_seconds),
+        max_bytes=ELEVENLABS_WHOLE_MAX_BYTES,
+        max_duration_seconds=min(int(settings.media_max_duration_seconds), ELEVENLABS_WHOLE_MAX_DURATION_SECONDS),
         audio_channels=(1, 2),
     )
     eleven_realtime = SttFileConstraints(

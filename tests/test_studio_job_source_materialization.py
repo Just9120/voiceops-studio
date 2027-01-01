@@ -323,17 +323,27 @@ def test_test_module_has_no_import_time_env_file_or_schema_side_effects():
     assert "create_all" not in before_fixtures
 
 
-def test_local_upload_success_rewinds_metadata_repr_and_closes(sqlite_session, models):
+@pytest.mark.parametrize("abort", [False, True])
+def test_local_upload_rewinds_metadata_and_cleans_scratch(sqlite_session, models, abort):
+    from contextlib import nullcontext
+
     job, src, rel, _, now, _ = make_job(sqlite_session, models)
     body = FakeBody([b"a" * 40, b"b" * 60])
     storage = FakeStorage(FakeStream(body))
-    with materialize(sqlite_session, job, rel, storage=storage, now=now) as handle:
+    expectation = pytest.raises(RuntimeError, match="synthetic interruption") if abort else nullcontext()
+    with expectation, materialize(sqlite_session, job, rel, storage=storage, now=now) as handle:
         assert handle.position == 0 and handle.byte_count == 100 and handle.stream.tell() == 0
         assert handle.stream.read(1) == b"a"
         assert handle.identity.source_id == src.id
+        assert not handle.stream.writable()
+        assert handle.local_path.read_bytes() == b"a" * 40 + b"b" * 60
+        assert str(handle.local_path) not in repr(handle)
         assert_safe(repr(handle))
+        if abort:
+            raise RuntimeError("synthetic interruption")
     assert body.closed
     assert handle.stream.closed
+    assert not handle.local_path.parent.exists()
 
 
 def test_download_observes_cancellation_between_chunks_and_closes_stream(sqlite_session, models, monkeypatch):

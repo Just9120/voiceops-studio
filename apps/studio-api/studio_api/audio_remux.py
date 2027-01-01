@@ -76,10 +76,10 @@ def remux_audio_track(source, target, *, original, track, max_bytes, runner, tim
     return size
 
 
-def _audio_digest(path, encoder, *, runner, timeout):
+def _audio_digest(path, encoder, *, scratch_root, runner, timeout):
     # The Worker reserves stdout for FFmpeg progress. Use a small file in its
     # existing scratch scope to keep cancellation and watchdog checks active.
-    with TemporaryDirectory(prefix="studio-track-digest-", dir=path.parent) as scratch:
+    with TemporaryDirectory(prefix="studio-track-digest-", dir=scratch_root) as scratch:
         target = Path(scratch) / "digest.txt"
         runner([
             "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",
@@ -101,8 +101,8 @@ def verify_copy_identity(source, target, *, original, output, runner, timeout):
         mp4.intersection(probe.format_name.split(",")) for probe in (original, output)
     )
     encoder = "copy" if packet_copy else "pcm_f64le"
-    if _audio_digest(source, encoder, runner=runner, timeout=timeout) != _audio_digest(
-        target, encoder, runner=runner, timeout=timeout,
+    if _audio_digest(source, encoder, scratch_root=target.parent, runner=runner, timeout=timeout) != _audio_digest(
+        target, encoder, scratch_root=target.parent, runner=runner, timeout=timeout,
     ):
         raise AudioPreparationError(AudioPreparationReason.copy_incompatible)
     if packet_copy:

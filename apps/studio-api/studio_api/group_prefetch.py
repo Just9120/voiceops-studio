@@ -13,7 +13,6 @@ from .models import TranscriptionJob, TranscriptionJobOutput, TranscriptionOutpu
 from .preparation_control import preparation_control
 from .source_storage import safe_filename
 from .stage_timings import record_job_stages, stage_interval, stage_source
-from .transcription_options import job_diarization_enabled
 from sqlalchemy import select
 
 
@@ -101,7 +100,6 @@ def _prepare(factory, args):
                 or snapshot.size_bytes > parallel_source_size_limit()
                 or snapshot.prepared_audio_context_json is not None):
             return None
-        prefer_whole = job_diarization_enabled(job.options_json)
         settings = args["settings"]
         with record_job_stages(factory, job, generation=args["lease_generation"],
                                attempt=job.attempt_count), stage_source(rel_id):
@@ -109,10 +107,12 @@ def _prepare(factory, args):
             source = stack.enter_context(materialize_processing_job_source(db, **args))
             options = dict(original_filename=safe_filename(source.original_filename),
                 mime_type=source.mime_type, byte_count=source.byte_count,
-                max_output_bytes=settings.source_max_upload_bytes, prefer_whole_recording=prefer_whole,
+                max_output_bytes=settings.source_max_upload_bytes, prefer_whole_recording=True,
                 media_clip_start_seconds=None, media_clip_end_seconds=None,
                 duration_warning_seconds=settings.media_duration_warning_seconds,
                 max_duration_seconds=settings.media_max_duration_seconds, long_duration_confirmed=False)
+            if getattr(source, "local_path", None) is not None:
+                options["source_path"] = source.local_path
             if source.source_created_at is None:
                 options["probe_source_creation_time"] = True
             control = processing_source_control(db, job_id=args["job_id"], job_source_id=rel_id,

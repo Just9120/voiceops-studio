@@ -106,6 +106,52 @@ def test_mp4_aac_reaches_stt_audio_only_without_changing_samples(tmp_path, media
     assert pcm_bytes(extracted) == pcm_bytes(video)
 
 
+@pytest.mark.parametrize("suffix,mime_type", [("mp4", "video/mp4"), ("mkv", "video/x-matroska")])
+def test_long_aac_video_remuxes_once_from_owned_file(tmp_path, media_tools, monkeypatch, suffix, mime_type):
+    from studio_api import media_preparation as media
+
+    source = tmp_path / "materialized.media"
+    container = "mp4" if suffix == "mp4" else "matroska"
+    audio_input = ["-f", "lavfi", "-i", "sine=frequency=523:sample_rate=8000:duration=1321.088"]
+    audio_codec = ["-c:a", "aac", "-b:a", "16k"]
+    if suffix == "mkv":
+        # Mux a complete AAC packet stream without container timing corrections
+        # that would make the selected audio incompatible with an M4A remux.
+        encoded_audio = tmp_path / "packets.aac"
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", *audio_input, *audio_codec, str(encoded_audio),
+        ], check=True, capture_output=True, timeout=30)
+        audio_input, audio_codec = ["-i", str(encoded_audio)], ["-c:a", "copy"]
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=s=16x16:r=1:d=1321",
+        *audio_input, "-c:v", "mpeg4", *audio_codec, "-f", container, str(source),
+    ], check=True, capture_output=True, timeout=30)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        return subprocess.run(command, **kwargs)
+
+    def unexpected_copy(*args, **kwargs):
+        pytest.fail("owned input and remuxed output already have local paths")
+
+    monkeypatch.setattr(media, "_copy_input", unexpected_copy)
+    with source.open("rb") as stream, prepare_elevenlabs_media_parts(
+        stream=stream, source_path=source, original_filename=f"long.{suffix}", mime_type=mime_type,
+        byte_count=source.stat().st_size, max_output_bytes=16 * 1024 * 1024,
+        prefer_whole_recording=True, runner=runner, temporary_directory=str(scratch),
+    ) as batch:
+        assert len(batch.parts) == 1 and batch.duration_seconds > 1320 and batch.split_reason is None
+        part = batch.parts[0]
+        assert part.audio_extracted and part.stream_copied and part.mime_type == "audio/mp4"
+        assert part.stream.read(4)
+    remuxes = [call for call in calls if call[-1].endswith("prepared-audio.m4a") and call[0] == "ffmpeg"]
+    assert len(remuxes) == 1 and remuxes[0][remuxes[0].index("-c:a") + 1] == "copy"
+    assert list(scratch.iterdir()) == [] and source.is_file()
+
+
 def test_video_incompatible_with_elevenlabs_copy_still_uses_aac(tmp_path, media_tools):
     video = tmp_path / "video.mkv"
     synthetic_video(video, audio_codec="flac")
@@ -118,6 +164,25 @@ def test_video_incompatible_with_elevenlabs_copy_still_uses_aac(tmp_path, media_
             mime_type="video/x-matroska", byte_count=len(data), max_output_bytes=1024 * 1024, runner=runner) as batch:
         assert len(batch.parts) == 1 and batch.parts[0].stream.read()
     assert any("-c:a" in call and call[call.index("-c:a")+1] == "aac" for call in commands)
+
+
+def test_aac_mkv_with_remux_clock_difference_uses_one_fallback_encode(tmp_path, media_tools):
+    source = tmp_path / "encoder-delay.mkv"
+    synthetic_video(source, audio_rate=8000)
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        return subprocess.run(command, **kwargs)
+
+    with source.open("rb") as stream, prepare_elevenlabs_media_parts(
+        stream=stream, source_path=source, original_filename=source.name, mime_type="video/x-matroska",
+        byte_count=source.stat().st_size, max_output_bytes=1024 * 1024,
+        prefer_whole_recording=True, runner=runner,
+    ) as batch:
+        assert len(batch.parts) == 1 and not batch.parts[0].stream_copied
+    tracks = [call for call in calls if call[-1].endswith("prepared-audio.m4a") and call[0] == "ffmpeg"]
+    assert [call[call.index("-c:a") + 1] for call in tracks] == ["copy", "aac"]
 
 
 @pytest.mark.parametrize("provider,codec,rate,extension,mime", [

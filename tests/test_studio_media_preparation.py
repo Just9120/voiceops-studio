@@ -144,17 +144,18 @@ def test_video_input_is_extracted_to_bounded_aac_m4a_and_cleaned(tmp_path):
         assert prepared.audio_extracted is True
         assert prepared.stream.read() == b"prepared-audio"
         command, kwargs = calls[0]
-        assert command[:7] == [
+        assert command[:8] == [
             "ffmpeg",
             "-nostdin",
             "-hide_banner",
             "-loglevel",
             "error",
+            "-xerror",
             "-y",
             "-i",
         ]
         assert command[command.index("-map") + 1] == "0:a:0"
-        assert ["-vn", "-c:a", "aac", "-b:a", "192k"] == command[10:15]
+        assert ["-vn", "-c:a", "aac", "-b:a", "192k"] == command[11:16]
         assert kwargs == {
             "check": True,
             "stdout": subprocess.DEVNULL,
@@ -340,16 +341,19 @@ def test_diarized_recording_avoids_size_and_duration_fragmentation(tmp_path, mon
 
 @pytest.mark.parametrize(
     "size,duration,expected",
-    [(26 * 1024 * 1024, 4000, None), (4_999_999_999, 36000, None),
-     (5_000_000_000, 10, "size"), (10, 36000.001, "duration")],
+    [(26 * 1024 * 1024, 4000, None), (4_999_999_999, 54_000, None),
+     (5_000_000_000, 10, "size"), (10, 54_000.001, "duration")],
 )
 def test_whole_recording_preference_respects_provider_limits(size, duration, expected):
     from studio_api.media_preparation import _split_reason
     assert _split_reason(size, duration, prefer_whole_recording=True) == expected
 
 
-def test_diarized_recording_beyond_single_request_duration_uses_bounded_parts(tmp_path):
-    from studio_api.media_preparation import prepare_elevenlabs_media_parts
+def test_recording_beyond_single_request_duration_uses_bounded_parts(tmp_path, monkeypatch):
+    from studio_api import media_preparation as media
+
+    # Exercise provider fallback independently of the lower 12-hour product cap.
+    monkeypatch.setattr(media, "ELEVENLABS_WHOLE_MAX_DURATION_SECONDS", 36_000)
 
     def runner(command, **kwargs):
         if command[0] == "ffprobe":
@@ -357,7 +361,7 @@ def test_diarized_recording_beyond_single_request_duration_uses_bounded_parts(tm
         Path(command[-1]).write_bytes(b"part")
         return subprocess.CompletedProcess(command, 0)
 
-    with prepare_elevenlabs_media_parts(
+    with media.prepare_elevenlabs_media_parts(
         stream=BytesIO(b"audio"), original_filename="meeting.mp3", mime_type="audio/mpeg",
         byte_count=5, max_output_bytes=1000, prefer_whole_recording=True,
         long_duration_confirmed=True, runner=runner, temporary_directory=str(tmp_path),
@@ -381,6 +385,56 @@ def test_whole_recording_preference_cannot_bypass_project_byte_limit(tmp_path):
             runner=unexpected_runner, temporary_directory=str(tmp_path),
         ):
             pytest.fail("project limit was bypassed")
+
+
+@pytest.mark.parametrize("duration,confirmed,configured_limit,error", [
+    (43_200, True, {}, None),
+    (43_200, False, {}, "media_duration_confirmation_required"),
+    (43_200.001, True, {}, "media_duration_too_long"),
+    (43_200.001, True, {"max_duration_seconds": 86_400}, None),
+    (86_400.001, True, {"max_duration_seconds": 86_400}, "media_duration_too_long"),
+])
+def test_elevenlabs_applies_default_or_configured_product_limit(tmp_path, duration, confirmed, configured_limit, error):
+    from contextlib import nullcontext
+    from studio_api.media_preparation import MediaPreparationError, prepare_elevenlabs_media_parts
+
+    def runner(command, **kwargs):
+        assert command[0] == "ffprobe", "admission must not transcode the source"
+        return subprocess.CompletedProcess(command, 0, stdout=str(duration))
+
+    expectation = pytest.raises(MediaPreparationError, match=error) if error else nullcontext()
+    with expectation, prepare_elevenlabs_media_parts(
+        stream=BytesIO(b"audio"), original_filename="long.mp3", mime_type="audio/mpeg",
+        byte_count=5, max_output_bytes=100,
+        long_duration_confirmed=confirmed, prefer_whole_recording=True,
+        runner=runner, temporary_directory=str(tmp_path), **configured_limit,
+    ) as batch:
+        assert not error
+        assert len(batch.parts) == 1 and batch.duration_seconds == duration and batch.split_reason is None
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("misplaced,byte_count", [(True, 5), (False, 4), (False, 6)])
+def test_named_source_rejects_other_file_or_wrong_size(tmp_path, misplaced, byte_count):
+    from studio_api.media_preparation import MediaPreparationError, prepare_elevenlabs_media_parts
+
+    source = tmp_path / "source.media"
+    other = tmp_path / "other.media"
+    source.write_bytes(b"audio")
+    other.write_bytes(b"other")
+
+    def unexpected_runner(*args, **kwargs):
+        pytest.fail("unverified source path must not reach FFmpeg")
+
+    with source.open("rb") as stream, pytest.raises(MediaPreparationError, match="media_preparation_failed"):
+        with prepare_elevenlabs_media_parts(
+            stream=stream, source_path=other if misplaced else source,
+            original_filename="source.mp3", mime_type="audio/mpeg", byte_count=byte_count,
+            max_output_bytes=100, runner=unexpected_runner, temporary_directory=str(tmp_path),
+        ):
+            pytest.fail("unverified source path reached provider preparation")
+    assert source.read_bytes() == b"audio"
+    assert other.read_bytes() == b"other"
 
 
 def test_video_extraction_flows_into_probe_and_single_prepared_part(tmp_path):

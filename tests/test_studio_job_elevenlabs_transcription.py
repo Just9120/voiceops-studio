@@ -649,11 +649,12 @@ def test_auto_detect_mode_omits_provider_language_code(db, models):
     assert transport.calls[0]["language_code"] is None
 
 
-def test_diarization_option_reaches_provider_boundary(db, models):
+@pytest.mark.parametrize("diarize", [False, True])
+def test_diarization_option_reaches_provider_boundary(db, models, diarize):
     *_, job, rel, now = make_job(
         db,
         models,
-        options_json='{"diarize":true}',
+        options_json=json.dumps({"diarize": diarize}),
     )
     transport = CaptureTransport()
 
@@ -666,7 +667,7 @@ def test_diarization_option_reaches_provider_boundary(db, models):
     with run_boundary(db, models, job, rel, transport, now, media_preparer=prepare):
         pass
 
-    assert transport.calls[0]["diarize"] is True
+    assert transport.calls[0]["diarize"] is diarize
 
 
 def test_existing_accepted_result_blocks_provider_and_is_non_retryable(db, models):
@@ -1727,7 +1728,7 @@ def test_explicit_partial_resume_calls_only_unfinished_provider_part(db, models,
     assert transport.calls == 1
     attempt = db.query(models.TranscriptionJobSourceAttempt).filter_by(job_source_id=rel.id, attempt_number=2).one()
     assert attempt.provider_completed_parts == attempt.provider_total_parts == 2
-    assert preparation_preferences == [diarize, False]
+    assert preparation_preferences == [True, False]
 
 
 @pytest.mark.parametrize("checkpoint_state", ["intact", "expired", "missing", "corrupt", "wrong_owner", "wrong_shape"])

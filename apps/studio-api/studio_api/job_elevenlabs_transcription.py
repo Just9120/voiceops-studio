@@ -224,7 +224,6 @@ def transcribe_processing_job_source_with_elevenlabs(
                         expected_provider=expected_provider,
                         provider_model=provider_model,
                     )
-                    media_clip = initial_job_snapshot["catalog_settings"]
                     clock_selection = select_transcript_clock(db.get(TranscriptionJob, job_id), source)
                     from .long_media_preflight import confirmed_source_duration
                     confirmed_duration = confirmed_source_duration(db.get(TranscriptionJob, job_id), job_source_id,
@@ -238,18 +237,20 @@ def transcribe_processing_job_source_with_elevenlabs(
                         )
                         .order_by(TranscriptionJobSourceAttempt.attempt_number.desc())
                         .limit(1)
-                    ) if expected_provider == "elevenlabs" and media_clip.diarization_enabled else None
+                    ) if expected_provider == "elevenlabs" else None
                     _close_read_transaction_before_media_preparation(db)
                     prepared_cm = group_media(media_preparer,
                         **({"pinned_part_plan": pinned_plan, "completed_prefix": completed_prefix}
                            if pinned_plan and expected_provider == "elevenlabs" else {}),
+                        **({"source_path": source.local_path} if expected_provider == "elevenlabs"
+                           and getattr(source, "local_path", None) is not None else {}),
                         stream=source.stream,
                         original_filename=safe_filename(source.original_filename),
                         mime_type=source.mime_type,
                         byte_count=source.byte_count,
                         max_output_bytes=settings.source_max_upload_bytes,
                         **({"prefer_whole_recording": (
-                            media_clip.diarization_enabled and (prior_part_count is None or prior_part_count == 1)
+                            prior_part_count is None or prior_part_count == 1
                         )} if expected_provider == "elevenlabs" else {}),
                         media_clip_start_seconds=clock_selection.prepared_start,
                         media_clip_end_seconds=clock_selection.prepared_end,
