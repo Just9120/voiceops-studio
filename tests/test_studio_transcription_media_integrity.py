@@ -182,7 +182,10 @@ def test_aac_mkv_with_remux_clock_difference_uses_one_fallback_encode(tmp_path, 
     ) as batch:
         assert len(batch.parts) == 1 and not batch.parts[0].stream_copied
     tracks = [call for call in calls if call[-1].endswith("prepared-audio.m4a") and call[0] == "ffmpeg"]
-    assert [call[call.index("-c:a") + 1] for call in tracks] == ["copy", "aac"]
+    # FFmpeg versions expose encoder delay either at probe time or after remux.
+    # Both paths must produce exactly one encode, never a second lossy pass.
+    codecs = [call[call.index("-c:a") + 1] for call in tracks]
+    assert codecs in (["aac"], ["copy", "aac"])
 
 
 @pytest.mark.parametrize("provider,codec,rate,extension,mime", [
