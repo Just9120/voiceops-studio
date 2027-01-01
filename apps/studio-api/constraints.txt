@@ -57,7 +57,7 @@ cryptography==50.0.0
     #   http-ece
     #   py-vapid
     #   pywebpush
-dnspython==2.9.0
+dnspython==2.9.2
     # via email-validator
 email-validator==2.2.0
     # via -r apps/studio-api/requirements.txt

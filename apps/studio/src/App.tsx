@@ -7844,7 +7844,7 @@ function ProjectsPage({
                 aria-pressed={project.id === selectedProjectId}
                 onClick={() => setSelectedProjectId(project.id)}
               >
-                <strong>{project.title}</strong>
+                <strong>{project.title}</strong>{" "}
                 <small>
                   Обновлено{" "}
                   {new Date(project.updated_at).toLocaleDateString("ru-RU")}
