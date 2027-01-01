@@ -503,6 +503,57 @@ def test_successful_single_source_flow_lifetime_and_one_call(db, models):
     assert transport.calls[0]["filename"] == "secret meeting.mp3"
 
 
+@pytest.mark.parametrize("revoked", [False, True])
+def test_independent_dispatch_rechecks_materialized_snapshot_before_provider(db, models, monkeypatch, revoked):
+    from contextlib import nullcontext
+    from dataclasses import replace
+    from threading import Event
+    from studio_api import group_prefetch, worker_pipeline
+    from studio_api.job_elevenlabs_transcription import JobElevenLabsTranscriptionError, transcribe_processing_job_source_with_elevenlabs
+    from studio_api.job_source_materialization import SourceMaterializationError, SourceMaterializationReason, _load_selected_snapshot
+
+    *_, input_source, job, rel, now = make_job(db, models)
+    job_id, relation_id = job.id, rel.id
+    source_id = input_source.id
+    settings = Settings()
+    transport = CaptureTransport()
+    revalidated = []
+
+    @contextmanager
+    def source(db, **kwargs):
+        with fake_source(db, **kwargs) as handle:
+            handle.selected_snapshot = _load_selected_snapshot(db, job_id, relation_id, "worker", 7, now, settings)
+            yield handle
+
+    @contextmanager
+    def media(**kwargs):
+        with fake_media_preparer(**kwargs) as prepared:
+            yield replace(prepared, source_created_at=now)
+
+    def check(db, args, snapshot):
+        assert not db.in_transaction() and pipeline.provider_gate.locked()
+        assert snapshot.job_source_id == relation_id and args["lease_generation"] == 7
+        assert db.get(models.Source, source_id).source_created_at is None
+        db.rollback()
+        assert not transport.calls
+        revalidated.append(snapshot)
+        if revoked:
+            raise SourceMaterializationError(SourceMaterializationReason.external_source_unavailable)
+
+    monkeypatch.setattr(group_prefetch, "revalidate_lookahead_source", check)
+    pipeline = worker_pipeline.WorkerPipeline(session_factory=None, stop_event=Event())
+    expectation = pytest.raises(JobElevenLabsTranscriptionError, match="lifecycle_changed_before_provider_call") if revoked else nullcontext()
+    with worker_pipeline.bind_worker_pipeline(pipeline), worker_pipeline._bind_independent(), expectation:
+        with transcribe_processing_job_source_with_elevenlabs(
+            db, job_id=job_id, job_source_id=relation_id, lease_owner_id="worker", lease_generation=7,
+            settings=settings, clock=lambda: now, prerequisites_opener=fake_prereq, source_materializer=source,
+            media_preparer=media, elevenlabs_transport=transport, models=models,
+        ) as result:
+            assert result.text == "hello"
+    assert len(revalidated) == 1 and len(transport.calls) == (0 if revoked else 1)
+    assert (db.get(models.Source, source_id).source_created_at is None) == revoked
+
+
 def test_edited_long_recording_warning_quotes_the_actual_prepared_fragment_without_stt(db, models):
     from studio_api.audio_timeline import AudioTimeline
     from studio_api.job_elevenlabs_transcription import transcribe_processing_job_source_with_elevenlabs, JobElevenLabsTranscriptionError

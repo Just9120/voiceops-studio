@@ -273,19 +273,6 @@ def transcribe_processing_job_source_with_elevenlabs(
                         clock=clock, settings=settings,
                     )):
                         prepared_batch = _enter_prepared_media_batch(prepared_cm)
-                    if (
-                        source.source_type == "local_upload"
-                        and source.source_created_at is None
-                        and prepared_batch.source_created_at is not None
-                    ):
-                        _persist_embedded_source_creation_time(
-                            db,
-                            job_id=job_id,
-                            job_source_id=job_source_id,
-                            source_id=source.identity.source_id,
-                            created_at=prepared_batch.source_created_at,
-                            now=clock(),
-                        )
                 except PreparationInterrupted as exc:
                     raise JobElevenLabsTranscriptionError(JobElevenLabsTranscriptionReason.lifecycle_changed_before_provider_call) from exc
                 except AudioTimelineError as exc:
@@ -308,8 +295,32 @@ def transcribe_processing_job_source_with_elevenlabs(
                     raise JobElevenLabsTranscriptionError(JobElevenLabsTranscriptionReason.media_preparation_failed) from exc
                 dispatch = ExitStack()
                 try:
-                    from .worker_pipeline import provider_dispatch
+                    from .worker_pipeline import is_independent_worker, provider_dispatch
                     dispatch.enter_context(provider_dispatch(db, expected_provider))
+                    if expected_provider == "elevenlabs" and is_independent_worker():
+                        from .group_prefetch import revalidate_lookahead_source
+                        try:
+                            revalidate_lookahead_source(db, dict(
+                                job_id=job_id, job_source_id=job_source_id, lease_owner_id=lease_owner_id,
+                                lease_generation=lease_generation, clock=clock, settings=settings, **_source_kwargs(kwargs),
+                            ), getattr(source, "selected_snapshot", None))
+                        except SourceMaterializationError as exc:
+                            raise JobElevenLabsTranscriptionError(
+                                JobElevenLabsTranscriptionReason.lifecycle_changed_before_provider_call,
+                            ) from exc
+                    if (
+                        source.source_type == "local_upload"
+                        and source.source_created_at is None
+                        and prepared_batch.source_created_at is not None
+                    ):
+                        _persist_embedded_source_creation_time(
+                            db,
+                            job_id=job_id,
+                            job_source_id=job_source_id,
+                            source_id=source.identity.source_id,
+                            created_at=prepared_batch.source_created_at,
+                            now=clock(),
+                        )
                     provider_settings = _final_pre_provider_revalidate(
                         db,
                         job_id,

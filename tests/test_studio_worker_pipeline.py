@@ -34,15 +34,21 @@ def test_one_lookahead_slot_keeps_finished_resource_until_release():
     assert pipeline.try_start(lambda: pytest.fail("new work after stop")) is None
 
 
-def test_independent_duration_defers_a_large_source_until_primary_is_done():
+@pytest.mark.parametrize("reason", ["resource_loss", "multipart"])
+def test_independent_duration_defers_unsafe_work(reason):
     pipeline = make_pipeline()
     probe_reached = Event()
     prepared = Event()
 
     def action():
         assert lane.is_independent_worker()
+        lane.auxiliary_media_duration(8 * 3600)
         probe_reached.set()
-        lane.auxiliary_media_duration(lane.parallel_source_duration_limit() + 1)
+        if reason == "multipart":
+            lane.defer_independent_media_split()
+        else:
+            pipeline.resource_guard = lambda: False
+            lane.auxiliary_media_duration(90)
         prepared.set()
         return "finished"
 
@@ -150,3 +156,39 @@ def test_starting_optional_lookahead_failure_does_not_abort_provider(monkeypatch
     with lane.bind_worker_pipeline(pipeline):
         _start_provider_lookahead()
     assert pipeline.tripped.is_set()
+
+
+def test_pair_budget_charges_host_scratch_memory_and_pool(tmp_path, monkeypatch, caplog):
+    import logging
+    from types import SimpleNamespace
+    caplog.set_level(logging.INFO)
+    mib = 1024 ** 2
+    (tmp_path / "pressure").mkdir()
+    files = {"memory.max": str(4096*mib), "memory.current": str(1024*mib),
+             "meminfo": "MemAvailable: 6000000 kB", "cpu.max": "200000 100000",
+             "pids.max": "256", "pids.current": "6"}
+    files.update({"pressure/" + key: "some avg10=0.0" for key in ("cpu", "io", "memory")})
+    for name, value in files.items():
+        (tmp_path / name).write_text(value)
+    disk = SimpleNamespace(free=3072*mib)
+    monkeypatch.setattr(lane.shutil, "disk_usage", lambda path: disk)
+    pool = SimpleNamespace(size=lambda: 5, checkedout=lambda: 2)
+    def budget():
+        return lane.parallel_source_budget(512*mib, cgroup=tmp_path, proc=tmp_path, pool=pool)
+    assert budget() == 512*mib
+    for key, value in (("cpu.max", "100000 100000"), ("pids.current", "210"),
+                       ("memory.current", str(2048*mib)), ("meminfo", "MemAvailable: 512000 kB"),
+                       ("pressure/cpu", "some avg10=50"), ("pressure/io", "some avg10=12"),
+                       ("pressure/memory", "some avg10=1"), ("pressure/cpu", "some avg10=nan")):
+        (tmp_path / key).write_text(value)
+        assert budget() == 0
+        (tmp_path / key).write_text(files[key])
+    assert "reason=host_pressure" in caplog.text
+    disk.free = 1408*mib
+    assert budget() == 128*mib
+    pool.checkedout = lambda: 3
+    assert not budget()
+    pool.checkedout = lambda: 1
+    assert budget() == 128*mib
+    (tmp_path / "memory.current").unlink()
+    assert budget() == 0

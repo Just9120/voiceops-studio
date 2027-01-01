@@ -105,6 +105,7 @@ def run_worker_loop(
     independent_background: bool = False,
     pipeline_enabled: bool = False,
     parallel_resource_guard: Callable | None = None,
+    source_budget_guard: Callable | None = None,
     health_progress: WorkerProgress | None = None,
     pipeline_readiness: Callable | None = None,
     pipeline_tripped: threading.Event | None = None,
@@ -143,6 +144,7 @@ def run_worker_loop(
         iteration_id = str(uuid.uuid4())
         pipeline = WorkerPipeline(
             session_factory=session_factory, stop_event=stop_event, tripped=pipeline_tripped,
+            source_budget_guard=source_budget_guard,
             resource_guard=parallel_resource_guard or resource_guard, readiness_check=pipeline_readiness,
         ) if pipeline_enabled and not pipeline_tripped.is_set() else None
         if health_progress is not None and pipeline is not None:

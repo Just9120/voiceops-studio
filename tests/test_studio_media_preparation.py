@@ -387,6 +387,22 @@ def test_whole_recording_preference_cannot_bypass_project_byte_limit(tmp_path):
             pytest.fail("project limit was bypassed")
 
 
+def test_lookahead_rejects_multipart_before_writing_parts(tmp_path):
+    from studio_api.media_preparation import MediaPreparationError, prepare_elevenlabs_media_parts
+
+    def runner(command, **kwargs):
+        assert command[0] == "ffprobe", "multipart render must wait for ordinary processing"
+        return subprocess.CompletedProcess(command, 0, stdout="4000")
+
+    with pytest.raises(MediaPreparationError, match="media_split_failed"):
+        with prepare_elevenlabs_media_parts(
+            stream=BytesIO(b"audio"), original_filename="meeting.mp3", mime_type="audio/mpeg",
+            byte_count=5, max_output_bytes=1000, runner=runner, temporary_directory=str(tmp_path), allow_split=False,
+        ):
+            pytest.fail("multipart speculative render must not be used")
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("duration,confirmed,configured_limit,error", [
     (43_200, True, {}, None),
     (43_200, False, {}, "media_duration_confirmation_required"),
